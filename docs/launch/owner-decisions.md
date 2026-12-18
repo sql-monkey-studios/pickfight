@@ -1,6 +1,8 @@
 # Owner decisions log (launch planning)
 
-Every product and business answer the owner gave in the Oct 2026 grills, in one place. When a decision changes, edit it here and say when. Open items that need Austin live in the pinned issue **#685**, not here.
+> **This file is history and no longer grows.** New owner answers are recorded by the hive hub in its settled decisions log, not here. Before asking the owner anything, search the log: `hive settled search <words>` (hive issue #565). The hive backfilled this file's answers into that log, so they are found there too. Do not append new decisions to this file; if an entry below was changed by a later answer, the log is newer.
+
+Every product and business answer the owner gave in the Oct 2026 grills, in one place. Open items that need Austin live in the pinned issue **#685**, not here.
 
 Earlier decisions (Sep–early Oct) are in the ADRs (`docs/adr/`), `docs/steam-readiness.md` and the issues they came from. Where something below contradicts an older note, this file wins (newest first).
 

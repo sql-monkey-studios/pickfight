@@ -2,7 +2,7 @@
 
 - **[digest.md](digest.md):** the one-screen summary (top 10, timeline, do-this-month, biggest bets). Start here.
 - **[playbook.md](playbook.md):** the full Indie Steam Launch Playbook. 127 sections with sources, from a week of research (Oct 16–19 2026): store page, trailers, creators, pricing, festivals, Steam features, legal, consoles, case studies and more.
-- **[owner-decisions.md](owner-decisions.md):** every launch decision the owner made, newest wins.
+- **[owner-decisions.md](owner-decisions.md):** the owner's Oct 2026 launch decisions, kept as history. New answers go through the hive's settled log (`hive settled search <words>`), not this file.
 - **[store-page.md](store-page.md):** DRAFT store page text, tags, languages, controller support and system requirements (#712).
 - **[store-page-l10n.md](store-page-l10n.md):** DRAFT store page text in the 8 shipped languages: short description, About and feature bullets (#740).
 - **[privacy-policy.md](privacy-policy.md):** DRAFT privacy policy (#712).
