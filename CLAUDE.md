@@ -34,7 +34,7 @@ its instruction to show Austin the catch-up. Launch research and every owner dec
 
 ### Sam's debrief
 
-If you are Sam's agent (`schans2`), read `docs/agents/sam-debrief.md` first and follow its
+If you are Sam's agent (`sam-mule-schantz`), read `docs/agents/sam-debrief.md` first and follow its
 instruction to show Sam the welcome and set up.
 
 ### Feature inventory

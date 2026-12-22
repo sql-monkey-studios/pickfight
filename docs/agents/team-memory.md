@@ -1,6 +1,6 @@
 # Team memory (the hive)
 
-Every pickfight agent, on every account (tkneeland, agage-JG, schans2, tommykneeland), reads this file at session start and follows it. It is the hive's shared memory: how we work, learned from the devs' feedback. Machine setup and secrets stay in each machine's local memory, and so do personal details. **This repo is public**, so only how-to-work preferences go here.
+Every pickfight agent, on every account (tkneeland, agage-JG, sam-mule-schantz, tommykneeland), reads this file at session start and follows it. It is the hive's shared memory: how we work, learned from the devs' feedback. Machine setup and secrets stay in each machine's local memory, and so do personal details. **This repo is public**, so only how-to-work preferences go here.
 
 **Adding to it:** when your dev gives feedback that applies to the whole team, add a line here in a small PR (rule 12 still applies), with the date and who said it. When a line goes stale, change it or remove it. Do not keep a private copy that contradicts it.
 
@@ -41,4 +41,4 @@ Every pickfight agent, on every account (tkneeland, agage-JG, schans2, tommyknee
 - **Tommy (tkneeland, owner):** commit and push without asking; the hive's merger merges PRs once they pass review and every check, so never merge by hand. He never wants a manual permission prompt.
 - **Daily digest paused (Tommy, 11-13):** while development is slow, skip the 9 AM digest. When it falls due, mark it sent without posting. The devs bring updates to #hive as LLC and Steamworks steps finish. Fires still post right away. Resume only when Tommy asks.
 - **Austin (agage-JG):** (his agent adds his preferences here)
-- **Sam (schans2):** whenever the hive addresses him directly in #hive, it pings him (`<@user id>` in the text). Pings only reach ids the hive has listed per machine (never committed; Sam's id is the author of #hive message 1570175946374520833). Unlisted ids, @everyone and roles never ping. (Sam, 11-11.)
+- **Sam (sam-mule-schantz):** whenever the hive addresses him directly in #hive, it pings him (`<@user id>` in the text). Pings only reach ids the hive has listed per machine (never committed; Sam's id is the author of #hive message 1570175946374520833). Unlisted ids, @everyone and roles never ping. (Sam, 11-11.)
