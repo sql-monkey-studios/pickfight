@@ -100,16 +100,21 @@ Solo Classic round on that stage alone and swaps back to the editor afterwards.
   `point`; `points` (1 to 8 points). Each value is checked in `StageDef.validate()`,
   on the host and again on each Online client.
 - **Rotation.** A part may carry `rotation` in degrees (-180 to 180) only when its
-  catalogue entry is rotatable (BouncePad is).
+  catalogue entry is rotatable (BouncePad is). A part with a non-zero rotation
+  is bounds-checked by its rotated extents (`StageDef.half_extents()`, with 0.01
+  of float slack); an unrotated part is checked as before. The editor's move
+  clamp uses the same extents, so a moved rotated part stays valid.
 - **Capacity.** Each part costs its catalogue `cost` (Platform and KillFloor 1,
-  BouncePad 2). A stage's total may not exceed `MAX_CAPACITY` (100). A stage of
+  BouncePad 2). The kill floor counts, and shows on the editor's meter. A stage's total may not exceed `MAX_CAPACITY` (100). A stage of
   64 plain parts always fits.
 - **First new part.** BouncePad: `size`, and `launch_speed` (200 to 4000 px/s, default 2000).
 - **What the editor reads (catalogue fields).** `label` and each setting's `label`
   are translation keys; `placeable` says whether the palette offers the part
   (KillFloor is not); `category` is its palette tab, one of `CATEGORIES`;
   `default_size` is the size a click places; `color` is used by the editor and the
-  drawn preview; `icon` is the palette icon; a number setting's `step` is its
+  drawn preview; `icon` is the palette icon; `shows_direction` draws a chevron
+  along the part's local up in the editor, so a half-turned pad does not look
+  like an unturned one; a number setting's `step` is its
   slider's step. None of these changes what `validate()` accepts, and an off-step
   number stays as written until the slider is moved.
 - **One geometry.** `StageDef.part_geometry()` gives a part's place, size and

@@ -66,6 +66,10 @@ const S_PAN_DELAY_SEC: float = 0.2
 const SPAWN_RADIUS_PX: float = 14.0
 const HANDLE_PX: float = 7.0
 const PICK_PX: float = 8.0
+## The direction chevron: its gap above the part's top face, height and half width.
+const CHEVRON_GAP_PX: float = 10.0
+const CHEVRON_HEIGHT_PX: float = 8.0
+const CHEVRON_HALF_PX: float = 10.0
 ## A placing press and release closer than this (screen px) is a plain click.
 const CLICK_PX: float = 4.0
 const PANEL_WIDTH_PX: float = 380.0
@@ -242,11 +246,11 @@ func set_tool(tool_name: String) -> void:
 		return
 	if not TOOLS.has(tool_name):
 		return
+	_end_drag()
 	_tool = tool_name
 	_picked = ""
 	if tool_name == TOOL_SPAWN:
 		_tab = "Markers"
-	_drag = {}
 	_refresh()
 
 ## Picks the catalogue part to place (a palette item). False when `type` is not
@@ -254,10 +258,10 @@ func set_tool(tool_name: String) -> void:
 func pick_part(type: String) -> bool:
 	if not _is_placeable(type):
 		return false
+	_end_drag()
 	_picked = type
 	_tool = TOOL_PLATFORM if type == "Platform" else TOOL_PART
 	_tab = String(StageDefScript.CATALOGUE[type]["category"])
-	_drag = {}
 	_refresh()
 	return true
 
@@ -358,7 +362,18 @@ static func _part_rect(part: Dictionary) -> Rect2:
 func drawn_part(i: int) -> Dictionary:
 	var geometry: Dictionary = StageDefScript.part_geometry(_parts()[i])
 	geometry["corners"] = StageDefScript.geometry_corners(geometry)
+	var marked: bool = bool(StageDefScript.CATALOGUE[_parts()[i]["type"]]["shows_direction"])
+	geometry["chevron"] = _chevron(geometry) if marked else PackedVector2Array()
 	return geometry
+
+## A chevron just past a `part_geometry()` box's top face, pointing along its
+## local up: left end, tip, right end, the same screen size at every zoom.
+func _chevron(geometry: Dictionary) -> PackedVector2Array:
+	var up: Vector2 = Vector2.UP.rotated(float(geometry["angle"]))
+	var right: Vector2 = Vector2.RIGHT.rotated(float(geometry["angle"]))
+	var base: Vector2 = (geometry["pos"] as Vector2) + up * ((geometry["size"] as Vector2).y * 0.5 + CHEVRON_GAP_PX / _zoom)
+	var half: Vector2 = right * (CHEVRON_HALF_PX / _zoom)
+	return PackedVector2Array([base - half, base + up * (CHEVRON_HEIGHT_PX / _zoom), base + half])
 
 ## `rect` kept to StageDef's size limits and bounds.
 static func _boxed(rect: Rect2) -> Rect2:
@@ -377,6 +392,10 @@ func _set_box(i: int, rect: Rect2) -> void:
 		part["pos"] = _arr(_clamp_point(rect.get_center()))
 		return
 	var boxed: Rect2 = _boxed(rect)
+	var turn: float = deg_to_rad(float(part.get("rotation", 0.0)))
+	if not is_zero_approx(turn): # kept inside the bounds as turned, as StageDef checks it
+		var limit: Vector2 = Vector2(StageDefScript.BOUNDS_X, StageDefScript.BOUNDS_Y) - StageDefScript.half_extents(boxed.size, turn)
+		boxed.position = rect.get_center().clamp(-limit, limit) - boxed.size * 0.5
 	part["pos"] = _arr(boxed.get_center())
 	part["size"] = _arr(boxed.size)
 
@@ -545,11 +564,18 @@ func _has_handles(i: int) -> bool:
 func handle_at(p: Vector2) -> int:
 	if _sel_kind != "part" or not _has_handles(_sel_index):
 		return -1
-	var handles: Array[Vector2] = _handles(_part_rect(_parts()[_sel_index]))
-	for i in handles.size():
-		if handles[i].distance_to(p) <= (HANDLE_PX + 2.0) / _zoom:
-			return i
-	return -1
+	var rect: Rect2 = _part_rect(_parts()[_sel_index])
+	var reach: float = (HANDLE_PX + 2.0) / _zoom
+	if rect.has_point(p): # inside a thin box, leave its middle to the move drag
+		reach = minf(reach, minf(rect.size.x, rect.size.y) * 0.25)
+	var handles: Array[Vector2] = _handles(rect)
+	var best: int = -1
+	for i in handles.size(): # the nearest: a thin part's handles are close together
+		var away: float = handles[i].distance_to(p)
+		if away <= reach:
+			best = i
+			reach = away
+	return best
 
 ## A selected part's handle point in world px (a scenario's way to grab it).
 func handle_point(handle: int) -> Vector2:
@@ -558,6 +584,17 @@ func handle_point(handle: int) -> Vector2:
 	return _handles(_part_rect(_parts()[_sel_index]))[handle]
 
 # --- Editing seams ------------------------------------------------------------------
+
+## Ends a canvas drag in progress before something else edits the stage: a move
+## or resize becomes its own undo step, a part being drawn is dropped.
+func _end_drag() -> void:
+	if _drag.is_empty():
+		return
+	var drag: Dictionary = _drag
+	_drag = {}
+	if drag["mode"] != "draw":
+		_push_undo(drag["before"])
+	_refresh()
 
 ## A mouse press at world point `p`. Right-click deletes what is under it; the
 ## left button acts by tool: Select grabs a handle or item to drag (or clears
@@ -731,6 +768,7 @@ func add_spawn(p: Vector2, shift: bool = false) -> bool:
 ## Deletes the selected item. The kill floor stays: every stage needs exactly
 ## one. True when something was deleted.
 func delete_selected() -> bool:
+	_end_drag()
 	if _sel_kind == "":
 		return false
 	if _sel_kind == "part" and not _is_box(_sel_index):
@@ -749,6 +787,7 @@ func delete_selected() -> bool:
 
 ## Deletes the item at world point `p` (right-click). True when deleted.
 func delete_at(p: Vector2) -> bool:
+	_end_drag()
 	if not select_at(p):
 		return false
 	return delete_selected()
@@ -970,7 +1009,7 @@ func frame_stage() -> void:
 
 func _keyboard_pan(delta: float) -> void:
 	_s_held_sec = _s_held_sec + delta if Input.is_physical_key_pressed(KEY_S) else 0.0
-	# A focused field or slider takes the arrow keys itself.
+	# A focused field takes the arrow keys itself.
 	if _overlay != null or Input.is_key_pressed(KEY_CTRL) or get_viewport().gui_get_focus_owner() != null:
 		return
 	var dir := Vector2.ZERO
@@ -1167,6 +1206,10 @@ func _draw_part(i: int, hovered: Dictionary) -> void:
 	var outline: Color = SELECT_COLOR if selected else (HOVER_COLOR if hovered.get("kind") == "part" and hovered.get("index") == i else UiThemeScript.INK)
 	corners.append(corners[0])
 	_world.draw_polyline(corners, outline, (3.0 if selected else 1.5) / _zoom)
+	var chevron: PackedVector2Array = drawn_part(i)["chevron"]
+	if not chevron.is_empty():
+		_world.draw_polyline(chevron, UiThemeScript.INK, 7.0 / _zoom)
+		_world.draw_polyline(chevron, StageDefScript.CATALOGUE[part["type"]]["color"], 3.0 / _zoom)
 	if selected and _has_handles(i):
 		for h: Vector2 in _handles(_part_rect(part)):
 			var half: float = HANDLE_PX / _zoom
@@ -1225,6 +1268,7 @@ func _build_toolbar() -> void:
 	bar.name = "Toolbar"
 	bar.theme_type_variation = UiThemeScript.CREAM_PANEL
 	bar.mouse_filter = Control.MOUSE_FILTER_STOP
+	bar.mouse_force_pass_scroll_events = false # the wheel over a panel does not zoom
 	bar.position = Vector2(16, 16)
 	_ui_root.add_child(bar)
 	var row := HBoxContainer.new()
@@ -1243,6 +1287,7 @@ func _build_panel() -> void:
 	panel.name = "Panel"
 	panel.theme_type_variation = UiThemeScript.CARD_PANEL
 	panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	panel.mouse_force_pass_scroll_events = false
 	panel.anchor_left = 1.0
 	panel.anchor_right = 1.0
 	panel.anchor_bottom = 1.0
@@ -1317,6 +1362,7 @@ func _build_palette() -> void:
 	bar.name = "Palette"
 	bar.theme_type_variation = UiThemeScript.CARD_PANEL
 	bar.mouse_filter = Control.MOUSE_FILTER_STOP
+	bar.mouse_force_pass_scroll_events = false
 	bar.anchor_top = 1.0
 	bar.anchor_right = 1.0
 	bar.anchor_bottom = 1.0
@@ -1405,6 +1451,7 @@ func _build_settings_card() -> void:
 	_settings_card.name = "Settings"
 	_settings_card.theme_type_variation = UiThemeScript.CARD_PANEL
 	_settings_card.mouse_filter = Control.MOUSE_FILTER_STOP
+	_settings_card.mouse_force_pass_scroll_events = false
 	_settings_card.anchor_left = 1.0
 	_settings_card.anchor_right = 1.0
 	_settings_card.offset_left = -PANEL_WIDTH_PX - 8.0 - SETTINGS_WIDTH_PX
@@ -1487,6 +1534,8 @@ func _build_settings(entry: Dictionary) -> void:
 				slider.max_value = float(spec["max"])
 				slider.step = float(spec.get("step", 1.0))
 				slider.custom_minimum_size = Vector2(0, 24)
+				slider.focus_mode = Control.FOCUS_NONE # the canvas keeps Home and WASD
+				slider.scrollable = false
 				_style_slider(slider)
 				slider.set_value_no_signal(float(_parts()[_sel_index].get("params", {}).get(key, spec["default"])))
 				slider.value_changed.connect(func(v: float) -> void: set_param(key, v, true))

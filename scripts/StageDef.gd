@@ -38,6 +38,8 @@ const MAX_SPAWNS: int = 16
 ## Every position (parts and spawns) must lie inside +/- BOUNDS_X, +/- BOUNDS_Y.
 const BOUNDS_X: float = 4000.0
 const BOUNDS_Y: float = 3000.0
+## Float error allowed when a turned part's extents are checked against the bounds.
+const BOUNDS_SLACK: float = 0.01
 const MIN_PART_SIDE: float = 8.0
 const MAX_PART_WIDTH: float = 2000.0
 const MAX_PART_HEIGHT: float = 1000.0
@@ -55,6 +57,7 @@ const MAX_CAPACITY: int = 100
 ##   placeable     whether the palette offers it
 ##   sized         whether the part takes a "size" [w, h]
 ##   rotatable     whether it takes a "rotation" in degrees
+##   shows_direction  whether the editor marks its local up with a chevron
 ##   cost          its share of MAX_CAPACITY
 ##   default_size  the size the editor places it at
 ##   color         its colour in the editor and the drawn preview
@@ -66,14 +69,14 @@ const MAX_CAPACITY: int = 100
 ##                 the node property the value sets (default: the name).
 const CATALOGUE: Dictionary = {
 	"Platform": {"scene": "res://scenes/parts/Platform.tscn", "label": "STAGE_PART_PLATFORM", "category": "Terrain",
-		"placeable": true, "sized": true, "rotatable": false, "cost": 1, "default_size": Vector2(240, 24),
+		"placeable": true, "sized": true, "rotatable": false, "shows_direction": false, "cost": 1, "default_size": Vector2(240, 24),
 		"color": Color("e8e2d0"), "icon": "res://art/stage_parts/platform.svg",
 		"params": {"one_way": {"type": "bool", "default": false, "label": "STAGE_PARAM_ONE_WAY"}}},
 	"KillFloor": {"scene": "res://scenes/parts/KillFloor.tscn", "label": "STAGE_EDITOR_KILL_FLOOR", "category": "Terrain",
-		"placeable": false, "sized": false, "rotatable": false, "cost": 1, "default_size": Vector2.ZERO,
+		"placeable": false, "sized": false, "rotatable": false, "shows_direction": false, "cost": 1, "default_size": Vector2.ZERO,
 		"color": Color("e0503c"), "icon": "", "params": {}},
 	"BouncePad": {"scene": "res://scenes/parts/BouncePad.tscn", "label": "STAGE_PART_BOUNCE_PAD", "category": "Launch",
-		"placeable": true, "sized": true, "rotatable": true, "cost": 2, "default_size": Vector2(120, 16),
+		"placeable": true, "sized": true, "rotatable": true, "shows_direction": true, "cost": 2, "default_size": Vector2(120, 16),
 		"color": Color(0.25, 0.85, 0.35), "icon": "res://art/stage_parts/bounce_pad.svg",
 		"params": {"launch_speed": {"type": "number", "min": 200.0, "max": 4000.0, "step": 50.0, "default": 2000.0,
 			"prop": "launch_speed", "label": "STAGE_PARAM_LAUNCH_SPEED"}}},
@@ -96,6 +99,13 @@ static func geometry_corners(geometry: Dictionary) -> PackedVector2Array:
 	var at := Transform2D(float(geometry["angle"]), geometry["pos"] as Vector2)
 	var half: Vector2 = (geometry["size"] as Vector2) * 0.5
 	return PackedVector2Array([at * -half, at * Vector2(half.x, -half.y), at * half, at * Vector2(-half.x, half.y)])
+
+## Half the width and height a `size` box covers once turned `angle` radians.
+static func half_extents(size: Vector2, angle: float) -> Vector2:
+	var reach := Vector2.ZERO
+	for corner: Vector2 in geometry_corners({"pos": Vector2.ZERO, "size": size, "angle": angle}):
+		reach = reach.max(corner.abs())
+	return reach
 
 static func _point(v: Variant) -> Vector2:
 	return v if v is Vector2 else Vector2(float(v[0]), float(v[1]))
@@ -271,9 +281,6 @@ static func _check_part(raw: Variant, i: int, schema: int = SCHEMA_VERSION) -> D
 			return {"reason": "part %d (%s) is smaller than %d px on a side" % [i, type, int(MIN_PART_SIDE)]}
 		if size.x > MAX_PART_WIDTH or size.y > MAX_PART_HEIGHT:
 			return {"reason": "part %d (%s) is oversize (max %dx%d)" % [i, type, int(MAX_PART_WIDTH), int(MAX_PART_HEIGHT)]}
-		# The whole box, not just its centre, must stay inside the bounds.
-		if absf(pos.x) + size.x * 0.5 > BOUNDS_X or absf(pos.y) + size.y * 0.5 > BOUNDS_Y:
-			return {"reason": "part %d (%s) reaches out of bounds" % [i, type]}
 		clean["size"] = size
 	elif p.has("size"):
 		return {"reason": "part %d (%s) takes no size" % [i, type]}
@@ -283,6 +290,14 @@ static func _check_part(raw: Variant, i: int, schema: int = SCHEMA_VERSION) -> D
 		if (typeof(p["rotation"]) != TYPE_FLOAT and typeof(p["rotation"]) != TYPE_INT) or absf(float(p["rotation"])) > MAX_ROTATION:
 			return {"reason": "part %d (%s) rotation must be a number from -%d to %d degrees" % [i, type, int(MAX_ROTATION), int(MAX_ROTATION)]}
 		clean["rotation"] = float(p["rotation"])
+	# The whole box, not just its centre, must stay inside the bounds, as turned.
+	if spec["sized"]:
+		var turn: float = float(clean.get("rotation", 0.0))
+		var turned: bool = not is_zero_approx(turn)
+		var reach: Vector2 = half_extents(clean["size"], deg_to_rad(turn)) if turned else (clean["size"] as Vector2) * 0.5
+		var slack: float = BOUNDS_SLACK if turned else 0.0
+		if absf(pos.x) + reach.x > BOUNDS_X + slack or absf(pos.y) + reach.y > BOUNDS_Y + slack:
+			return {"reason": "part %d (%s) reaches out of bounds" % [i, type]}
 	var params: Variant = p.get("params", {})
 	if typeof(params) != TYPE_DICTIONARY:
 		return {"reason": "part %d (%s) params must be an object" % [i, type]}
