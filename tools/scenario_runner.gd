@@ -32279,9 +32279,7 @@ func _scenario_online_lag_split_names_host_relay_network_1396() -> Array[String]
 	if not await _rc_joined_241(rig, client, failures):
 		await _rc_close_241(rig)
 		return failures
-	# Waits for the report itself: on a slow CI runner 800 ms held only the first
-	# pong, which is sent before any snapshot gap exists.
-	await _wait_for_239(func() -> bool: return int(server.slot_client_lag(client.slot)["gap"]) >= 0, 5000)
+	await _wait_for_239(func() -> bool: return false, 800) # a few pongs
 	var back: String = server.lag_log_line() # the worst gap the new seat ever reported
 	var after: RegExMatch = RegEx.create_from_string("snapshot_gap=(-?\\d+)").search(back)
 	if after == null or int(after.get_string(1)) < 0:
