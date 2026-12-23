@@ -49,6 +49,7 @@ const BouncePadScript: GDScript = preload("res://scripts/BouncePad.gd")
 const BotRoutesScript: GDScript = preload("res://scripts/BotRoutes.gd")
 const FallingRockScript: GDScript = preload("res://scripts/FallingRock.gd")
 const MovingPlatformScript: GDScript = preload("res://scripts/MovingPlatform.gd")
+const ShapePartScript: GDScript = preload("res://scripts/ShapePart.gd")
 const BreakableWallScript: GDScript = preload("res://scripts/BreakableWall.gd")
 const SpikesScript: GDScript = preload("res://scripts/Spikes.gd")
 const SawScript: GDScript = preload("res://scripts/Saw.gd")
@@ -2027,8 +2028,9 @@ func _plan_anchor() -> void:
 
 ## #1400: the turn (radians) of the fixed ramp under the bot that rises along
 ## `side`, or 0 on level ground, downhill, on parts that move or give way, and
-## on a face too steep to walk. Only a turned rectangle is a ramp, as on the
-## route map: a slope drawn as a polygon is played as it always was.
+## on a face too steep to walk. Only a turned rectangle or a shape part's slope
+## (#1401) is a ramp, as on the route map: a slope a built-in stage draws as a
+## polygon is played as it always was.
 func _uphill_tilt(side: float) -> float:
 	if side == 0.0:
 		return 0.0
@@ -2042,7 +2044,8 @@ func _uphill_tilt(side: float) -> float:
 		return 0.0
 	var body := hit["collider"] as CollisionObject2D
 	var shape := body.shape_owner_get_owner(body.shape_find_owner(hit["shape"])) as CollisionShape2D
-	if shape == null or not (shape.shape is RectangleShape2D) or is_zero_approx(shape.global_rotation):
+	var turned_box: bool = shape != null and shape.shape is RectangleShape2D and not is_zero_approx(shape.global_rotation)
+	if not turned_box and body.get_script() != ShapePartScript:
 		return 0.0
 	var tilt: float = Vector2.UP.angle_to(hit["normal"])
 	if tilt * side >= 0.0 or absf(tilt) < MIN_SLOPE or absf(tilt) > MAX_SLOPE:

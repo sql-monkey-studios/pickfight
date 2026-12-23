@@ -1302,6 +1302,12 @@ const SCENARIO_NAMES: PackedStringArray = [
 	"bot_crosses_a_stage_by_its_only_ramp_1400",
 	"stage_editor_typed_angle_applies_before_buttons_1400",
 	"bot_turns_its_anchor_only_on_a_turned_rectangle_1400",
+	"stage_shape_def_presets_and_polygon_validate_1401",
+	"stage_shape_round_trips_save_json_online_1401",
+	"stage_shape_outline_matches_editor_and_preview_1401",
+	"fighter_stands_and_walks_across_each_shape_1401",
+	"bot_route_map_of_shapes_1401",
+	"bot_crosses_a_stage_built_from_shapes_1401",
 	"heckler_award_for_most_landed_boos_1085",
 	"crumbling_ledge_plays_crack_once_per_cycle_1083",
 	"fan_plays_whoosh_on_entry_once_per_second_1084",
@@ -4484,6 +4490,18 @@ func _run_scenario(name: String) -> Array[String]:
 			return await _scenario_bot_crosses_a_stage_by_its_only_ramp_1400()
 		"stage_editor_typed_angle_applies_before_buttons_1400":
 			return await _scenario_stage_editor_typed_angle_applies_before_buttons_1400()
+		"stage_shape_def_presets_and_polygon_validate_1401":
+			return await _scenario_stage_shape_def_presets_and_polygon_validate_1401()
+		"stage_shape_round_trips_save_json_online_1401":
+			return await _scenario_stage_shape_round_trips_save_json_online_1401()
+		"stage_shape_outline_matches_editor_and_preview_1401":
+			return await _scenario_stage_shape_outline_matches_editor_and_preview_1401()
+		"fighter_stands_and_walks_across_each_shape_1401":
+			return await _scenario_fighter_stands_and_walks_across_each_shape_1401()
+		"bot_route_map_of_shapes_1401":
+			return await _scenario_bot_route_map_of_shapes_1401()
+		"bot_crosses_a_stage_built_from_shapes_1401":
+			return await _scenario_bot_crosses_a_stage_built_from_shapes_1401()
 		"bot_turns_its_anchor_only_on_a_turned_rectangle_1400":
 			return await _scenario_bot_turns_its_anchor_only_on_a_turned_rectangle_1400()
 
@@ -69319,7 +69337,7 @@ func _scenario_stage_editor_palette_place_tune_undo_1398() -> Array[String]:
 	var failures: Array[String] = []
 	_stage_editor_reset_1047()
 	var editor: Node = await _stage_editor_1047()
-	if editor.palette_tabs() != ["Terrain", "Launch", "Markers"] or editor.palette_items("Markers") != ["Spawn"] or editor.palette_items("Terrain") != ["Platform"]:
+	if editor.palette_tabs() != ["Terrain", "Launch", "Markers"] or editor.palette_items("Markers") != ["Spawn"] or editor.palette_items("Terrain") != ["Platform", "Ramp", "Triangle", "Circle", "HalfCircle", "RoundedSlab"]:
 		failures.append("tabs %s, terrain %s, markers %s" % [editor.palette_tabs(), editor.palette_items("Terrain"), editor.palette_items("Markers")])
 	(editor.find_child("Tab_Launch", true, false) as Button).pressed.emit()
 	var item: Button = editor.find_child("Item_BouncePad", true, false) as Button
@@ -70490,6 +70508,550 @@ func _scenario_bot_crosses_a_stage_by_its_only_ramp_1400() -> Array[String]:
 				failures.append("%s: the bot never reached the ledge in 40 s (at %s, furthest %.0f)" % [case, player.global_position, furthest])
 			elif furthest < 624.0:
 				failures.append("%s: the bot got up without going round the wall" % case)
+			await _teardown(stage, false)
+	_scenario_completed = true
+	return failures
+
+
+# --- Issue #1401: platform shapes beyond rectangles ---------------------------
+
+const PRESET_SHAPES_1401: Array[String] = ["Ramp", "Triangle", "Circle", "HalfCircle", "RoundedSlab"]
+## An L with its step at the bottom: concave, and its flat top runs over a seam
+## between convex pieces.
+const L_CORNERS_1401: Array = [[-200.0, -30.0], [200.0, -30.0], [200.0, 30.0], [40.0, 30.0], [40.0, 0.0], [-200.0, 0.0]]
+## A flat top with three teeth below: several seams under it.
+const COMB_CORNERS_1401: Array = [[-300.0, -20.0], [300.0, -20.0], [300.0, 60.0], [220.0, 60.0], [210.0, 0.0],
+	[50.0, 0.0], [40.0, 60.0], [-40.0, 60.0], [-50.0, 0.0], [-210.0, 0.0], [-220.0, 60.0], [-300.0, 60.0]]
+
+func _polygon_part_1401(corners: Array, pos: Array = [0.0, -300.0], rotation: float = 0.0) -> Dictionary:
+	var part: Dictionary = {"type": "Polygon", "pos": pos, "params": {"corners": corners}}
+	if rotation != 0.0:
+		part["rotation"] = rotation
+	return part
+
+## A definition of `parts` (JSON shape) on the usual floor and spawns.
+func _shape_def_1401(parts: Array, stage_name: String = "Shapes") -> Dictionary:
+	var def: Dictionary = _stage_with_part_1398(stage_name, parts[0])
+	def["parts"] = [def["parts"][0]] + parts + [{"type": "KillFloor", "pos": [0.0, 900.0]}]
+	return def
+
+## A regular polygon of `n` corners, `radius` px out, in JSON shape.
+func _regular_1401(n: int, radius: float) -> Array:
+	var out: Array = []
+	for i in n:
+		var at: Vector2 = Vector2.from_angle(TAU * i / n) * radius
+		out.append([snappedf(at.x, 0.01), snappedf(at.y, 0.01)])
+	return out
+
+## Each preset at its default, smallest and largest size and a polygon are
+## accepted; a self-crossing, touching, oversized, too small or too long outline,
+## too many corners (a shape and the whole stage) and hostile values are refused,
+## each with its reason.
+func _scenario_stage_shape_def_presets_and_polygon_validate_1401() -> Array[String]:
+	var failures: Array[String] = []
+	var sd: GDScript = load("res://scripts/StageDef.gd")
+	var good: Array = []
+	for type: String in PRESET_SHAPES_1401:
+		var entry: Dictionary = sd.CATALOGUE.get(type, {})
+		if entry.is_empty() or not bool(entry["placeable"]) or not bool(entry["sized"]) or not bool(entry["rotatable"]):
+			failures.append("%s: not a placeable, sized, rotatable part" % type)
+			continue
+		for size: Vector2 in [entry["default_size"], sd.min_size(type), Vector2(2000, 1000)]:
+			good.append([type, {"type": type, "pos": [0, 0], "size": [size.x, size.y]}])
+		good.append(["turned " + type, {"type": type, "pos": [0, 0], "size": [240, 80], "rotation": 135}])
+		var small: Vector2 = sd.min_size(type)
+		var under: Dictionary = sd.validate(_shape_def_1401([{"type": type, "pos": [0, 0], "size": [small.x - 1.0, small.y]}]))
+		if under["ok"] or not String(under["reason"]).contains("smaller than"):
+			failures.append("%s under its smallest size: '%s'" % [type, under["reason"]])
+	good.append(["flipped ramp", {"type": "Ramp", "pos": [0, 0], "size": [240, 80], "params": {"flipped": true}}])
+	good.append(["L polygon", _polygon_part_1401(L_CORNERS_1401)])
+	good.append(["comb polygon", _polygon_part_1401(COMB_CORNERS_1401, [0.0, -300.0], 30.0)])
+	good.append(["midpoint on an edge", _polygon_part_1401([[-50, -20], [0, -20], [50, -20], [50, 20], [-50, 20]])])
+	good.append(["32 corners", _polygon_part_1401(_regular_1401(32, 200.0))])
+	# A concave outline's pieces are convex and cover it, at any turn.
+	for corners: Array in [L_CORNERS_1401, COMB_CORNERS_1401]:
+		var outline: PackedVector2Array = sd.local_outline(_polygon_part_1401(corners))
+		for degrees in range(0, 360, 15):
+			var covered: float = 0.0
+			var convex: bool = true
+			for piece: PackedVector2Array in sd.convex_pieces(outline, deg_to_rad(degrees)):
+				covered += _area_1401(piece)
+				convex = convex and Geometry2D.decompose_polygon_in_convex(piece).size() == 1
+			if not convex or absf(covered - _area_1401(outline)) > 2.0:
+				failures.append("turned %d: pieces cover %.0f of %.0f, convex %s" % [degrees, covered, _area_1401(outline), convex])
+	for case: Array in good:
+		var res: Dictionary = sd.validate(_shape_def_1401([case[1]]))
+		if not res["ok"]:
+			failures.append("%s refused: %s" % [case[0], res["reason"]])
+	if not failures.is_empty():
+		_scenario_completed = true
+		return failures
+	var huge: Array = []
+	for i in 200000:
+		huge.append([i, i])
+	var ten_circles: Array = []
+	for i in 11:
+		ten_circles.append({"type": "Circle", "pos": [0, -300], "size": [64, 64]})
+	var nine_big: Array = []
+	for i in 9:
+		nine_big.append(_polygon_part_1401(_regular_1401(32, 100.0)))
+	var square: Array = [[-50, -50], [50, -50], [50, 50], [-50, 50]]
+	var bad: Array = [
+		["bow tie", _polygon_part_1401([[-50, -50], [50, 50], [50, -50], [-50, 50]]), "crosses or touches itself"],
+		["pinched", _polygon_part_1401([[-100, -50], [100, -50], [0, 0], [100, 50], [-100, 50], [0, 0]]), "crosses or touches itself"],
+		["corner on an edge", _polygon_part_1401([[-100, -50], [100, -50], [100, 50], [0, -50], [-100, 50]]), "crosses or touches itself"],
+		["all in a line", _polygon_part_1401([[0, 0], [100, 0], [50, 0]]), "crosses or touches itself"],
+		["spike", _polygon_part_1401([[-50, -50], [50, -50], [50, 50], [50, 0], [-50, 50]]), "crosses or touches itself"],
+		["duplicate corner", _polygon_part_1401([[-50, -50], [50, -50], [50, -50], [50, 50], [-50, 50]]), "edge shorter than"],
+		["short edge", _polygon_part_1401([[-50, -50], [50, -50], [50, -48], [50, 50], [-50, 50]]), "edge shorter than"],
+		["sliver of area", _polygon_part_1401([[0, 0], [20, 0], [0, 20]]), "covers less than"],
+		["too wide", _polygon_part_1401([[-1100, -50], [1100, -50], [0, 50]]), "oversize"],
+		["too tall", _polygon_part_1401([[-50, -600], [50, -600], [0, 600]]), "oversize"],
+		["two corners", _polygon_part_1401([[0, 0], [100, 0]]), "3 to 32 corners"],
+		["33 corners", _polygon_part_1401(_regular_1401(33, 200.0)), "3 to 32 corners"],
+		["200000 corners", _polygon_part_1401(huge), "3 to 32 corners"],
+		["corner far away", _polygon_part_1401([[1.0e9, 0], [50, 50], [-50, 50]]), "too far"],
+		["corner not a pair", _polygon_part_1401([[0], [50, 50], [-50, 50]]), "[x, y] corners"],
+		["corner not a number", _polygon_part_1401([["0", 0], [50, 50], [-50, 50]]), "[x, y] corners"],
+		["corner infinite", _polygon_part_1401([[INF, 0], [50, 50], [-50, 50]]), "[x, y] corners"],
+		["corner NaN", _polygon_part_1401([[NAN, 0], [50, 50], [-50, 50]]), "[x, y] corners"],
+		["corners not a list", {"type": "Polygon", "pos": [0, 0], "params": {"corners": "square"}}, "3 to 32 corners"],
+		["no corners", {"type": "Polygon", "pos": [0, 0]}, "needs 'corners'"],
+		["polygon with a size", {"type": "Polygon", "pos": [0, 0], "size": [10, 10], "params": {"corners": square}}, "takes no size"],
+		["one-way ramp", {"type": "Ramp", "pos": [0, 0], "size": [240, 80], "params": {"one_way": true}}, "unknown param"],
+		["flipped not a bool", {"type": "Ramp", "pos": [0, 0], "size": [240, 80], "params": {"flipped": 1}}, "true or false"],
+		["corner out of bounds", _polygon_part_1401(square, [3980.0, 0.0]), "out of bounds"],
+		["turned corner out of bounds", _polygon_part_1401(square, [3945.0, 0.0], 45.0), "out of bounds"],
+	]
+	for case: Array in bad:
+		var began: int = Time.get_ticks_msec()
+		var res: Dictionary = sd.validate(_shape_def_1401([case[1]]))
+		var took: int = Time.get_ticks_msec() - began
+		if res["ok"] or not String(res["reason"]).contains(case[2]):
+			failures.append("%s: ok %s, '%s' (wanted '%s')" % [case[0], res["ok"], res["reason"], case[2]])
+		if took > 500:
+			failures.append("%s: took %d ms to refuse" % [case[0], took])
+	for case: Array in [["11 circles", ten_circles], ["9 polygons of 32", nine_big]]:
+		var res: Dictionary = sd.validate(_shape_def_1401(case[1]))
+		if res["ok"] or not String(res["reason"]).contains("too many corners"):
+			failures.append("%s over the stage's corners: ok %s, '%s'" % [case[0], res["ok"], res["reason"]])
+	var at_cap: Dictionary = sd.validate(_shape_def_1401(nine_big.slice(0, 8)))
+	if not at_cap["ok"]:
+		failures.append("256 corners in all refused: %s" % at_cap["reason"])
+	var v1: Dictionary = _shape_def_1401([{"type": "Ramp", "pos": [0, 0], "size": [240, 80]}])
+	v1["schema"] = 1
+	v1["parts"][0].erase("params")
+	if sd.validate(v1)["ok"] or not String(sd.validate(v1)["reason"]).contains("unknown type"):
+		failures.append("schema 1 took a shape: %s" % sd.validate(v1)["reason"])
+	# The one outline check the editor asks, and the outline it draws.
+	if sd.outline_problem(PackedVector2Array([Vector2(-50, -50), Vector2(50, 50), Vector2(50, -50), Vector2(-50, 50)])) != "crosses or touches itself":
+		failures.append("outline_problem missed a bow tie")
+	var ramp: PackedVector2Array = sd.local_outline({"type": "Ramp", "pos": [10, 10], "size": [200, 100]})
+	if ramp != PackedVector2Array([Vector2(-100, 50), Vector2(100, -50), Vector2(100, 50)]) or sd.outline_problem(ramp) != "":
+		failures.append("the ramp's outline is %s" % [ramp])
+	var flipped: PackedVector2Array = sd.local_outline({"type": "Ramp", "pos": [10, 10], "size": [200, 100], "params": {"flipped": true}})
+	if flipped != PackedVector2Array([Vector2(-100, -50), Vector2(100, 50), Vector2(-100, 50)]):
+		failures.append("the flipped ramp's outline is %s" % [flipped])
+	if ControllerServerScript.PROTOCOL_VERSION < 7:
+		failures.append("protocol %d: a joiner from before shapes would be let in" % ControllerServerScript.PROTOCOL_VERSION)
+	_scenario_completed = true
+	return failures
+
+## Every shape part of `stage`, by name: its turn, visual outline and collision
+## pieces, as the node has them.
+func _shapes_of_1401(stage: Node) -> Dictionary:
+	var out: Dictionary = {}
+	for node: Node in stage.find_children("Part*", "StaticBody2D", true, false):
+		var body := node as StaticBody2D
+		var pieces: Array = []
+		var visual: Polygon2D = null
+		for child: Node in body.get_children():
+			if child is CollisionShape2D and (child as CollisionShape2D).shape is ConvexPolygonShape2D:
+				if not String(child.name).begins_with(String(body.name) + "Shape"):
+					pieces.append("misnamed " + String(child.name))
+				pieces.append(((child as CollisionShape2D).shape as ConvexPolygonShape2D).points)
+			elif child is Polygon2D and child.name == String(body.name) + "Visual":
+				visual = child
+		if visual != null and not pieces.is_empty():
+			out[String(body.name)] = {"at": body.position, "turn": body.rotation, "visual": visual.polygon, "pieces": pieces, "color": visual.color}
+	return out
+
+## The area the `pieces` cover between them.
+func _area_1401(points: PackedVector2Array) -> float:
+	var twice: float = 0.0
+	for i in points.size():
+		twice += points[i].cross(points[(i + 1) % points.size()])
+	return absf(twice) * 0.5
+
+## Every preset and two polygons keep their outline and turn through JSON, a saved
+## file, the packed scene a round plays and an Online client's rebuild; the client
+## draws them in the host's tinted colour, and drops a hostile definition.
+func _scenario_stage_shape_round_trips_save_json_online_1401() -> Array[String]:
+	var failures: Array[String] = []
+	var parts: Array = []
+	for i in PRESET_SHAPES_1401.size():
+		parts.append({"type": PRESET_SHAPES_1401[i], "pos": [-600.0 + 300.0 * i, -300.0], "size": [200.0, 80.0], "rotation": 10.0 * i})
+	parts[0]["params"] = {"flipped": true}
+	parts.append(_polygon_part_1401(L_CORNERS_1401, [-300.0, -600.0], -20.0))
+	parts.append(_polygon_part_1401(COMB_CORNERS_1401, [400.0, -600.0]))
+	var def: Dictionary = _shape_def_1401(parts)
+	var checked: Dictionary = StageDef1049.validate(def)
+	if not checked["ok"]:
+		return ["the fixture was refused: %s" % checked["reason"]]
+	var wire: Dictionary = StageDef1049.to_json_data(checked["def"])
+	var again: Dictionary = StageDef1049.validate_text(JSON.stringify(wire))
+	if not again["ok"] or again["def"] != checked["def"]:
+		failures.append("JSON round trip: %s" % again["reason"])
+	_stages_dir_1047()
+	var stored: Dictionary = CustomStages1047.save(def, PackedStringArray(), true)
+	var loaded: Dictionary = CustomStages1047.load_stage(String(stored.get("key", "")))
+	if not bool(stored["ok"]) or not bool(loaded["ok"]) or loaded["def"] != wire:
+		failures.append("saved and loaded: %s %s" % [stored.get("reason", ""), loaded.get("reason", "")])
+	CustomStages1047.dir_override = ""
+	var host_stage: Node2D = StageBuilder1049.pack(StageBuilder1049.build(wire)["stage"]).instantiate()
+	host_stage.set("stage_index", RemoteClientScript241.stage_paths().size()) # the client's mood
+	get_root().add_child(host_stage)
+	await process_frame
+	var host: Dictionary = _shapes_of_1401(host_stage)
+	if host.size() != parts.size():
+		failures.append("the host built %d shapes of %d" % [host.size(), parts.size()])
+	for key: String in host:
+		var shape: Dictionary = host[key]
+		var covered: float = 0.0
+		for piece: Variant in shape["pieces"]:
+			if piece is PackedVector2Array:
+				covered += _area_1401(piece)
+			else:
+				failures.append("%s: %s" % [key, piece])
+		if absf(covered - _area_1401(shape["visual"])) > 2.0:
+			failures.append("%s: the pieces cover %.0f of the outline's %.0f" % [key, covered, _area_1401(shape["visual"])])
+	if host.has("Part1") and (host["Part1"]["pieces"].size() != 1 or host["Part6"]["pieces"].size() < 2):
+		failures.append("a ramp has %d pieces, the L %d" % [host["Part1"]["pieces"].size(), host["Part6"]["pieces"].size()])
+	var rig: Dictionary = {"nodes": [], "relay": null}
+	var custom_id: int = RemoteClientScript241.stage_paths().size()
+	var client: Node = await _rc_client_241(rig, "ws://127.0.0.1:1")
+	client._on_host_text(JSON.stringify({"t": "stage_def", "id": custom_id, "def": wire}))
+	_pf_feed_976(client, _rc_world_241(custom_id, 1))
+	await process_frame
+	var copy: Dictionary = _shapes_of_1401(client)
+	if copy != host:
+		failures.append("the client's shapes %s differ from the host's %s" % [copy.keys(), host.keys()])
+	var hostile: Dictionary = wire.duplicate(true)
+	hostile["parts"][1] = _polygon_part_1401([[-50, -50], [50, 50], [50, -50], [-50, 50]])
+	client._on_host_text(JSON.stringify({"t": "stage_def", "id": custom_id + 1, "def": hostile}))
+	if client._custom_stages.has(custom_id + 1):
+		failures.append("the client kept a self-crossing shape")
+	await _rc_close_241(rig)
+	host_stage.queue_free()
+	await process_frame
+	_scenario_completed = true
+	return failures
+
+## `outline` turned `degrees` about its centre and put at `pos`.
+func _placed_1401(outline: PackedVector2Array, pos: Array, degrees: float) -> PackedVector2Array:
+	return Transform2D(deg_to_rad(degrees), Vector2(pos[0], pos[1])) * outline
+
+## The editor draws each shape with the outline the round collides with, picks it
+## by that outline, keeps a placed or resized preset and a turned or moved polygon
+## valid, and the drawn preview fills the shape, not its box.
+func _scenario_stage_shape_outline_matches_editor_and_preview_1401() -> Array[String]:
+	var failures: Array[String] = []
+	_put_away_notice_1398()
+	_stage_editor_reset_1047()
+	_stages_dir_1047()
+	var def: Dictionary = _shape_def_1401([
+		{"type": "Triangle", "pos": [-400.0, -300.0], "size": [240.0, 160.0]},
+		{"type": "Circle", "pos": [0.0, -300.0], "size": [160.0, 160.0], "rotation": 20.0},
+		_polygon_part_1401(L_CORNERS_1401, [400.0, -300.0], 90.0)])
+	var stored: Dictionary = CustomStages1047.save(def, PackedStringArray(), true)
+	var editor: Node = await _stage_editor_1047()
+	editor.open_key(String(stored.get("key", "")))
+	var stage: Node2D = StageBuilder1049.build(editor.working_def())["stage"]
+	get_root().add_child(stage)
+	for i in [1, 2, 3]:
+		var drawn: PackedVector2Array = editor.drawn_part(i)["corners"]
+		var node: Node2D = stage.get_node("Part%d" % i) as Node2D
+		var built: PackedVector2Array = node.transform * (node.get_node("Part%dVisual" % i) as Polygon2D).polygon
+		if drawn.size() != built.size():
+			failures.append("part %d is drawn with %d corners, built with %d" % [i, drawn.size(), built.size()])
+			continue
+		for k in drawn.size():
+			if drawn[k].distance_to(built[k]) > 0.01:
+				failures.append("part %d's drawn corner %s is not the built one %s" % [i, drawn[k], built[k]])
+				break
+	stage.queue_free()
+	# The triangle's top corners are empty; the turned L stands on end.
+	for case: Array in [[Vector2(-400, -260), 1], [Vector2(-505, -370), -1], [Vector2(415, -450), 3], [Vector2(385, -300), -1]]:
+		var item: Dictionary = editor.item_at(case[0])
+		if item != ({} if case[1] < 0 else {"kind": "part", "index": case[1]}):
+			failures.append("picking at %s gave %s, wanted part %d" % [case[0], item, case[1]])
+	# The triangle alone on a card: it fills about half of its own box.
+	var alone: Dictionary = {"parts": [editor.working_def()["parts"][1]], "spawns": []}
+	var image: Image = (load("res://scripts/StagePreviews.gd") as GDScript).draw_preview(alone).get_image()
+	var fill: Color = StageDef1049.CATALOGUE["Triangle"]["color"]
+	var lit: int = 0
+	var box := Rect2i()
+	for y in image.get_height():
+		for x in image.get_width():
+			if _color_distance(image.get_pixel(x, y), fill) < 0.02:
+				lit += 1
+				box = Rect2i(x, y, 1, 1) if box.size == Vector2i.ZERO else box.merge(Rect2i(x, y, 1, 1))
+	var share: float = float(lit) / maxf(box.get_area(), 1.0)
+	if share < 0.35 or share > 0.65:
+		failures.append("the preview's triangle fills %.2f of its box %s" % [share, box])
+	# Each preset from the palette: a click, a tiny drag and a resize to nothing all stay valid.
+	for type: String in PRESET_SHAPES_1401:
+		editor.new_stage()
+		if not editor.pick_part(type):
+			failures.append("%s cannot be picked" % type)
+			continue
+		_editor_click_1398(editor, Vector2(-300, -400))
+		editor.world_press(Vector2(300, -400))
+		editor.world_drag(Vector2(303, -397))
+		editor.world_drag(Vector2(308, -392))
+		editor.world_release(Vector2(308, -392))
+		editor.set_tool("select")
+		editor.select_at(Vector2(-300, -395))
+		var grip: Vector2 = editor.handle_point(4)
+		editor.world_press(grip)
+		editor.world_drag(grip - Vector2(2000, 2000))
+		editor.world_release(grip - Vector2(2000, 2000))
+		var checked: Dictionary = StageDef1049.validate(editor.working_def())
+		if (editor.working_def()["parts"] as Array).size() != 4 or not checked["ok"]:
+			failures.append("%s: %d parts, %s" % [type, editor.working_def()["parts"].size(), checked["reason"]])
+	# A polygon moved and turned at the edge of the world stays inside it.
+	var edge: Dictionary = CustomStages1047.save(_shape_def_1401([_polygon_part_1401(L_CORNERS_1401, [3700.0, -300.0])], "Edge"),
+		PackedStringArray(), true)
+	editor.open_key(String(edge.get("key", "")))
+	editor.set_tool("select")
+	editor.world_press(Vector2(3700, -320))
+	editor.world_drag(Vector2(5000, -320))
+	editor.world_release(Vector2(5000, -320))
+	var moved: Dictionary = StageDef1049.validate(editor.working_def())
+	if not moved["ok"] or editor.working_def()["parts"][1]["pos"][0] != 3800.0:
+		failures.append("moved past the edge: %s %s" % [editor.working_def()["parts"][1]["pos"], moved["reason"]])
+	var knob: Vector2 = editor.rotate_handle_point()
+	if knob.y > -350.0:
+		failures.append("the polygon's turn handle is at %s, wanted above it" % knob)
+	editor.set_angle(90.0)
+	var turned: Dictionary = StageDef1049.validate(editor.working_def())
+	if not turned["ok"] or float(editor.working_def()["parts"][1].get("rotation", 0.0)) != 90.0:
+		failures.append("turned at the edge: %s" % turned["reason"])
+	editor.queue_free()
+	await process_frame
+	_stage_editor_reset_1047()
+	CustomStages1047.dir_override = ""
+	_scenario_completed = true
+	return failures
+
+## A stage of one `shape` (JSON shape) over a floor whose top is at y 0.
+func _walk_stage_1401(shape: Dictionary) -> Node2D:
+	return _built_stage_1400([{"type": "Platform", "pos": [0.0, 20.0], "size": [2000.0, 40.0]}, shape])
+
+## How deep (px) a swung fighter's body may go into what it walks on: a plain
+## Platform shows up to 11.8 in these same walks, a wedge-split polygon over 25.
+const DEEPEST_1401: float = 14.0
+
+## A fighter swung along to the right from `from` for at most `ticks`, until it
+## passes `until_x`: {"ticks" (-1 never), "sunk" (the deepest its body went into
+## `outline` or under the floor, px), "rode" (it passed over the shape's middle on
+## top of it), "at"}.
+func _walk_right_1401(stage: Node2D, player: RigidBody2D, outline: PackedVector2Array, until_x: float, period: float, ticks: int = 1500) -> Dictionary:
+	var out: Dictionary = {"ticks": -1, "sunk": 0.0, "inside": 0, "rode": false, "at": Vector2.ZERO}
+	var top: float = INF
+	var mid: float = 0.0
+	for p: Vector2 in outline:
+		top = minf(top, p.y)
+		mid += p.x / outline.size()
+	for tick in ticks:
+		player.set_input_vector(Vector2.from_angle(TAU * (tick / 60.0) / period))
+		await physics_frame
+		var at: Vector2 = player.global_position
+		out["at"] = at
+		var gap: float = INF
+		for i in outline.size():
+			gap = minf(gap, at.distance_to(Geometry2D.get_closest_point_to_segment(at, outline[i], outline[(i + 1) % outline.size()])))
+		if Geometry2D.is_point_in_polygon(at, outline):
+			gap = -gap
+			out["inside"] += 1
+		out["sunk"] = maxf(out["sunk"], maxf(PLAYER_RADIUS - gap, at.y + PLAYER_RADIUS))
+		if absf(at.x - mid) < 40.0 and at.y < top:
+			out["rode"] = true
+		if at.x > until_x:
+			out["ticks"] = tick
+			break
+	return out
+
+## A real fighter rests on top of each preset and a polygon, and swings itself
+## across each without falling into it, and across a polygon's seams as readily
+## as across a plain platform.
+func _scenario_fighter_stands_and_walks_across_each_shape_1401() -> Array[String]:
+	var failures: Array[String] = []
+	# [name, part, where to stand: x]. Each sits on or sunk into a floor at y 0.
+	var cases: Array = [
+		["Ramp", {"type": "Ramp", "pos": [0.0, -40.0], "size": [400.0, 80.0]}, 80.0],
+		["flipped Ramp", {"type": "Ramp", "pos": [0.0, -40.0], "size": [400.0, 80.0], "params": {"flipped": true}}, -80.0],
+		["Triangle", {"type": "Triangle", "pos": [0.0, -30.0], "size": [600.0, 60.0]}, 0.0],
+		["Circle", {"type": "Circle", "pos": [0.0, 240.0], "size": [600.0, 600.0]}, 0.0],
+		["HalfCircle", {"type": "HalfCircle", "pos": [0.0, -40.0], "size": [600.0, 80.0]}, 0.0],
+		["RoundedSlab", {"type": "RoundedSlab", "pos": [0.0, -14.0], "size": [400.0, 40.0]}, 0.0],
+		["comb polygon", _polygon_part_1401(COMB_CORNERS_1401, [0.0, -10.0]), -50.0],
+		["L polygon", _polygon_part_1401(L_CORNERS_1401, [0.0, -4.0]), 40.0],
+		# Corners along its own walking surface: a seam on the flat every 80 px.
+		["jagged-bottomed polygon", _polygon_part_1401([[-320, -20], [320, -20], [320, 40], [240, 0], [160, 40], [80, 0],
+			[0, 40], [-80, 0], [-160, 40], [-240, 0], [-320, 40]], [0.0, -4.0]), 80.0],
+	]
+	for case: Array in cases:
+		var stage: Node2D = _walk_stage_1401(case[1])
+		if stage == null:
+			failures.append("%s: the fixture did not build" % case[0])
+			continue
+		var body: Node2D = stage.get_node("Part1") as Node2D
+		var outline: PackedVector2Array = body.transform * (body.get_node("Part1Visual") as Polygon2D).polygon
+		# Stands: dropped from just above, it is at rest on the outline.
+		var x: float = case[2]
+		var player: RigidBody2D = _spawn_player(stage, Vector2(x, -200.0))
+		await _await_ticks(150)
+		var at: Vector2 = player.global_position
+		var surface: float = 0.0
+		for i in outline.size():
+			var hit: Variant = Geometry2D.segment_intersects_segment(Vector2(at.x, -500), Vector2(at.x, 100), outline[i], outline[(i + 1) % outline.size()])
+			if hit != null:
+				surface = minf(surface, (hit as Vector2).y)
+		if absf(at.y + PLAYER_RADIUS - surface) > 5.0 or player.linear_velocity.length() > 20.0 or surface > -10.0:
+			failures.append("%s: not standing on it: at %s, top there %.0f, speed %.0f" % [case[0], at, surface, player.linear_velocity.length()])
+		await _teardown(stage, false)
+		# Walks across: from the floor on one side to past the other, over the top.
+		var half: float = 0.0
+		for p: Vector2 in outline:
+			half = maxf(half, absf(p.x))
+		var best: Dictionary = {}
+		var used: float = 0.0
+		for period: float in [0.7, 0.9, 0.6, 1.1]:
+			stage = _walk_stage_1401(case[1])
+			player = _spawn_player(stage, Vector2(-half - 60.0, -26.0))
+			await _await_ticks(30)
+			best = await _walk_right_1401(stage, player, outline, half + 40.0, period)
+			await _teardown(stage, false)
+			used = period
+			if best["ticks"] >= 0 and best["rode"]:
+				break
+		print("      %s: across in %d ticks (%.1f s swing), deepest %.1f px" % [case[0], best["ticks"], used, best["sunk"]])
+		if best["ticks"] < 0 or not best["rode"]:
+			failures.append("%s: never got across the top (at %s, rode %s)" % [case[0], best["at"], best["rode"]])
+		if best["sunk"] > DEEPEST_1401 or best["inside"] > 0:
+			failures.append("%s: the body went %.1f px into the shape or floor (%d ticks inside)" % [case[0], best["sunk"], best["inside"]])
+	# Seams: walking a 1200 px top made of many pieces, against one platform.
+	var comb: Array = [[-600, -20], [600, -20], [600, 80]]
+	for i in 7:
+		var tooth: float = 480.0 - 160.0 * i
+		comb.append_array([[tooth, 80], [tooth - 10, 0], [tooth - 70, 0], [tooth - 80, 80]])
+	comb.append([-600, 80])
+	# One swing's time is chaotic (a tick's difference grows), so the two are
+	# compared over ten walks each: five swings from two starts.
+	var strip := PackedVector2Array([Vector2(-600, -240), Vector2(600, -240), Vector2(600, -200), Vector2(-600, -200)])
+	var flats: Array = [{"type": "Platform", "pos": [0.0, -220.0], "size": [1200.0, 40.0]}, _polygon_part_1401(comb, [0.0, -220.0])]
+	var took: Array = [0, 0]
+	for period: float in [0.6, 0.7, 0.8, 0.9, 1.0]:
+		for from: float in [-540.0, -500.0]:
+			for i in 2:
+				var stage: Node2D = _walk_stage_1401(flats[i])
+				var player: RigidBody2D = _spawn_player(stage, Vector2(from, -270.0))
+				await _await_ticks(30)
+				var walk: Dictionary = await _walk_right_1401(stage, player, strip, 500.0, period, 2400)
+				took[i] += walk["ticks"] if walk["ticks"] >= 0 else 2400
+				if i == 1:
+					var on_top: float = walk["sunk"] if walk["at"].y < -200.0 else 0.0
+					if stage.get_node("Part1").get_child_count() < 6:
+						failures.append("the comb has no seams to walk: %d nodes" % stage.get_node("Part1").get_child_count())
+					if walk["ticks"] < 0 or walk["inside"] > 0 or on_top > DEEPEST_1401:
+						failures.append("comb, %.1f s swing from %.0f: across in %d ticks, %.1f px in, %d ticks inside" % [
+								period, from, walk["ticks"], on_top, walk["inside"]])
+				await _teardown(stage, false)
+	print("      ten walks of 1040 px: platform %d ticks, seamed polygon %d ticks" % [took[0], took[1]])
+	if took[1] > took[0] * 1.15:
+		failures.append("snagged on seams: %d ticks against the platform's %d" % [took[1], took[0]])
+	_scenario_completed = true
+	return failures
+
+## The route map of shapes: a ramp's slope, a polygon's flat top, a half circle's
+## dome as walkable slopes joined by walking, and nothing from a steep triangle.
+func _scenario_bot_route_map_of_shapes_1401() -> Array[String]:
+	var failures: Array[String] = []
+	var stage: Node2D = _built_stage_1400([
+		{"type": "Platform", "pos": [0.0, 420.0], "size": [2000.0, 40.0]},
+		# 20 degrees, rising right, its foot on the floor.
+		{"type": "Ramp", "pos": [-500.0, 327.0], "size": [400.0, 146.0]},
+		_polygon_part_1401([[-100, -20], [100, -20], [100, 20], [0, 40], [-100, 20]], [0.0, 100.0]),
+		{"type": "HalfCircle", "pos": [500.0, 360.0], "size": [600.0, 80.0]},
+		{"type": "Triangle", "pos": [-500.0, -100.0], "size": [200.0, 200.0]},
+		{"type": "RoundedSlab", "pos": [500.0, 0.0], "size": [300.0, 40.0]}])
+	if stage == null:
+		return ["the fixture did not build"]
+	await _await_ticks(2)
+	var routes: RefCounted = BotRoutesScript1299.new()
+	routes.build(stage, stage.get_world_2d().direct_space_state, [] as Array[RID], [] as Array[Node2D],
+			Callable(), Callable(), BotScript.MAX_DROP)
+	var floor_i: int = routes.surface_at(0.0, 400.0)
+	var ramp: int = routes.surface_at(-500.0, 327.0)
+	var top: int = routes.surface_at(0.0, 80.0)
+	var dome: int = routes.surface_at(420.0, 325.0)
+	var slab: int = routes.surface_at(500.0, -20.0)
+	if -1 in [floor_i, ramp, top, dome, slab] or routes.surface_at(-500.0, -100.0) != -1:
+		failures.append("surfaces %s: floor %d, ramp %d, top %d, dome %d, slab %d" % [routes.surfaces, floor_i, ramp, top, dome, slab])
+		await _teardown(stage)
+		return failures
+	if absf(BotRoutesScript1299.y_at(routes.surfaces[ramp], -400.0) - (327.0 - 36.5)) > 2.0:
+		failures.append("the ramp's heights are %s" % [routes.surfaces[ramp]])
+	if not BotRoutesScript1299.is_level(routes.surfaces[slab]) or routes.surfaces[slab]["x0"] > 365.0 or routes.surfaces[slab]["x1"] < 635.0:
+		failures.append("the slab's top is %s, wanted level nearly end to end" % [routes.surfaces[slab]])
+	var walks := func(from: int, to: int) -> bool:
+		return routes.links.any(func(l: Dictionary) -> bool:
+			return l["kind"] == BotRoutesScript1299.WALK and l["from"] == from and l["to"] == to)
+	if not walks.call(floor_i, ramp) or not walks.call(ramp, floor_i):
+		failures.append("no walk between the floor and the ramp: %s" % [routes.links])
+	var near_side: int = routes.surface_at(420.0, 325.0)
+	var far_side: int = routes.surface_at(580.0, 325.0)
+	if near_side < 0 or far_side < 0 or far_side == near_side or not walks.call(near_side, far_side) or not walks.call(far_side, near_side):
+		failures.append("no walk over the dome: %d and %d" % [near_side, far_side])
+	await _teardown(stage)
+	return failures
+
+## The bot-crosses-a-ramp stage made of shapes: a rounded slab floor, a polygon
+## ledge and a solid Ramp as the only way up, both ways round, over two seeds.
+func _scenario_bot_crosses_a_stage_built_from_shapes_1401() -> Array[String]:
+	var failures: Array[String] = []
+	var run: float = 270.0 / tan(deg_to_rad(30.0))
+	for way: float in [1.0, -1.0]:
+		for seed_value: int in [BOT_SEED, BOT_SEED + 1]:
+			var case: String = "ramp way %d seed %d" % [int(way), seed_value]
+			var stage: Node2D = _built_stage_1400([
+				{"type": "RoundedSlab", "pos": [0.0, 420.0], "size": [2000.0, 40.0]},
+				_polygon_part_1401([[-250, -12], [250, -12], [250, 12], [0, 30], [-250, 12]], [-350.0 * way, 182.0]),
+				{"type": "Ramp", "pos": [(-100.0 + run * 0.5) * way, 305.0], "size": [run, 270.0], "params": {"flipped": way > 0.0}},
+				{"type": "Platform", "pos": [510.0 * way, 232.0], "size": [228.0, 24.0]},
+				{"type": "Platform", "pos": [408.0 * way, 70.0], "size": [24.0, 300.0]}])
+			if stage == null:
+				return ["the fixture did not build"]
+			var player: RigidBody2D = _spawn_player(stage, Vector2(596.0 * way, 190.0))
+			var rival: RigidBody2D = _spawn_player(stage, Vector2(-450.0 * way, 144.0))
+			rival.freeze = true
+			await _await_ticks(30)
+			var bot: Node = BotScript.new()
+			bot.rng.seed = seed_value
+			bot.player = player
+			bot.output = player.set_input_vector
+			stage.add_child(bot)
+			var up_at: float = -1.0
+			for tick in 2400:
+				await physics_frame
+				var at: Vector2 = player.global_position
+				if at.x * way < -110.0 and at.x * way > -600.0 and absf(at.y - (170.0 - PLAYER_RADIUS)) < 8.0:
+					up_at = tick / 60.0
+					break
+			print("      %s: on the ledge at %.1f s" % [case, up_at])
+			if up_at < 0.0:
+				failures.append("%s: the bot never reached the ledge in 40 s (at %s)" % [case, player.global_position])
 			await _teardown(stage, false)
 	_scenario_completed = true
 	return failures

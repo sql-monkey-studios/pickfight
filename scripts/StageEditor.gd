@@ -375,7 +375,7 @@ static func _part_rect(part: Dictionary) -> Rect2:
 ## the round builds, and its "corners".
 func drawn_part(i: int) -> Dictionary:
 	var geometry: Dictionary = StageDefScript.part_geometry(_parts()[i])
-	geometry["corners"] = StageDefScript.geometry_corners(geometry)
+	geometry["corners"] = StageDefScript.world_outline(_parts()[i])
 	var marked: bool = bool(StageDefScript.CATALOGUE[_parts()[i]["type"]]["shows_direction"])
 	geometry["chevron"] = _chevron(geometry) if marked else PackedVector2Array()
 	return geometry
@@ -389,11 +389,11 @@ func _chevron(geometry: Dictionary) -> PackedVector2Array:
 	var half: Vector2 = right * (CHEVRON_HALF_PX / _zoom)
 	return PackedVector2Array([base - half, base + up * (CHEVRON_HEIGHT_PX / _zoom), base + half])
 
-## `rect` kept to StageDef's size limits and bounds.
-static func _boxed(rect: Rect2) -> Rect2:
+## `rect` kept to StageDef's size limits (`least` the part's smallest) and bounds.
+static func _boxed(rect: Rect2, least: Vector2) -> Rect2:
 	var size := Vector2(
-		clampf(rect.size.x, StageDefScript.MIN_PART_SIDE, StageDefScript.MAX_PART_WIDTH),
-		clampf(rect.size.y, StageDefScript.MIN_PART_SIDE, StageDefScript.MAX_PART_HEIGHT))
+		clampf(rect.size.x, least.x, StageDefScript.MAX_PART_WIDTH),
+		clampf(rect.size.y, least.y, StageDefScript.MAX_PART_HEIGHT))
 	var origin := Vector2(
 		clampf(rect.position.x, -StageDefScript.BOUNDS_X, StageDefScript.BOUNDS_X - size.x),
 		clampf(rect.position.y, -StageDefScript.BOUNDS_Y, StageDefScript.BOUNDS_Y - size.y))
@@ -403,15 +403,23 @@ static func _boxed(rect: Rect2) -> Rect2:
 func _set_box(i: int, rect: Rect2) -> void:
 	var part: Dictionary = _parts()[i]
 	if not bool(StageDefScript.CATALOGUE[part["type"]]["sized"]):
-		part["pos"] = _arr(_clamp_point(rect.get_center()))
+		part["pos"] = _arr(_held(part, rect.get_center()))
 		return
-	var boxed: Rect2 = _boxed(rect)
+	var boxed: Rect2 = _boxed(rect, StageDefScript.min_size(part["type"]))
 	var turn: float = deg_to_rad(float(part.get("rotation", 0.0)))
 	if not is_zero_approx(turn): # kept inside the bounds as turned, as StageDef checks it
 		var limit: Vector2 = Vector2(StageDefScript.BOUNDS_X, StageDefScript.BOUNDS_Y) - StageDefScript.half_extents(boxed.size, turn)
 		boxed.position = rect.get_center().clamp(-limit, limit) - boxed.size * 0.5
 	part["pos"] = _arr(boxed.get_center())
 	part["size"] = _arr(boxed.size)
+
+## Where an unsized `part` centred at `at` goes: in bounds, and a polygon's
+## turned corners with it (#1401).
+static func _held(part: Dictionary, at: Vector2) -> Vector2:
+	var local: Rect2 = StageDefScript.outline_box(
+		Transform2D(deg_to_rad(float(part.get("rotation", 0.0))), Vector2.ZERO) * StageDefScript.local_outline(part))
+	var bounds := Vector2(StageDefScript.BOUNDS_X, StageDefScript.BOUNDS_Y)
+	return at.clamp(-bounds - local.position.min(Vector2.ZERO), bounds - local.end.max(Vector2.ZERO))
 
 ## A part's settings at their catalogue defaults, in JSON shape.
 static func _default_params(type: String) -> Dictionary:
@@ -547,6 +555,12 @@ func item_at(p: Vector2) -> Dictionary:
 	return {}
 
 static func _part_has_point(part: Dictionary, p: Vector2, slack: float) -> bool:
+	if StageDefScript.is_shape(part["type"]): # its outline, not its box (#1401)
+		var outline: PackedVector2Array = StageDefScript.world_outline(part)
+		for i in outline.size():
+			if Geometry2D.get_closest_point_to_segment(p, outline[i], outline[(i + 1) % outline.size()]).distance_to(p) <= slack:
+				return true
+		return Geometry2D.is_point_in_polygon(p, outline)
 	var geometry: Dictionary = StageDefScript.part_geometry(part)
 	var local: Vector2 = Transform2D(float(geometry["angle"]), geometry["pos"] as Vector2).affine_inverse() * p
 	var size: Vector2 = geometry["size"]
@@ -626,7 +640,8 @@ func rotate_handle_point() -> Vector2:
 		return Vector2.ZERO
 	var geometry: Dictionary = StageDefScript.part_geometry(_parts()[_sel_index])
 	var up: Vector2 = Vector2.UP.rotated(float(geometry["angle"]))
-	return (geometry["pos"] as Vector2) + up * ((geometry["size"] as Vector2).y * 0.5 + ROTATE_GAP_PX / _zoom)
+	var above: float = -StageDefScript.outline_box(StageDefScript.local_outline(_parts()[_sel_index])).position.y
+	return (geometry["pos"] as Vector2) + up * (above + ROTATE_GAP_PX / _zoom)
 
 func _on_rotate_handle(p: Vector2) -> bool:
 	return _sel_kind == "part" and _is_rotatable(_sel_index) and rotate_handle_point().distance_to(p) <= (ROTATE_RADIUS_PX + 3.0) / _zoom
@@ -648,6 +663,11 @@ static func _turned(part: Dictionary, degrees: float) -> Dictionary:
 		out.erase("rotation")
 	else:
 		out["rotation"] = degrees
+	if not bool(StageDefScript.CATALOGUE[part["type"]]["sized"]):
+		var held: Vector2 = _held(out, _vec(part["pos"]))
+		if held != _vec(part["pos"]):
+			out["pos"] = _arr(held)
+		return out
 	var size: Vector2 = StageDefScript.part_geometry(part)["size"]
 	var limit: Vector2 = Vector2(StageDefScript.BOUNDS_X, StageDefScript.BOUNDS_Y) - StageDefScript.half_extents(size, deg_to_rad(degrees))
 	var at: Vector2 = _vec(part["pos"])
@@ -809,16 +829,17 @@ func _drag_resize_turned(p: Vector2, shift: bool, turn: float) -> void:
 	var c: Vector2 = r.get_center()
 	var m: Vector2 = (p - c).rotated(-turn) # in the part's frame, about its centre
 	var step: float = 1.0 if shift else GRID
+	var least: Vector2 = StageDefScript.min_size(_parts()[_drag["index"]]["type"])
 	var low: Vector2 = -r.size * 0.5
 	var high: Vector2 = r.size * 0.5
 	if HANDLE_LEFT.has(h):
-		low.x = high.x - clampf(snappedf(high.x - m.x, step), StageDefScript.MIN_PART_SIDE, StageDefScript.MAX_PART_WIDTH)
+		low.x = high.x - clampf(snappedf(high.x - m.x, step), least.x, StageDefScript.MAX_PART_WIDTH)
 	if HANDLE_RIGHT.has(h):
-		high.x = low.x + clampf(snappedf(m.x - low.x, step), StageDefScript.MIN_PART_SIDE, StageDefScript.MAX_PART_WIDTH)
+		high.x = low.x + clampf(snappedf(m.x - low.x, step), least.x, StageDefScript.MAX_PART_WIDTH)
 	if HANDLE_TOP.has(h):
-		low.y = high.y - clampf(snappedf(high.y - m.y, step), StageDefScript.MIN_PART_SIDE, StageDefScript.MAX_PART_HEIGHT)
+		low.y = high.y - clampf(snappedf(high.y - m.y, step), least.y, StageDefScript.MAX_PART_HEIGHT)
 	if HANDLE_BOTTOM.has(h):
-		high.y = low.y + clampf(snappedf(m.y - low.y, step), StageDefScript.MIN_PART_SIDE, StageDefScript.MAX_PART_HEIGHT)
+		high.y = low.y + clampf(snappedf(m.y - low.y, step), least.y, StageDefScript.MAX_PART_HEIGHT)
 	var size: Vector2 = high - low
 	var centre: Vector2 = c + ((low + high) * 0.5).rotated(turn)
 	var reach: Vector2 = centre.abs() + StageDefScript.half_extents(size, turn)
@@ -834,6 +855,7 @@ func _drag_resize(p: Vector2, shift: bool) -> void:
 		_drag_resize_turned(p, shift, turn)
 		return
 	var m: Vector2 = snap(p, shift)
+	var least: Vector2 = StageDefScript.min_size(_parts()[_drag["index"]]["type"])
 	var r: Rect2 = _drag["rect"]
 	var h: int = _drag["handle"]
 	var left: float = r.position.x
@@ -841,13 +863,13 @@ func _drag_resize(p: Vector2, shift: bool) -> void:
 	var top: float = r.position.y
 	var bottom: float = r.end.y
 	if HANDLE_LEFT.has(h):
-		left = clampf(m.x, maxf(right - StageDefScript.MAX_PART_WIDTH, -StageDefScript.BOUNDS_X), right - StageDefScript.MIN_PART_SIDE)
+		left = clampf(m.x, maxf(right - StageDefScript.MAX_PART_WIDTH, -StageDefScript.BOUNDS_X), right - least.x)
 	if HANDLE_RIGHT.has(h):
-		right = clampf(m.x, left + StageDefScript.MIN_PART_SIDE, minf(left + StageDefScript.MAX_PART_WIDTH, StageDefScript.BOUNDS_X))
+		right = clampf(m.x, left + least.x, minf(left + StageDefScript.MAX_PART_WIDTH, StageDefScript.BOUNDS_X))
 	if HANDLE_TOP.has(h):
-		top = clampf(m.y, maxf(bottom - StageDefScript.MAX_PART_HEIGHT, -StageDefScript.BOUNDS_Y), bottom - StageDefScript.MIN_PART_SIDE)
+		top = clampf(m.y, maxf(bottom - StageDefScript.MAX_PART_HEIGHT, -StageDefScript.BOUNDS_Y), bottom - least.y)
 	if HANDLE_BOTTOM.has(h):
-		bottom = clampf(m.y, top + StageDefScript.MIN_PART_SIDE, minf(top + StageDefScript.MAX_PART_HEIGHT, StageDefScript.BOUNDS_Y))
+		bottom = clampf(m.y, top + least.y, minf(top + StageDefScript.MAX_PART_HEIGHT, StageDefScript.BOUNDS_Y))
 	_set_box(_drag["index"], Rect2(left, top, right - left, bottom - top))
 
 ## The left button let go at world point `p`: the picked part is placed (a plain
@@ -872,8 +894,9 @@ func _placing_rect(drag: Dictionary, p: Vector2, shift: bool) -> Rect2:
 		var at: Vector2 = _clamp_point(snap(p, shift))
 		return Rect2(at - size * 0.5, size)
 	if drag.is_empty() or (drag["press"] as Vector2).distance_to(p) * _zoom < CLICK_PX:
-		return _boxed(Rect2(snap(p - size * 0.5, shift), size))
-	return _boxed(_drawn_rect(drag["start"], snap(p, shift)))
+		return _boxed(Rect2(snap(p - size * 0.5, shift), size), StageDefScript.min_size(_picked))
+	var least: Vector2 = StageDefScript.min_size(_picked)
+	return _boxed(_drawn_rect(drag["start"], snap(p, shift), least), least)
 
 ## What a press here would place, as {"type", "pos", "size", "angle"}, or {}
 ## when nothing is being placed.
@@ -890,9 +913,9 @@ func ghost() -> Dictionary:
 	return {"type": _picked, "pos": rect.get_center(), "size": rect.size, "angle": 0.0}
 
 ## The box drawn from corner `a` to `b`, kept to the size limits from `a`.
-static func _drawn_rect(a: Vector2, b: Vector2) -> Rect2:
-	var w: float = clampf(absf(b.x - a.x), StageDefScript.MIN_PART_SIDE, StageDefScript.MAX_PART_WIDTH)
-	var h: float = clampf(absf(b.y - a.y), StageDefScript.MIN_PART_SIDE, StageDefScript.MAX_PART_HEIGHT)
+static func _drawn_rect(a: Vector2, b: Vector2, least: Vector2) -> Rect2:
+	var w: float = clampf(absf(b.x - a.x), least.x, StageDefScript.MAX_PART_WIDTH)
+	var h: float = clampf(absf(b.y - a.y), least.y, StageDefScript.MAX_PART_HEIGHT)
 	return Rect2(a.x if b.x >= a.x else a.x - w, a.y if b.y >= a.y else a.y - h, w, h)
 
 ## Places a `type` part in `rect`, selected, at its default settings; refused
@@ -1182,7 +1205,7 @@ func frame_stage() -> void:
 		if part.get("type") == StageDefScript.KILL_FLOOR:
 			points.append(_vec(part["pos"]))
 		else:
-			points.append_array(StageDefScript.geometry_corners(StageDefScript.part_geometry(part)))
+			points.append_array(StageDefScript.world_outline(part))
 	for s: Variant in _spawns():
 		points.append(_vec(s))
 	for p: Vector2 in points:
@@ -1366,7 +1389,8 @@ func _draw_ghost() -> void:
 	if shown["type"] == SPAWN_ITEM:
 		_world.draw_circle(shown["pos"], SPAWN_RADIUS_PX / _zoom, Color(StagePreviewsScript.SPAWN, 0.45))
 		return
-	var corners: PackedVector2Array = StageDefScript.geometry_corners(shown)
+	var corners: PackedVector2Array = StageDefScript.world_outline({"type": shown["type"],
+		"pos": shown["pos"], "size": shown["size"]})
 	_world.draw_colored_polygon(corners, Color(StageDefScript.CATALOGUE[shown["type"]]["color"], 0.4))
 	corners.append(corners[0])
 	_world.draw_polyline(corners, SELECT_COLOR, 2.0 / _zoom)

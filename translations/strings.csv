@@ -651,6 +651,14 @@ STAGE_PART_BOUNCE_PAD,Bounce pad,Sprungfeld,Tremplin,Trampolín,Trampolim,弹跳
 STAGE_PART_SPAWN,Spawn point,Startpunkt,Point d'apparition,Punto de aparición,Ponto de surgimento,出生点,スポーン地点,스폰 지점,Точка появления
 STAGE_PARAM_ONE_WAY,One-way,Nur von unten,Traversable,Atravesable,Atravessável,单向平台,すり抜け足場,통과 발판,Проходимая
 STAGE_PARAM_LAUNCH_SPEED,Launch speed,Sprungkraft,Force de propulsion,Fuerza de salto,Força do salto,弹射速度,打ち上げ速度,발사 속도,Сила броска
+STAGE_PART_RAMP,Ramp,Rampe,Rampe,Rampa,Rampa,斜坡,坂,경사로,Скат
+STAGE_PART_TRIANGLE,Triangle,Dreieck,Triangle,Triángulo,Triângulo,三角形,三角形,삼각형,Треугольник
+STAGE_PART_CIRCLE,Circle,Kreis,Cercle,Círculo,Círculo,圆形,円,원,Круг
+STAGE_PART_HALF_CIRCLE,Half circle,Halbkreis,Demi-cercle,Semicírculo,Semicírculo,半圆,半円,반원,Полукруг
+STAGE_PART_ROUNDED_SLAB,Rounded slab,Runde Platte,Dalle arrondie,Losa redonda,Laje redonda,圆角平台,角丸足場,둥근 발판,Скруглённая плита
+STAGE_PART_POLYGON,Polygon,Vieleck,Polygone,Polígono,Polígono,多边形,多角形,다각형,Многоугольник
+STAGE_PARAM_FLIPPED,Flipped,Gespiegelt,Inversé,Invertida,Invertida,翻转,左右反転,좌우 반전,Отражён
+STAGE_PARAM_CORNERS,Corners,Ecken,Sommets,Vértices,Vértices,顶点,頂点,꼭짓점,Вершины
 STAGE_TAB_TERRAIN,Terrain,Gelände,Terrain,Terreno,Terreno,地形,地形,지형,Ландшафт
 STAGE_TAB_MOVERS,Movers,Bewegliches,Mobiles,Móviles,Móveis,移动机关,動く仕掛け,이동 장치,Подвижное
 STAGE_TAB_LAUNCH,Launch & wind,Sprung & Wind,Sauts et vent,Saltos y viento,Saltos e vento,弹射与风,ジャンプと風,발사와 바람,Броски и ветер
