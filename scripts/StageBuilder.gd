@@ -6,12 +6,14 @@ extends RefCounted
 ##
 ## The node is a `Node2D` running `scripts/Stage.gd`, so everything that reads a
 ## built-in stage reads this one: `Marker2D` children `Spawn0..` for
-## `get_spawn_points()`, a `KillZone` (an instance of `scenes/parts/KillFloor.tscn`,
-## the node name RoundManager rises), a `Platform.tscn` instance per Platform
-## part (so the mood tint reaches it through `set_platform_color()`), and the
-## stage's own backdrop and preview framing (`get_view_rect()`), built by
-## Stage.gd when the node enters the tree. Nothing here runs code from the
-## definition: parts come from a whitelist of scenes already in the project.
+## `get_spawn_points()`, `PickupSpawn0..` for `get_pickup_spawn_points()`
+## (#1402, none without weapon spawns), a `KillZone` (an instance of
+## `scenes/parts/KillFloor.tscn`, the node name RoundManager rises), a
+## `Platform.tscn` instance per Platform part (so the mood tint reaches it
+## through `set_platform_color()`), and the stage's own backdrop and preview
+## framing (`get_view_rect()`), built by Stage.gd when the node enters the tree.
+## Nothing here runs code from the definition: parts come from a whitelist of
+## scenes already in the project.
 ##
 ## Parts are named `Part0`, `Part1`, ... in definition order (a definition
 ## carries no part names). Not wired into the rotation or the host toggles yet;
@@ -120,5 +122,11 @@ static func _build_valid(def: Dictionary) -> Node2D:
 		var marker := Marker2D.new()
 		marker.name = "Spawn%d" % i
 		marker.position = spawns[i]
+		stage.add_child(marker)
+	var weapon_spawns: Array = def.get("weapon_spawns", [])
+	for i in weapon_spawns.size():
+		var marker := Marker2D.new()
+		marker.name = "PickupSpawn%d" % i
+		marker.position = weapon_spawns[i]
 		stage.add_child(marker)
 	return stage

@@ -191,3 +191,26 @@ Solo Classic round on that stage alone and swaps back to the editor afterwards.
   `MAX_WALK_SLOPE` as surfaces; a run rising under 4 px is level.
 - **Online protocol 7.** A protocol 6 joiner refuses the new types, so the host
   refuses it when it joins.
+
+## Amendment: weapon spawn points (#1402)
+
+- **Format.** An optional top-level `weapon_spawns`, a list of `[x, y]` points:
+  at most `MAX_WEAPON_SPAWNS` (16), each a finite pair inside the stage bounds,
+  checked by `validate()` on the host and again on each Online client. A
+  normalised definition always holds the list; `to_json_data()` writes it only
+  when it is not empty, so a file without the key reads and writes back as
+  before.
+- **No new schema, no new protocol.** The schema stays 2 and the Online protocol
+  stays 7. The key is outside the parts, where unknown fields are ignored: an
+  older build or joiner skips it and draws the same stage, and pickups are the
+  host's, carried by the snapshot, so a joiner needs the points for nothing it
+  shows. A schema 1 file's `weapon_spawns` is ignored like any unknown top-level
+  key.
+- **Known limit.** A stage re-saved in an older build loses its weapon spawns.
+- **Building.** `StageBuilder` adds `PickupSpawn0`, `PickupSpawn1`, ... markers,
+  which `Stage.get_pickup_spawn_points()` already reads; with none,
+  `PickupDirector`'s fallback above the centre applies. Its spot rules are
+  unchanged.
+- **The editor's warning** (a point inside terrain, or with no part below it
+  above the kill floor's surface, 20 px above its `pos`) is advice only:
+  `validate()` accepts such a point.
