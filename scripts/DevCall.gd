@@ -129,6 +129,9 @@ func _field(node_name: String, length: int, width: float) -> LineEdit:
 	edit.max_length = length
 	edit.custom_minimum_size = Vector2(width, 0.0)
 	edit.add_to_group(FIELD_GROUP)
+	# A refused join leaves the field focused: it must keep eating the keys, or the
+	# next letters reach the lobby's shortcuts.
+	edit.keep_editing_on_text_submit = true
 	edit.text_submitted.connect(func(_text: String) -> void: join_call())
 	return edit
 

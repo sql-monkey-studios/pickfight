@@ -68159,6 +68159,11 @@ func _scenario_dev_call_typing_never_moves_the_host_1411() -> Array[String]:
 	server._set_host_pc_seat(true)
 	var slot: int = server.host_pc_slot()
 	dev.code_edit.grab_focus()
+	dev.code_edit.edit()
+	await _tap_key(KEY_ENTER) # no name typed: the join is refused
+	await _await_ticks(3)
+	if dev.link.is_joined() or not dev.code_edit.is_editing():
+		failures.append("after a refused join the field stopped taking the keys")
 	if not dev.code_edit.has_focus() or int(rm.get("_state")) == 1:
 		failures.append("the check needs a focused field before the round")
 	if not await _await_condition(func() -> bool: return int(rm.get("_state")) == 1, 10000):
