@@ -109,7 +109,6 @@ func _init() -> void:
 	status_label = _wrapped("Status")
 	_body.add_child(status_label)
 	note_label = _wrapped("Note")
-	note_label.add_theme_font_size_override("font_size", 12)
 	_body.add_child(note_label)
 	link = CallLinkScript.new()
 	link.name = "CallLink"
