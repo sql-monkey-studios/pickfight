@@ -18,7 +18,8 @@ connection, a dedicated server does not fix it.**
 
 Measurements, the recommendation and the cost are in
 [the plan, Part 2](../plans/1427-dedicated-server.md#part-2-results-build-plan-and-cost). This ADR records
-the design that would be built if a member says yes.
+the design that would be built if a member says yes. So far only delay is measured: how big a server must be,
+and so what it costs, is not.
 
 ## Decision (proposed)
 
