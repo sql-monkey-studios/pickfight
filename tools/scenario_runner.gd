@@ -32114,6 +32114,16 @@ func _scenario_remote_client_draws_newest_of_burst_1396() -> Array[String]:
 	# four would shorten the delay just when the link delivers in lumps.
 	if client._gaps.count(0) > 0:
 		failures.append("a burst of 5 snapshots recorded %d gaps of 0 ms" % client._gaps.count(0))
+	# Two in one ordinary frame is a slow PC, not a held link: both still count,
+	# so its delay is what it was.
+	await process_frame
+	var before: int = client._gaps.size()
+	for step in range(6, 8):
+		var next: Dictionary = _rc_world_241(0, 1, Vector2(20 * step, 0))
+		client.apply_snapshot(_rc_codec_241(SnapshotCaptureScript251.delta(next, sent)))
+		sent = next
+	if client._gaps.size() != before + 2:
+		failures.append("two snapshots in an ordinary frame recorded %d gaps, expected 2" % (client._gaps.size() - before))
 	await _rc_close_241(rig)
 	_scenario_completed = true
 	return failures

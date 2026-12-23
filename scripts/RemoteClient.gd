@@ -1039,11 +1039,17 @@ func apply_snapshot(snap: Dictionary) -> void:
 	if _stall_prev_msec >= 0:
 		_gap_worst_msec = maxi(_gap_worst_msec, _last_snapshot_msec - _stall_prev_msec)
 	_note_stall(_last_snapshot_msec)
-	# A burst (more snapshots in the frame that already has a sample) is one
-	# arrival: its zeros would pull the delay down while the link is lumpy.
-	var burst: bool = not _samples.is_empty() and Engine.get_process_frames() == _sample_frame
-	if _gap_prev_msec >= 0 and not burst:
-		_note_snapshot_gap(_last_snapshot_msec - _gap_prev_msec)
+	# A lump the link held back longer than any delay can cover is one arrival:
+	# the zeros behind it would pull the delay down while the link is lumpy. A
+	# shorter wait is just this machine's frame, and its zeros still count, or a
+	# 30 fps player would be drawn later for no gain.
+	if _gap_prev_msec >= 0:
+		var gap: int = _last_snapshot_msec - _gap_prev_msec
+		var burst: bool = not _samples.is_empty() and Engine.get_process_frames() == _sample_frame
+		if not burst:
+			_held_lump = gap > INTERP_MSEC
+		if not (burst and _held_lump):
+			_note_snapshot_gap(gap)
 	_gap_prev_msec = _last_snapshot_msec
 	_push_sample()
 	_refresh_hud()
@@ -1383,6 +1389,7 @@ func _modifier_id() -> String:
 
 var _gaps: PackedInt32Array = PackedInt32Array()
 var _gap_prev_msec: int = -1
+var _held_lump: bool = false # this frame's snapshots waited past INTERP_MSEC
 ## Issue #1396: the longest wait between two snapshots since the last pong.
 var _gap_worst_msec: int = -1
 var _interp_live: float = float(INTERP_MSEC)
