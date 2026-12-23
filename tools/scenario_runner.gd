@@ -1487,6 +1487,7 @@ const SCENARIO_NAMES: PackedStringArray = [
 	"weapon_spawns_round_offline_1402",
 	"weapon_spawns_online_1402",
 	"stage_editor_weapon_spawns_1402",
+	"wind_strength_limit_1403",
 	"dev_call_record_unticked_by_default_1412",
 	"dev_call_record_stop_and_pointer_ring_1412",
 	"dev_call_record_ends_with_the_call_1412",
@@ -4894,6 +4895,8 @@ func _run_scenario(name: String) -> Array[String]:
 			return await _scenario_weapon_spawns_round_offline_1402()
 		"weapon_spawns_online_1402":
 			return await _scenario_weapon_spawns_online_1402()
+		"wind_strength_limit_1403":
+			return await _scenario_wind_strength_limit_1403()
 		"stage_editor_weapon_spawns_1402":
 			return await _scenario_stage_editor_weapon_spawns_1402()
 		"dev_call_record_unticked_by_default_1412":
@@ -72990,5 +72993,66 @@ func _scenario_remote_seat_full_of_input_still_takes_a_press_1419() -> Array[Str
 	var total: int = seat.get_available_packet_count()
 	if total != 64 + ControllerServerScript.TEXT_FRAMES_PER_SEC:
 		failures.append("a flood of presses left %d frames queued, wanted %d" % [total, 64 + ControllerServerScript.TEXT_FRAMES_PER_SEC])
+	_scenario_completed = true
+	return failures
+
+# --- Issue #1403: wind tunnels, fans and stage gusts ---------------------------
+
+const WindZoneScene1403: PackedScene = preload("res://scenes/parts/WindZone.tscn")
+const WIND_PERIODS_1403: Array[float] = [0.6, 0.7, 0.9]
+
+## A steady zone added to `stage` as a custom part would push, at `strength`
+## (which may be past the validated maximum: the probe has to look there).
+func _wind_zone_1403(stage: Node2D, pos: Vector2, size: Vector2, direction: Vector2, strength: float) -> Area2D:
+	var zone: Area2D = WindZoneScene1403.instantiate() as Area2D
+	zone.size = size
+	zone.direction = direction
+	zone.strength = strength
+	zone.steady = true
+	zone.position = pos
+	stage.add_child(zone)
+	return zone
+
+## One playability probe (docs/plans/1403): a fighter on a flat floor, swinging
+## round as the #1400 walk test does, the best rhythm counting. `up`: standing in
+## a 192x384 updraft, out sideways and back on the floor within 8 s. Else: a
+## side wind, at least 200 px gained upwind within 6 s. Returns {"pass", "best"}:
+## best is the seconds taken (updraft) or the px gained (side wind).
+func _wind_probe_1403(up: bool, strength: float, weapon: String = "") -> Dictionary:
+	var best: float = INF if up else -INF
+	for period: float in WIND_PERIODS_1403:
+		for way: float in ([1.0, -1.0] if up else [-1.0]):
+			var stage: Node2D = _built_stage_1400([{"type": "Platform", "pos": [0.0, 20.0], "size": [2000.0, 40.0]}])
+			var player: RigidBody2D = _spawn_player(stage, Vector2(0.0, -30.0))
+			if weapon != "":
+				await _equip(player, weapon)
+			await _await_ticks(30)
+			if up:
+				_wind_zone_1403(stage, Vector2(0, -192), Vector2(192, 384), Vector2.UP, strength)
+			else:
+				_wind_zone_1403(stage, Vector2(0, -400), Vector2(3000, 1000), Vector2.RIGHT, strength)
+			var from: float = player.global_position.x
+			for tick in (480 if up else 360):
+				var swing: Vector2 = Vector2.from_angle(TAU * (tick / 60.0) / period)
+				player.set_input_vector(Vector2(swing.x * way, swing.y))
+				await physics_frame
+				var at: Vector2 = player.global_position
+				if not up:
+					best = maxf(best, from - at.x)
+				elif absf(at.x) > 96.0 + PLAYER_RADIUS and at.y > -PLAYER_RADIUS - 10.0 and absf(player.linear_velocity.y) < 80.0:
+					best = minf(best, tick / 60.0)
+					break
+			await _teardown(stage, false)
+	return {"pass": best < INF if up else best >= 200.0, "best": best}
+
+func _scenario_wind_strength_limit_1403() -> Array[String]:
+	var failures: Array[String] = []
+	for weapon: String in ["", "res://resources/umbrella.tres"]:
+		for step in 6:
+			var strength: float = 400.0 + 100.0 * step
+			var side: Dictionary = await _wind_probe_1403(false, strength, weapon)
+			var up: Dictionary = await _wind_probe_1403(true, strength, weapon)
+			print("      %s %d: side %s (%.0f px upwind), updraft %s (%.2f s)" % ["umbrella" if weapon != "" else "pickaxe", int(strength),
+				"pass" if side["pass"] else "FAIL", side["best"], "pass" if up["pass"] else "FAIL", up["best"]])
 	_scenario_completed = true
 	return failures

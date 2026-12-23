@@ -19,6 +19,7 @@ const PLATFORM: Color = Color("e8e2d0")
 const ONE_WAY: Color = Color("b9d7ff")
 const KILL: Color = Color("e0503c")
 const SPAWN: Color = Color("ffd23f")
+const WIND: Color = Color(0.7, 0.85, 1.0)
 
 ## #1047: a drawn preview of a custom stage (a definition in JSON shape, as
 ## `StageDef.to_json_data()` gives), which has no baked art: sky, each part in
@@ -30,6 +31,7 @@ static func draw_preview(def: Dictionary) -> Texture2D:
 		return null
 	var shapes: Array[PackedVector2Array] = []
 	var kinds: Array[Color] = []
+	var winds: Array[PackedVector2Array] = []
 	var kill_y: float = NAN
 	var bounds := Rect2()
 	var first: bool = true
@@ -38,6 +40,14 @@ static func draw_preview(def: Dictionary) -> Texture2D:
 			continue
 		if part.get("type") == StageDefScript.KILL_FLOOR:
 			kill_y = float(part["pos"][1])
+			continue
+		if StageDefScript.is_wind(part.get("type")): # air, not terrain (#1403)
+			if part.get("type") != "StageGust": # it covers the whole view
+				var area: PackedVector2Array = StageDefScript.wind_areas(part)[0]
+				winds.append(area)
+				var reach: Rect2 = StageDefScript.outline_box(area)
+				bounds = reach if first else bounds.merge(reach)
+				first = false
 			continue
 		var corners: PackedVector2Array = StageDefScript.world_outline(part)
 		if corners.is_empty():
@@ -67,6 +77,8 @@ static func draw_preview(def: Dictionary) -> Texture2D:
 	var image := Image.create(SIZE.x, SIZE.y, false, Image.FORMAT_RGBA8)
 	for y in SIZE.y:
 		image.fill_rect(Rect2i(0, y, SIZE.x, 1), SKY_TOP.lerp(SKY_BOTTOM, float(y) / SIZE.y))
+	for area: PackedVector2Array in winds: # faint, and under the terrain
+		_fill_shape(image, area, scale, offset, SKY_TOP.lerp(SKY_BOTTOM, 0.5).lerp(WIND, 0.25))
 	for i in shapes.size():
 		_fill_shape(image, shapes[i], scale, offset, kinds[i])
 	if not is_nan(kill_y):

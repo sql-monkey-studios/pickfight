@@ -32,6 +32,12 @@ extends RefCounted
 ## editor and the previews read; `outline_problem()` says why an outline is
 ## refused; `convex_pieces()` splits one for collision.
 ##
+## Wind parts (#1403) are the entries with a "wind": the sized "WindZone" tunnel
+## and the unsized "Fan" and "StageGust". They push and are not terrain (no
+## outline for the fan and gust). Their "direction" is in degrees, their
+## "strength" at most WIND_MAX_STRENGTH, and `wind_fault()` holds the stage's
+## wind to its limits. `wind_areas()` is where each one pushes.
+##
 ## Weapon spawns (#1402) are optional points where pickups appear; without any
 ## they drop above the stage's centre. A normalised definition always has the
 ## list; `to_json_data()` writes it only when it holds something, so a file
@@ -88,6 +94,23 @@ const SLAB_STEPS: int = 3
 ## The stage's capacity: the sum of its parts' costs may not exceed this. A stage
 ## of MAX_PARTS plain parts (cost 1 each) always fits; expensive parts run out.
 const MAX_CAPACITY: int = 100
+## #1403: a wind part's strength (px/s²). The top is the strongest wind a
+## fighter can still play in, measured (ADR-0026, `wind_strength_limit_1403`).
+const WIND_MIN_STRENGTH: float = 400.0
+const WIND_MAX_STRENGTH: float = 700.0
+const WIND_STRENGTH_STEP: float = 100.0
+## The most custom wind pushes one body in one tick, however many parts overlap.
+const WIND_CAP: float = WIND_MAX_STRENGTH
+## Cost limits: tunnels and fans together, stage gusts, and the tunnels' and fan
+## columns' area together (px²; the streaks drawn grow with it).
+const MAX_WIND_PARTS: int = 8
+const MAX_STAGE_GUSTS: int = 1
+const MAX_WIND_AREA: float = 4000000.0
+## A stage gust's coverage, about the origin: a custom stage's view x1.5, as the
+## Gale modifier covers it (RoundModifiers.GALE_VIEW_MARGIN_SCALE).
+const GUST_SIZE: Vector2 = Vector2(2400.0, 1350.0)
+## Where a fan's air column starts, along its facing from its centre (Fan.gd).
+const FAN_NOZZLE_PX: float = 18.0
 
 ## The whitelist. Each entry:
 ##   scene         the part's scene, in the project (never from the definition)
@@ -102,6 +125,7 @@ const MAX_CAPACITY: int = 100
 ##   min_size      the smallest "size" it takes (default: MIN_PART_SIDE square)
 ##   shape         set for a shape part (#1401): which outline it has
 ##   color         its colour in the editor and the drawn preview
+##   wind          set for a wind part (#1403): "tunnel", "fan" or "gust"
 ##   icon          its palette icon
 ##   params        name -> spec. A spec's "type" is one of:
 ##                 bool (default), number (min, max, step, default), choice
@@ -109,7 +133,11 @@ const MAX_CAPACITY: int = 100
 ##                 points), corners (a shape's outline, MIN_CORNERS to MAX_CORNERS
 ##                 local points). "required" refuses a part without it. "label"
 ##                 is the setting's translation key. "prop" names the node
-##                 property the value sets (default: the name).
+##                 property the value sets (default: the name). "aim" marks a
+##                 direction in degrees, set by the editor's turn handle and
+##                 built as a unit vector. "unless" names a bool setting that,
+##                 when on, leaves this one without effect. A point spec may
+##                 carry "min" and "max" points.
 const CATALOGUE: Dictionary = {
 	"Platform": {"scene": "res://scenes/parts/Platform.tscn", "label": "STAGE_PART_PLATFORM", "category": "Terrain",
 		"placeable": true, "sized": true, "rotatable": true, "shows_direction": false, "cost": 1, "default_size": Vector2(240, 24),
@@ -149,6 +177,39 @@ const CATALOGUE: Dictionary = {
 		"placeable": false, "sized": false, "rotatable": true, "shows_direction": false, "cost": 2, "default_size": Vector2.ZERO,
 		"color": Color("e8e2d0"), "icon": "res://art/stage_parts/polygon.svg",
 		"params": {"corners": {"type": "corners", "required": true, "label": "STAGE_PARAM_CORNERS"}}},
+	"WindZone": {"scene": "res://scenes/parts/WindZone.tscn", "wind": "tunnel", "label": "STAGE_PART_WIND_TUNNEL", "category": "Launch",
+		"placeable": true, "sized": true, "rotatable": false, "shows_direction": false, "cost": 3,
+		"default_size": Vector2(192, 384), "min_size": Vector2(64, 64),
+		"color": Color(0.7, 0.85, 1.0), "icon": "res://art/stage_parts/wind_tunnel.svg",
+		"params": {
+			"direction": {"type": "number", "min": -180.0, "max": 180.0, "step": 1.0, "default": -90.0, "aim": true, "label": "STAGE_PARAM_DIRECTION"},
+			"strength": {"type": "number", "min": WIND_MIN_STRENGTH, "max": WIND_MAX_STRENGTH, "step": WIND_STRENGTH_STEP, "default": WIND_MAX_STRENGTH, "label": "STAGE_PARAM_STRENGTH"},
+			"steady": {"type": "bool", "default": true, "label": "STAGE_PARAM_STEADY"},
+			"calm_sec": {"type": "number", "min": 1.0, "max": 20.0, "step": 0.5, "default": 2.5, "unless": "steady", "label": "STAGE_PARAM_CALM"},
+			"warning_sec": {"type": "number", "min": 1.0, "max": 5.0, "step": 0.5, "default": 1.0, "unless": "steady", "prop": "tell_sec", "label": "STAGE_PARAM_WARNING"},
+			"gust_sec": {"type": "number", "min": 0.5, "max": 8.0, "step": 0.5, "default": 1.5, "unless": "steady", "label": "STAGE_PARAM_GUST"}}},
+	"Fan": {"scene": "res://scenes/parts/Fan.tscn", "wind": "fan", "label": "STAGE_PART_FAN", "category": "Launch",
+		"placeable": true, "sized": false, "rotatable": false, "shows_direction": false, "cost": 3, "default_size": Vector2(48, 48),
+		"color": Color(0.7, 0.85, 1.0), "icon": "res://art/stage_parts/fan.svg",
+		"params": {
+			"direction": {"type": "number", "min": -180.0, "max": 180.0, "step": 1.0, "default": 0.0, "aim": true, "prop": "facing", "label": "STAGE_PARAM_DIRECTION"},
+			"strength": {"type": "number", "min": WIND_MIN_STRENGTH, "max": WIND_MAX_STRENGTH, "step": WIND_STRENGTH_STEP, "default": WIND_MAX_STRENGTH, "label": "STAGE_PARAM_STRENGTH"},
+			"column_length": {"type": "number", "min": 100.0, "max": 800.0, "step": 10.0, "default": 300.0, "label": "STAGE_PARAM_COLUMN_LENGTH"},
+			"column_width": {"type": "number", "min": 40.0, "max": 400.0, "step": 10.0, "default": 120.0, "label": "STAGE_PARAM_COLUMN_WIDTH"},
+			"sweep_deg": {"type": "number", "min": 0.0, "max": 90.0, "step": 5.0, "default": 0.0, "label": "STAGE_PARAM_SWEEP"},
+			"sweep_sec": {"type": "number", "min": 2.0, "max": 12.0, "step": 0.5, "default": 4.0, "label": "STAGE_PARAM_SWEEP_SEC"},
+			"travel": {"type": "point", "min": Vector2(-800, -600), "max": Vector2(800, 600), "step": 16.0, "default": Vector2.ZERO,
+				"label": "STAGE_PARAM_TRAVEL_X", "label_y": "STAGE_PARAM_TRAVEL_Y"},
+			"travel_sec": {"type": "number", "min": 3.0, "max": 20.0, "step": 0.5, "default": 6.0, "label": "STAGE_PARAM_TRAVEL_SEC"}}},
+	"StageGust": {"scene": "res://scenes/parts/StageGust.tscn", "wind": "gust", "label": "STAGE_PART_STAGE_GUST", "category": "Launch",
+		"placeable": true, "sized": false, "rotatable": false, "shows_direction": false, "cost": 3, "default_size": Vector2(48, 48),
+		"color": Color(0.7, 0.85, 1.0), "icon": "res://art/stage_parts/stage_gust.svg",
+		"params": {
+			"direction": {"type": "number", "min": -180.0, "max": 180.0, "step": 1.0, "default": 0.0, "aim": true, "label": "STAGE_PARAM_DIRECTION"},
+			"strength": {"type": "number", "min": WIND_MIN_STRENGTH, "max": WIND_MAX_STRENGTH, "step": WIND_STRENGTH_STEP, "default": WIND_MAX_STRENGTH, "label": "STAGE_PARAM_STRENGTH"},
+			"calm_sec": {"type": "number", "min": 2.0, "max": 20.0, "step": 0.5, "default": 8.0, "label": "STAGE_PARAM_CALM"},
+			"warning_sec": {"type": "number", "min": 1.0, "max": 5.0, "step": 0.5, "default": 1.5, "label": "STAGE_PARAM_WARNING"},
+			"gust_sec": {"type": "number", "min": 0.5, "max": 8.0, "step": 0.5, "default": 2.0, "label": "STAGE_PARAM_GUST"}}},
 }
 const SHAPE_SCENE: String = "res://scenes/parts/ShapePart.tscn"
 ## The palette's tabs, in order; one with nothing in it is not shown.
@@ -180,6 +241,83 @@ static func half_extents(size: Vector2, angle: float) -> Vector2:
 	for corner: Vector2 in geometry_corners({"pos": Vector2.ZERO, "size": size, "angle": angle}):
 		reach = reach.max(corner.abs())
 	return reach
+
+## Whether `type` is a wind part (#1403): it pushes and is not terrain.
+static func is_wind(type: Variant) -> bool:
+	return (CATALOGUE.get(type, {}) as Dictionary).has("wind")
+
+## A part's setting, or its catalogue default when the part leaves it out.
+static func setting(part: Dictionary, key: String) -> Variant:
+	var params: Variant = part.get("params", {})
+	if params is Dictionary and (params as Dictionary).has(key):
+		return (params as Dictionary)[key]
+	return ((CATALOGUE[part["type"]]["params"] as Dictionary)[key] as Dictionary).get("default")
+
+## Where a wind part pushes, as world polygons, the area as the part is placed
+## first; then a fan's sweep limits, and both again at its travel's far end.
+## None for any other part. The editor and the previews draw from this.
+static func wind_areas(part: Dictionary) -> Array[PackedVector2Array]:
+	var out: Array[PackedVector2Array] = []
+	match String((CATALOGUE.get(part.get("type"), {}) as Dictionary).get("wind", "")):
+		"tunnel":
+			out.append(geometry_corners(part_geometry(part)))
+		"gust":
+			out.append(geometry_corners({"pos": Vector2.ZERO, "size": GUST_SIZE, "angle": 0.0}))
+		"fan":
+			var length: float = float(setting(part, "column_length"))
+			var half: float = float(setting(part, "column_width")) * 0.5
+			var aim: float = deg_to_rad(float(setting(part, "direction")))
+			var sweep: float = deg_to_rad(float(setting(part, "sweep_deg")))
+			var travel: Vector2 = _point(setting(part, "travel"))
+			var column := PackedVector2Array([Vector2(FAN_NOZZLE_PX, -half), Vector2(FAN_NOZZLE_PX + length, -half),
+				Vector2(FAN_NOZZLE_PX + length, half), Vector2(FAN_NOZZLE_PX, half)])
+			var turns: Array[float] = [aim]
+			if not is_zero_approx(sweep):
+				turns.append_array([aim - sweep, aim + sweep])
+			var places: Array[Vector2] = [_point(part["pos"])]
+			if travel != Vector2.ZERO:
+				places.append(_point(part["pos"]) + travel)
+			for place: Vector2 in places:
+				for turn: float in turns:
+					out.append(Transform2D(turn, place) * column)
+	return out
+
+## Which wind limit `parts` break (JSON or normalised shape): "gusts", "count",
+## "area", "travel" (a fan leaving the bounds), or "".
+static func wind_fault(parts: Array) -> String:
+	var gusts: int = 0
+	var zones: int = 0
+	var area: float = 0.0
+	for part: Dictionary in parts:
+		match String((CATALOGUE.get(part.get("type"), {}) as Dictionary).get("wind", "")):
+			"gust":
+				gusts += 1
+			"tunnel":
+				zones += 1
+				var size: Vector2 = part_geometry(part)["size"]
+				area += size.x * size.y
+			"fan":
+				zones += 1
+				area += float(setting(part, "column_length")) * float(setting(part, "column_width"))
+				if not _in_bounds(_point(part["pos"]) + _point(setting(part, "travel"))):
+					return "travel"
+	if gusts > MAX_STAGE_GUSTS:
+		return "gusts"
+	if zones > MAX_WIND_PARTS:
+		return "count"
+	return "area" if area > MAX_WIND_AREA else ""
+
+static func _wind_reason(fault: String) -> String:
+	match fault:
+		"gusts":
+			return "more than one stage gust"
+		"count":
+			return "too many wind tunnels and fans (the cap is %d)" % MAX_WIND_PARTS
+		"area":
+			return "too much wind (the tunnels and fans may cover %d px² together)" % int(MAX_WIND_AREA)
+		"travel":
+			return "a fan travels out of bounds"
+	return ""
 
 ## Whether `type` is a shape part (#1401).
 static func is_shape(type: Variant) -> bool:
@@ -499,6 +637,9 @@ static func validate(data: Variant) -> Dictionary:
 		return _reject("more than one KillFloor part")
 	if capacity > MAX_CAPACITY:
 		return _reject("over capacity (%d of %d; cheaper parts or fewer of them)" % [capacity, MAX_CAPACITY])
+	var wind: String = wind_fault(clean_parts)
+	if wind != "":
+		return _reject(_wind_reason(wind))
 	if typeof(d.get("spawns")) != TYPE_ARRAY:
 		return _reject("spawns must be an array")
 	var spawns: Array = d["spawns"]
@@ -595,6 +736,9 @@ static func check_param(spec: Dictionary, value: Variant) -> Dictionary:
 				return {"ok": false, "reason": "must be [x, y] numbers"}
 			if not _in_bounds(p):
 				return {"ok": false, "reason": "is out of bounds"}
+			if spec.has("min") and (p.x < (spec["min"] as Vector2).x or p.y < (spec["min"] as Vector2).y
+					or p.x > (spec["max"] as Vector2).x or p.y > (spec["max"] as Vector2).y):
+				return {"ok": false, "reason": "must be from %s to %s" % [str(spec["min"]), str(spec["max"])]}
 			return {"ok": true, "value": p}
 		"points":
 			if typeof(value) != TYPE_ARRAY or (value as Array).is_empty() or (value as Array).size() > MAX_POINTS:

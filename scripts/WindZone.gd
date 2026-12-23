@@ -54,6 +54,12 @@ enum Phase { CALM, TELL, GUST, STEADY }
 ## Where in the cycle the zone starts, in seconds from the start of CALM, so
 ## two zones on one stage need not gust in lockstep.
 @export var cycle_offset_sec: float = 0.0
+## #1403: more than 0 on a custom stage's wind. Such zones' pushes on one body
+## in one tick add up to no more than this (before the umbrella multiplier).
+## 0 (built-in stages, the Gale modifier) is never capped.
+@export var push_cap: float = 0.0
+## The body's metadata holding this tick's capped wind: [tick, sum, applied].
+const CAPPED_META: StringName = &"capped_wind"
 
 ## Pale sky blue: air, not ground and not danger. Alpha carries the phase.
 ## Preloaded by path, never by `class_name` (CLAUDE.md).
@@ -180,8 +186,21 @@ func _physics_process(delta: float) -> void:
 			if body is RigidBody2D and body.is_in_group("players"):
 				var rb := body as RigidBody2D
 				var catch_wind: float = rb.wind_multiplier() if rb.has_method("wind_multiplier") else 1.0
-				rb.apply_central_force(push * rb.mass * catch_wind)
+				var applied: Vector2 = push if push_cap <= 0.0 else _capped_share(rb, push)
+				rb.apply_central_force(applied * rb.mass * catch_wind)
 	queue_redraw()
+
+## What this zone adds on top of the capped zones already counted on `body` this
+## tick, so that together they give their sum, limited to `push_cap`.
+func _capped_share(body: RigidBody2D, push: Vector2) -> Vector2:
+	var tick: int = Engine.get_physics_frames()
+	var held: Array = body.get_meta(CAPPED_META, [-1, Vector2.ZERO, Vector2.ZERO])
+	if held[0] != tick:
+		held = [tick, Vector2.ZERO, Vector2.ZERO]
+	var sum: Vector2 = (held[1] as Vector2) + push
+	var total: Vector2 = sum.limit_length(push_cap)
+	body.set_meta(CAPPED_META, [tick, sum, total])
+	return total - (held[2] as Vector2)
 
 func _draw() -> void:
 	var half: Vector2 = size / 2.0
