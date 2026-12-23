@@ -1296,6 +1296,9 @@ const SCENARIO_NAMES: PackedStringArray = [
 	"stage_editor_refuses_a_steep_one_way_1400",
 	"stage_turned_platform_round_trips_to_play_and_online_1400",
 	"stage_one_way_tilt_limit_is_vaulted_and_stood_on_1400",
+	"fighter_walks_up_a_turned_platform_1400",
+	"bot_route_map_of_ramps_1400",
+	"bot_crosses_a_stage_by_its_only_ramp_1400",
 	"heckler_award_for_most_landed_boos_1085",
 	"crumbling_ledge_plays_crack_once_per_cycle_1083",
 	"fan_plays_whoosh_on_entry_once_per_second_1084",
@@ -4468,6 +4471,12 @@ func _run_scenario(name: String) -> Array[String]:
 			return await _scenario_stage_turned_platform_round_trips_to_play_and_online_1400()
 		"stage_one_way_tilt_limit_is_vaulted_and_stood_on_1400":
 			return await _scenario_stage_one_way_tilt_limit_is_vaulted_and_stood_on_1400()
+		"fighter_walks_up_a_turned_platform_1400":
+			return await _scenario_fighter_walks_up_a_turned_platform_1400()
+		"bot_route_map_of_ramps_1400":
+			return await _scenario_bot_route_map_of_ramps_1400()
+		"bot_crosses_a_stage_by_its_only_ramp_1400":
+			return await _scenario_bot_crosses_a_stage_by_its_only_ramp_1400()
 
 		"heckler_award_for_most_landed_boos_1085":
 			return await _scenario_heckler_award_for_most_landed_boos_1085()
@@ -70079,5 +70088,156 @@ func _scenario_stage_one_way_tilt_limit_is_vaulted_and_stood_on_1400() -> Array[
 			failures.append("turned %s: not still on top after 2 s: %.0f px over it at %s (lowest %.0f)" % [turn, over.call(), player.global_position, lowest])
 		print("      turned %s: on top at tick %d, at %s after 2 s" % [turn, landed, player.global_position])
 		await _teardown(stage, false)
+	_scenario_completed = true
+	return failures
+
+## A platform whose top face runs from `top_a` to `top_b`, 24 thick, in JSON shape.
+func _ramp_part_1400(top_a: Vector2, top_b: Vector2) -> Dictionary:
+	var left: Vector2 = top_a if top_a.x < top_b.x else top_b
+	var right: Vector2 = top_b if top_a.x < top_b.x else top_a
+	var turn: float = (right - left).angle()
+	var pos: Vector2 = (left + right) * 0.5 + Vector2.DOWN.rotated(turn) * 12.0
+	return {"type": "Platform", "pos": [pos.x, pos.y], "size": [left.distance_to(right), 24.0],
+		"rotation": snappedf(rad_to_deg(turn), 0.001), "params": {"one_way": false}}
+
+## A stage built from `parts` (JSON shape) plus a kill floor far below.
+func _built_stage_1400(parts: Array, one_way_part: int = -1) -> Node2D:
+	var def: Dictionary = _stage_with_part_1398("Ramps", parts[0])
+	def["parts"] = parts + [{"type": "KillFloor", "pos": [0.0, 900.0]}]
+	if one_way_part >= 0:
+		def["parts"][one_way_part]["params"] = {"one_way": true}
+	var built: Dictionary = StageBuilder1049.build(def)
+	if not bool(built["ok"]):
+		push_error("ramp fixture: %s" % built["reason"])
+		return null
+	var stage: Node2D = built["stage"]
+	get_root().add_child(stage)
+	return stage
+
+## A real fighter, swinging its pickaxe round, walks up a turned platform: 15
+## and 30 degrees, rising either way.
+func _scenario_fighter_walks_up_a_turned_platform_1400() -> Array[String]:
+	var failures: Array[String] = []
+	for slope: float in [15.0, 30.0]:
+		for way: float in [1.0, -1.0]:
+			var rise: float = 500.0 * sin(deg_to_rad(slope))
+			var run: float = 500.0 * cos(deg_to_rad(slope))
+			var stage: Node2D = _built_stage_1400([
+				{"type": "Platform", "pos": [-600.0 * way, 20.0], "size": [1200.0, 40.0]},
+				_ramp_part_1400(Vector2.ZERO, Vector2(run * way, -rise))])
+			var player: RigidBody2D = _spawn_player(stage, Vector2(-80.0 * way, -30.0))
+			await _await_ticks(30)
+			var reached: int = -1
+			for tick in 900:
+				var swing: Vector2 = Vector2.from_angle(TAU * (tick / 60.0) / 0.6)
+				player.set_input_vector(Vector2(swing.x * way, swing.y))
+				await physics_frame
+				var at: Vector2 = player.global_position
+				if at.x * way > run * 0.6 and at.y < -rise * 0.6:
+					reached = tick
+					break
+			if reached < 0:
+				failures.append("%d degrees rising %s: the fighter never got up (at %s)" % [int(slope), "right" if way > 0.0 else "left", player.global_position])
+			await _teardown(stage, false)
+	_scenario_completed = true
+	return failures
+
+## The route map of a floor, a 30 degree ramp sunk into it and a ledge at the
+## ramp's top: sloped surfaces and their heights, walk links at both ends and in
+## mid-floor, nothing from a face too steep to walk.
+func _scenario_bot_route_map_of_ramps_1400() -> Array[String]:
+	var failures: Array[String] = []
+	var tan30: float = tan(deg_to_rad(30.0))
+	var stage: Node2D = _built_stage_1400([
+		{"type": "Platform", "pos": [0.0, 420.0], "size": [1600.0, 40.0]},
+		{"type": "Platform", "pos": [-350.0, 182.0], "size": [500.0, 24.0]},
+		_ramp_part_1400(Vector2(-100.0, 170.0), Vector2(-100.0 + 270.0 / tan30, 440.0)),
+		# 31 degrees: too steep. And a level platform stood on end: only its 24 px top.
+		_ramp_part_1400(Vector2(500.0, 200.0), Vector2(700.0, 200.0 - 200.0 * tan(deg_to_rad(31.0)))),
+		{"type": "Platform", "pos": [-750.0, 200.0], "size": [200.0, 24.0], "rotation": 90.0},
+		# Upside down: its other face is the top.
+		{"type": "Platform", "pos": [600.0, -100.0], "size": [200.0, 24.0], "rotation": 180.0}])
+	if stage == null:
+		return ["the fixture did not build"]
+	await _await_ticks(2)
+	var routes: RefCounted = BotRoutesScript1299.new()
+	routes.build(stage, stage.get_world_2d().direct_space_state, [] as Array[RID], [] as Array[Node2D],
+			Callable(), Callable(), BotScript.MAX_DROP)
+	var floor_i: int = routes.surface_at(-600.0, 400.0)
+	var ledge: int = routes.surface_at(-350.0, 170.0)
+	var ramp: int = routes.surface_at(100.0, 170.0 + 200.0 * tan30)
+	var flipped: int = routes.surface_at(600.0, -112.0)
+	var post: int = routes.surface_at(-750.0, 100.0)
+	if -1 in [floor_i, ledge, ramp, flipped, post] or routes.surfaces.size() != 5:
+		failures.append("surfaces %s: floor %d, ledge %d, ramp %d, flipped %d, post %d" % [routes.surfaces, floor_i, ledge, ramp, flipped, post])
+		await _teardown(stage)
+		return failures
+	var slope: Dictionary = routes.surfaces[ramp]
+	if absf(BotRoutesScript1299.y_at(slope, 100.0) - (170.0 + 200.0 * tan30)) > 0.5 or absf(BotRoutesScript1299.y_at(slope, -100.0) - 170.0) > 0.5:
+		failures.append("the ramp's heights are %s" % [slope])
+	if routes.surface_at(100.0, 170.0 + 200.0 * tan30 + 20.0) != -1:
+		failures.append("ground 20 px under the ramp counts as the ramp")
+	var walk := func(from: int, to: int) -> Dictionary:
+		for link: Dictionary in routes.links:
+			if link["kind"] == BotRoutesScript1299.WALK and link["from"] == from and link["to"] == to:
+				return link
+		return {}
+	for pair: Array in [[floor_i, ramp], [ramp, floor_i], [ramp, ledge], [ledge, ramp]]:
+		if walk.call(pair[0], pair[1]).is_empty():
+			failures.append("no walk link from %d to %d" % pair)
+	if not failures.is_empty():
+		await _teardown(stage)
+		return failures
+	# The ramp crosses the floor's top in the middle of the floor.
+	var foot: float = -100.0 + 230.0 / tan30
+	var up: Dictionary = walk.call(floor_i, ramp)
+	if absf((up["start"] as Vector2).x - foot) > 1.0 or (up["land"] as Vector2).x >= foot:
+		failures.append("floor to ramp goes %s, wanted from x %.0f leftward up it" % [up, foot])
+	if (walk.call(ramp, ledge)["land"] as Vector2).x >= -100.0 or (walk.call(ledge, ramp)["land"] as Vector2).x <= -100.0:
+		failures.append("the ramp's top and the ledge do not lead on to each other")
+	var hop: Dictionary = routes.next_hop(floor_i, -350.0, ledge, -350.0)
+	if hop.is_empty() or hop["kind"] != BotRoutesScript1299.WALK or hop["to"] != ramp:
+		failures.append("from under the ledge the first hop is %s, wanted the walk on to the ramp" % [hop])
+	await _teardown(stage)
+	return failures
+
+## A bot under a ledge whose only way up is a 30 degree ramp, its foot off to the
+## side away from the rival: it goes there, climbs, and stands on the ledge.
+## Both ways round, over two seeds.
+func _scenario_bot_crosses_a_stage_by_its_only_ramp_1400() -> Array[String]:
+	var failures: Array[String] = []
+	var tan30: float = tan(deg_to_rad(30.0))
+	for way: float in [1.0, -1.0]:
+		for bot_seed: int in [BOT_SEED, BOT_SEED + 1]:
+			var stage: Node2D = _built_stage_1400([
+				{"type": "Platform", "pos": [0.0, 420.0], "size": [1600.0, 40.0]},
+				{"type": "Platform", "pos": [-350.0 * way, 182.0], "size": [500.0, 24.0]},
+				_ramp_part_1400(Vector2(-100.0 * way, 170.0), Vector2((-100.0 + 270.0 / tan30) * way, 440.0))], 2)
+			if stage == null:
+				return ["the fixture did not build"]
+			var player: RigidBody2D = _spawn_player(stage, Vector2(-350.0 * way, 370.0))
+			var rival: RigidBody2D = _spawn_player(stage, Vector2(-450.0 * way, 144.0))
+			rival.freeze = true
+			await _await_ticks(30)
+			var bot: Node = BotScript.new()
+			bot.rng.seed = bot_seed
+			bot.player = player
+			bot.output = player.set_input_vector
+			stage.add_child(bot)
+			var up_at: float = -1.0
+			var furthest: float = -INF
+			for tick in 1800:
+				await physics_frame
+				var at: Vector2 = player.global_position
+				furthest = maxf(furthest, at.x * way)
+				if at.x * way < -110.0 and at.x * way > -600.0 and absf(at.y - (170.0 - PLAYER_RADIUS)) < 8.0:
+					up_at = tick / 60.0
+					break
+			print("      way %d seed %d: on the ledge at %.1f s (went out to x %.0f)" % [int(way), bot_seed, up_at, furthest * way])
+			if up_at < 0.0:
+				failures.append("way %d seed %d: the bot never reached the ledge in 30 s (at %s, furthest %.0f)" % [int(way), bot_seed, player.global_position, furthest * way])
+			elif furthest < 150.0:
+				failures.append("way %d seed %d: the bot got up without the ramp" % [int(way), bot_seed])
+			await _teardown(stage, false)
 	_scenario_completed = true
 	return failures
