@@ -34,3 +34,6 @@ addons/sentry/
 # Movie Maker clips (#743)
 *.avi
 override.cfg
+
+# Desktop call recorder (#1412): installed by tools/fetch_call_recorder.sh, never committed
+addons/call_recorder/

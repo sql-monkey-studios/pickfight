@@ -17,3 +17,6 @@ cp -R "$tmp/x/addons/sentry/bin" addons/sentry/bin
 cp tools/sentry/sentry.gdextension.template addons/sentry/sentry.gdextension
 cp tools/sentry/LICENSE.md addons/sentry/
 echo "Sentry Godot SDK $VER installed in addons/sentry"
+# The desktop call recorder (#1412) too: release.yml runs this script before the import, so it
+# gets into the export without a workflow edit (this account's token has no `workflow` scope).
+bash tools/fetch_call_recorder.sh
