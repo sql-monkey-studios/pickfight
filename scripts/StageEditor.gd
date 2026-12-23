@@ -73,7 +73,7 @@ const MIDPOINT_MIN_EDGE_PX: float = 28.0
 ## A freehand stroke: a point every so many screen px, never more than the cap,
 ## and how far (screen px) simplifying may stray from it.
 const STROKE_STEP_PX: float = 2.0
-const STROKE_CAP: int = 2048
+const STROKE_CAP: int = 1024
 const STROKE_TOLERANCE_PX: float = 4.0
 ## How near its start, in tolerances, a stroke running past it counts as closed.
 const STROKE_REACH: float = 6.0
@@ -546,7 +546,8 @@ func _push_undo(before: Dictionary) -> void:
 
 func undo() -> bool:
 	_end_drag() # a move in progress is the step undone
-	cancel_draft()
+	if remove_draft_point(): # a corner being drawn, and nothing before it
+		return true
 	if _undo.is_empty():
 		return false
 	_redo.append(working_def())
@@ -556,8 +557,7 @@ func undo() -> bool:
 
 func redo() -> bool:
 	_end_drag()
-	cancel_draft()
-	if _redo.is_empty():
+	if not _draft.is_empty() or _redo.is_empty(): # corners being drawn are kept
 		return false
 	_undo.append(working_def())
 	_def = _redo.pop_back()
@@ -740,8 +740,15 @@ func _turn_part(i: int, from: Dictionary, degrees: float) -> bool:
 	if bool((from.get("params", {}) as Dictionary).get("one_way", false)) and StageDefScript.one_way_too_steep(degrees):
 		_message = _too_steep_text()
 		return false
-	_parts()[i] = _turned(from, degrees)
+	var turned: Dictionary = _turned(from, degrees)
+	if StageDefScript.is_shape(turned["type"]):
+		var refusal: String = _shape_refusal(turned)
+		if refusal != "":
+			_refuse(refusal)
+			return false
+	_parts()[i] = turned
 	_clear_too_steep()
+	_clear_refusal()
 	return true
 
 ## Turns the selected part to `degrees` (wrapped into (-180, 180]), one undo
@@ -796,7 +803,8 @@ func _fault_text(fault: String) -> String:
 
 ## Why the stage cannot take this drawn part as it is, or "".
 func _shape_refusal(part: Dictionary) -> String:
-	var fault: String = StageDefScript.outline_fault(StageDefScript.local_outline(part))
+	var fault: String = StageDefScript.outline_fault(StageDefScript.local_outline(part),
+		deg_to_rad(_degrees_of(part)), _vec(part["pos"]))
 	if fault != "":
 		return _fault_text(fault)
 	var points: PackedVector2Array = StageDefScript.world_outline(part)
@@ -918,19 +926,25 @@ func _extend_stroke(p: Vector2) -> void:
 		return
 	_stroke.append(p)
 	if _stroke.size() >= STROKE_CAP: # an endless scribble keeps every other point
-		var thinned := PackedVector2Array()
-		for i in range(0, _stroke.size(), 2):
-			thinned.append(_stroke[i])
-		_stroke = thinned
+		_stroke = _thinned(_stroke)
+
+## Every other point of `line`.
+static func _thinned(line: PackedVector2Array) -> PackedVector2Array:
+	var out := PackedVector2Array()
+	for i in range(0, line.size(), 2):
+		out.append(line[i])
+	return out
 
 ## A drawn stroke as a closed outline of at most StageDef.MAX_CORNERS whole-px
 ## corners: an end run over the start is cut off, then it is simplified
 ## (Ramer-Douglas-Peucker), straying `tolerance` px, or more to fit the cap.
 static func freehand_outline(stroke: PackedVector2Array, tolerance: float) -> PackedVector2Array:
+	while stroke.size() > STROKE_CAP: # bounds what simplifying can cost
+		stroke = _thinned(stroke)
 	var ring: PackedVector2Array = _cut_overshoot(stroke, tolerance * STROKE_REACH)
 	var out: PackedVector2Array = _simplified_ring(ring, tolerance)
 	while out.size() > StageDefScript.MAX_CORNERS:
-		tolerance *= 1.25
+		tolerance *= 2.0 if out.size() > 4 * StageDefScript.MAX_CORNERS else 1.25 # far over: fewer passes
 		out = _simplified_ring(ring, tolerance)
 	return out
 
@@ -1583,8 +1597,7 @@ func export_path(path: String) -> Dictionary:
 ## starting, else why not (shown).
 func test_play() -> String:
 	_apply_pending_angle()
-	_end_drag()
-	cancel_draft()
+	_end_drag() # drops a freehand stroke; drawn corners are carried over
 	var reason: String = StageTestPlayScript.start(get_tree(), working_def(), editor_state())
 	if reason != "":
 		_message = _trf("STAGE_EDITOR_CANT_TEST", reason)
@@ -1605,7 +1618,7 @@ func request_back() -> void:
 
 func _guard_unsaved(action: Callable) -> void:
 	_apply_pending_angle()
-	if _dirty:
+	if _dirty or _draft.size() >= 2: # or corners drawn and not yet closed
 		show_confirm(tr("STAGE_EDITOR_DISCARD"), action)
 	else:
 		close_popup()
@@ -1617,7 +1630,7 @@ func _guard_unsaved(action: Callable) -> void:
 func editor_state() -> Dictionary:
 	return {"def": working_def(), "key": _key, "dirty": _dirty, "tool": _tool, "part": _picked,
 		"view_center": _view_center, "zoom": _zoom, "selection": selection(),
-		"undo": _undo.duplicate(true), "redo": _redo.duplicate(true)}
+		"undo": _undo.duplicate(true), "redo": _redo.duplicate(true), "draft": _draft.duplicate()}
 
 ## Takes back what `editor_state()` gave.
 func restore(state: Dictionary) -> void:
@@ -1628,6 +1641,7 @@ func restore(state: Dictionary) -> void:
 		pick_part(String(state.get("part", "Platform")))
 	else:
 		set_tool(tool_name)
+	_draft = state.get("draft", PackedVector2Array())
 	for step: Variant in state.get("undo", []):
 		_undo.append(step as Dictionary)
 	for step: Variant in state.get("redo", []):
@@ -1934,7 +1948,7 @@ func _draw_part(i: int, hovered: Dictionary) -> void:
 	if bool((part.get("params", {}) as Dictionary).get("one_way", false)):
 		_world.draw_colored_polygon(corners, Color(StagePreviewsScript.ONE_WAY, 0.55))
 		_world.draw_dashed_line(corners[0], corners[1], StagePreviewsScript.ONE_WAY, 4.0 / _zoom, 12.0 / _zoom)
-	else:
+	elif not Geometry2D.triangulate_polygon(corners).is_empty(): # else its rim only, not an engine error
 		_world.draw_colored_polygon(corners, StageDefScript.CATALOGUE[part["type"]]["color"])
 	var outline: Color = SELECT_COLOR if selected else (HOVER_COLOR if hovered.get("kind") == "part" and hovered.get("index") == i else UiThemeScript.INK)
 	corners.append(corners[0])

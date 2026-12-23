@@ -1314,6 +1314,12 @@ const SCENARIO_NAMES: PackedStringArray = [
 	"stage_editor_corner_edit_1401",
 	"stage_editor_shape_refusals_1401",
 	"stage_editor_shapes_save_test_play_1401",
+	"stage_shape_keeps_collision_at_every_turn_1401",
+	"stage_shape_pieces_stay_convex_1401",
+	"stage_shape_split_fuzz_1401",
+	"bot_route_search_cost_on_many_shapes_1401",
+	"stage_editor_draft_is_not_lost_1401",
+	"stage_editor_freehand_cost_1401",
 	"heckler_award_for_most_landed_boos_1085",
 	"crumbling_ledge_plays_crack_once_per_cycle_1083",
 	"fan_plays_whoosh_on_entry_once_per_second_1084",
@@ -4520,6 +4526,18 @@ func _run_scenario(name: String) -> Array[String]:
 			return await _scenario_stage_editor_shape_refusals_1401()
 		"stage_editor_shapes_save_test_play_1401":
 			return await _scenario_stage_editor_shapes_save_test_play_1401()
+		"stage_shape_keeps_collision_at_every_turn_1401":
+			return await _scenario_stage_shape_keeps_collision_at_every_turn_1401()
+		"stage_shape_pieces_stay_convex_1401":
+			return await _scenario_stage_shape_pieces_stay_convex_1401()
+		"stage_shape_split_fuzz_1401":
+			return await _scenario_stage_shape_split_fuzz_1401()
+		"bot_route_search_cost_on_many_shapes_1401":
+			return await _scenario_bot_route_search_cost_on_many_shapes_1401()
+		"stage_editor_draft_is_not_lost_1401":
+			return await _scenario_stage_editor_draft_is_not_lost_1401()
+		"stage_editor_freehand_cost_1401":
+			return await _scenario_stage_editor_freehand_cost_1401()
 		"bot_turns_its_anchor_only_on_a_turned_rectangle_1400":
 			return await _scenario_bot_turns_its_anchor_only_on_a_turned_rectangle_1400()
 
@@ -71212,8 +71230,8 @@ func _scenario_stage_editor_presets_place_edit_1401() -> Array[String]:
 	return failures
 
 ## The polygon tool: corners by click (mouse and seam), closed by the first one
-## or Enter, the last taken back, and what is drawn dropped by Escape, a tool
-## change, undo, a load and test-play.
+## or Enter, the last taken back (also by undo), and what is drawn dropped by
+## Escape, a tool change and a load.
 func _scenario_stage_editor_polygon_tool_1401() -> Array[String]:
 	var failures: Array[String] = []
 	var editor: Node = await _shape_editor_1401()
@@ -71268,6 +71286,7 @@ func _scenario_stage_editor_polygon_tool_1401() -> Array[String]:
 		failures.append("Escape left %s" % [editor.draft_points()])
 	var corner: Array = [Vector2(400, -600), Vector2(600, -600)]
 	for way: String in ["select", "freehand", "platform part", "undo", "redo", "new", "open", "test"]:
+		editor.cancel_draft()
 		editor.set_tool("polygon")
 		_clicks_1401(editor, corner)
 		if editor.draft_points().size() != 2:
@@ -71295,8 +71314,10 @@ func _scenario_stage_editor_polygon_tool_1401() -> Array[String]:
 				if editor.test_play() != "":
 					failures.append("test-play refused: %s" % editor.message_text())
 				_stage_editor_reset_1047()
-		if not editor.draft_points().is_empty():
-			failures.append("%s kept the corners drawn: %s" % [way, editor.draft_points()])
+		# #1401 review: undo takes one corner back; redo and test-play keep them.
+		var left: int = {"undo": 1, "redo": 2, "test": 2}.get(way, 0)
+		if editor.draft_points().size() != left:
+			failures.append("%s left the corners: %s" % [way, editor.draft_points()])
 	# A click shifted off the grid keeps to whole px.
 	editor.new_stage()
 	editor.set_tool("polygon")
@@ -71794,5 +71815,188 @@ func _scenario_stage_editor_shapes_save_test_play_1401() -> Array[String]:
 	_test_play_reset_1047()
 	_stage_editor_reset_1047()
 	CustomStages1047.dir_override = ""
+	_scenario_completed = true
+	return failures
+
+# --- Issue #1401: review fixes ------------------------------------------------
+
+## Why the pieces of `outline` turned `degrees` are not sound collision for it
+## (none, a concave one, or area missing), or "" when they are.
+func _split_fault_1401(outline: PackedVector2Array, degrees: float) -> String:
+	# The turn a built node reports back, which is what it cuts for.
+	var node := Node2D.new()
+	node.rotation = deg_to_rad(degrees)
+	var pieces: Array = StageDef1049.convex_pieces(outline, node.rotation)
+	node.free()
+	if pieces.is_empty():
+		return "no collision"
+	var covered: float = 0.0
+	for piece: PackedVector2Array in pieces:
+		covered += _area_1401(piece)
+		# No corner bends the wrong way by more than a hair (px).
+		var twice: float = 0.0
+		for i in piece.size():
+			twice += piece[i].cross(piece[(i + 1) % piece.size()])
+		for i in piece.size():
+			var before: Vector2 = piece[i - 1]
+			var after: Vector2 = piece[(i + 1) % piece.size()]
+			var bend: float = (piece[i] - before).cross(after - piece[i])
+			if bend * twice < 0.0 and absf(bend) > 0.2 * before.distance_to(after):
+				return "a concave piece %s" % piece
+	var round_it: float = 0.0
+	for i in outline.size():
+		round_it += outline[i].distance_to(outline[(i + 1) % outline.size()])
+	if absf(covered - _area_1401(outline)) > 1.0 + 0.02 * round_it:
+		return "covers %.1f of %.1f px²" % [covered, _area_1401(outline)]
+	return ""
+
+## Each [degrees, corners] case is either refused with a reason or splits soundly.
+func _check_splits_1401(cases: Array, failures: Array[String]) -> void:
+	for case: Array in cases:
+		var part: Dictionary = _polygon_part_1401(case[1], [0.0, -300.0], case[0])
+		var res: Dictionary = StageDef1049.validate(_shape_def_1401([part]))
+		if not res["ok"]:
+			failures.append("turned %s %s: refused (%s)" % [case[0], case[1], res["reason"]])
+			continue
+		var fault: String = _split_fault_1401(StageDef1049.local_outline(part), case[0])
+		if fault != "":
+			failures.append("turned %s %s: %s" % [case[0], case[1], fault])
+
+func _scenario_stage_shape_keeps_collision_at_every_turn_1401() -> Array[String]:
+	var failures: Array[String] = []
+	_check_splits_1401([
+		[105.0, [[-164, 136], [284, 16], [356, -72], [-228, -128], [-108, -72]]],
+		[-97.8470840454102, [[-64, -44], [128, -36], [224, -28], [-8, -60]]],
+		[175.596466064453, [[16, 32], [32, 248], [0, 432], [8, -72], [56, -64]]],
+		[15.0, [[89, 14], [25, 15], [19, 46], [-9, 17], [-8, -2], [-177, -115], [-185, -145]]],
+	], failures)
+	_scenario_completed = true
+	return failures
+
+func _scenario_stage_shape_pieces_stay_convex_1401() -> Array[String]:
+	var failures: Array[String] = []
+	_check_splits_1401([[150.0, [[-136, -8], [424, 8], [-144, 8], [-160, 32], [784, 8], [-808, -24]]]], failures)
+	_scenario_completed = true
+	return failures
+
+## A few thousand random polygons at random turns: every one StageDef accepts
+## splits into convex pieces that cover it.
+func _scenario_stage_shape_split_fuzz_1401() -> Array[String]:
+	var failures: Array[String] = []
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 1401
+	var accepted: int = 0
+	var tried: int = 0
+	while accepted < 3000 and tried < 30000 and failures.size() < 5:
+		tried += 1
+		var count: int = rng.randi_range(3, 9)
+		var corners: Array = []
+		if tried % 3 == 0: # anywhere on a coarse grid
+			for i in count:
+				corners.append([rng.randi_range(-50, 50) * 4, rng.randi_range(-50, 50) * 4])
+		else: # round its centre, so most are simple
+			var angles: Array = []
+			for i in count:
+				angles.append(rng.randf() * TAU)
+			angles.sort()
+			var reach: float = 400.0 if tried % 3 == 1 else 900.0
+			for angle: float in angles:
+				var at: Vector2 = (Vector2.from_angle(angle) * rng.randf_range(8.0, reach) * Vector2(1.0, 0.5)).round()
+				corners.append([at.x, at.y])
+		var degrees: float = rng.randf_range(-180.0, 180.0)
+		if tried % 4 == 0:
+			degrees = rng.randi_range(-12, 12) * 15.0
+		var part: Dictionary = _polygon_part_1401(corners, [0.0, -300.0], degrees)
+		if not StageDef1049.validate(_shape_def_1401([part]))["ok"]:
+			continue
+		accepted += 1
+		var fault: String = _split_fault_1401(StageDef1049.local_outline(part), degrees)
+		if fault != "":
+			failures.append("turned %s %s: %s" % [degrees, corners, fault])
+	print("      %d of %d random polygons accepted" % [accepted, tried])
+	if accepted < 1000:
+		failures.append("only %d polygons accepted" % accepted)
+	_scenario_completed = true
+	return failures
+
+## A route search over as many surfaces and links as a stage of overlapping
+## shapes makes takes no longer than a platform stage's worst.
+func _scenario_bot_route_search_cost_on_many_shapes_1401() -> Array[String]:
+	var failures: Array[String] = []
+	var routes: RefCounted = BotRoutesScript1299.new()
+	for i in 126:
+		routes.surfaces.append({"x0": i * 10.0, "x1": i * 10.0 + 100.0, "y0": 0.0, "y1": 0.0})
+	for i in 126:
+		for j in 126:
+			for k in (2 if j < 42 else 1):
+				if i != j:
+					routes.links.append({"kind": BotRoutesScript1299.WALK, "from": i, "to": j,
+							"start": Vector2(i * 10.0, 0), "land": Vector2(j * 10.0, 0), "pad": null})
+	var began: int = Time.get_ticks_usec()
+	var hop: Dictionary = routes.next_hop(0, 0.0, 126, 0.0) # nowhere: every surface is searched
+	var took: float = (Time.get_ticks_usec() - began) / 1000.0
+	print("      %d links searched in %.1f ms" % [routes.links.size(), took])
+	if not hop.is_empty() or took > 150.0:
+		failures.append("the search over %d links took %.0f ms" % [routes.links.size(), took])
+	var there: Dictionary = routes.next_hop(0, 0.0, 125, 1250.0)
+	if there.get("to") != 125:
+		failures.append("the route to the last surface is %s" % there)
+	_scenario_completed = true
+	return failures
+
+## While corners are being drawn, Ctrl+Z takes back one corner and no earlier
+## edit, leaving asks first, and test-play carries the corners.
+func _scenario_stage_editor_draft_is_not_lost_1401() -> Array[String]:
+	var failures: Array[String] = []
+	var editor: Node = await _shape_editor_1401()
+	editor.add_spawn(Vector2(0, -200))
+	editor.set_tool("polygon")
+	for p: Vector2 in [Vector2(-200, -400), Vector2(200, -400)]:
+		editor.world_press(p)
+	editor.undo()
+	if editor.draft_points().size() != 1 or editor.undo_depth() != 1:
+		failures.append("first undo left %d corners, %d steps" % [editor.draft_points().size(), editor.undo_depth()])
+	editor.undo()
+	if not editor.draft_points().is_empty() or editor.undo_depth() != 1:
+		failures.append("second undo left %d corners, %d steps" % [editor.draft_points().size(), editor.undo_depth()])
+	editor.new_stage()
+	editor.set_tool("polygon")
+	for p: Vector2 in [Vector2(-200, -400), Vector2(200, -400)]:
+		editor.world_press(p)
+	var drawn: PackedVector2Array = editor.draft_points()
+	for leave: Callable in [editor.request_new, editor.request_open.bind("nothing"), editor.request_back]:
+		leave.call()
+		if not editor.is_confirm_open() or editor.draft_points() != drawn:
+			failures.append("%s did not ask, corners %s" % [leave.get_method(), editor.draft_points()])
+		editor.close_popup()
+		await process_frame
+	if editor.is_dirty():
+		failures.append("asking made the stage dirty")
+	var state: Dictionary = editor.editor_state()
+	editor.new_stage()
+	editor.restore(state)
+	if editor.draft_points() != drawn or editor.is_dirty():
+		failures.append("restore gave corners %s, dirty %s" % [editor.draft_points(), editor.is_dirty()])
+	editor.queue_free()
+	await process_frame
+	_scenario_completed = true
+	return failures
+
+## The worst stroke a drag can leave is simplified quickly.
+func _scenario_stage_editor_freehand_cost_1401() -> Array[String]:
+	var failures: Array[String] = []
+	var editor: Node = await _shape_editor_1401()
+	for count: int in [1023, 2047]: # the most the editor keeps, and far more
+		var stroke := PackedVector2Array()
+		for k in count: # a long tight zigzag
+			stroke.append(Vector2(k * 0.9 - 900.0, -300.0 + (300.0 if k % 2 == 0 else -300.0) * (1.0 - k / 4000.0)))
+		var began: int = Time.get_ticks_usec()
+		var out: PackedVector2Array = editor.freehand_outline(stroke, 4.0)
+		var took: float = (Time.get_ticks_usec() - began) / 1000.0
+		print("      %d points to %d corners in %.0f ms" % [count, out.size(), took])
+		if out.size() > StageDef1049.MAX_CORNERS or took > 1500.0:
+			failures.append("%d points: %d corners in %.0f ms" % [count, out.size(), took])
+	editor.queue_free()
+	await process_frame
 	_scenario_completed = true
 	return failures

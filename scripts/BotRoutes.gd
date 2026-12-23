@@ -256,6 +256,13 @@ func next_hop(from: int, from_x: float, to: int, goal_x: float) -> Dictionary:
 	var first: Dictionary = {}
 	var open: Array[int] = [from]
 	var done: Dictionary = {}
+	# The links by the surface they leave: a stage of many shapes has thousands.
+	var leaving: Dictionary = {}
+	for link: Dictionary in links:
+		var of: int = link["from"]
+		if not leaving.has(of):
+			leaving[of] = []
+		(leaving[of] as Array).append(link)
 	while not open.is_empty():
 		var cur: int = open[0]
 		for o: int in open:
@@ -265,8 +272,8 @@ func next_hop(from: int, from_x: float, to: int, goal_x: float) -> Dictionary:
 		if cur == to:
 			return first.get(cur, {})
 		done[cur] = true
-		for link: Dictionary in links:
-			if link["from"] != cur or done.has(link["to"]):
+		for link: Dictionary in leaving.get(cur, []):
+			if done.has(link["to"]):
 				continue
 			var nxt: int = link["to"]
 			var land_x: float = (link["land"] as Vector2).x

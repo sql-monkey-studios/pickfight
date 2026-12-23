@@ -67,6 +67,8 @@ const MIN_SHAPE_AREA: float = 256.0
 const MIN_EDGE: float = 4.0
 ## Corners this close in x (px) share one cut when an outline is split.
 const STRIP_SLACK: float = 0.01
+## The most (sine of the angle) a joined piece may bend the wrong way.
+const JOIN_SLACK: float = 0.0001
 ## Edges closer than this (px) where they should not meet count as touching.
 const TOUCH_SLACK: float = 1.0
 ## The preset outlines: how many sides a circle and a half circle have, and a
@@ -244,8 +246,8 @@ static func corner_count(part: Dictionary) -> int:
 
 ## Why a shape cannot have this outline, or "" when it can. Where it may stand
 ## is checked with the whole part, by `validate()`.
-static func outline_problem(outline: PackedVector2Array) -> String:
-	match outline_fault(outline):
+static func outline_problem(outline: PackedVector2Array, turn: float = 0.0, at: Vector2 = Vector2.ZERO) -> String:
+	match outline_fault(outline, turn, at):
 		"corners":
 			return "needs %d to %d corners" % [MIN_CORNERS, MAX_CORNERS]
 		"number":
@@ -264,7 +266,7 @@ static func outline_problem(outline: PackedVector2Array) -> String:
 
 ## Which rule `outline_problem()` would give, as a word the editor translates
 ## ("corners", "number", "oversize", "edge", "crosses", "area", "pieces"), or "".
-static func outline_fault(outline: PackedVector2Array) -> String:
+static func outline_fault(outline: PackedVector2Array, turn: float = 0.0, at: Vector2 = Vector2.ZERO) -> String:
 	var n: int = outline.size()
 	if n < MIN_CORNERS or n > MAX_CORNERS: # before anything that grows with them
 		return "corners"
@@ -281,7 +283,12 @@ static func outline_fault(outline: PackedVector2Array) -> String:
 		return "crosses"
 	if _area(outline) < MIN_SHAPE_AREA - BOUNDS_SLACK:
 		return "area"
-	if convex_pieces(outline).is_empty():
+	# As the part ends up (turned by `turn` radians, at `at`): it must split there
+	# and the engine must be able to fill it.
+	for points: PackedVector2Array in [outline, Transform2D(turn, at) * outline]:
+		if Geometry2D.triangulate_polygon(points).is_empty():
+			return "pieces"
+	if convex_pieces(outline, turn).is_empty():
 		return "pieces"
 	return ""
 
@@ -309,8 +316,11 @@ static func convex_pieces(outline: PackedVector2Array, turn: float = 0.0) -> Arr
 		if _area(piece) > 0.5:
 			pieces.append(back * piece)
 			covered += _area(piece)
-	var area: float = _area(clean)
-	if absf(covered - area) > maxf(area * 0.01, 8.0):
+	# Snapping to the cuts moves an edge a hair at most, so the slack is by length.
+	var length: float = 0.0
+	for i in outline.size():
+		length += outline[i].distance_to(outline[(i + 1) % outline.size()])
+	if absf(covered - _area(outline)) > 1.0 + 0.02 * length:
 		pieces.clear()
 	return pieces
 
@@ -377,7 +387,9 @@ static func _joins(piece: Dictionary, top: PackedVector2Array, bottom: PackedVec
 		return false
 	var was_above: Vector2 = above[above.size() - 1] - above[above.size() - 2]
 	var was_below: Vector2 = below[below.size() - 1] - below[below.size() - 2]
-	return was_above.cross(top[1] - top[0]) >= -0.01 and was_below.cross(bottom[1] - bottom[0]) <= 0.01
+	# Unit edges, so the slack is an angle however long they are.
+	return was_above.normalized().cross((top[1] - top[0]).normalized()) >= -JOIN_SLACK \
+			and was_below.normalized().cross((bottom[1] - bottom[0]).normalized()) <= JOIN_SLACK
 
 ## `points` without the corners that lie on the line from one neighbour to the
 ## next (or on a neighbour), which add nothing to collide with.
@@ -388,12 +400,19 @@ static func _without_straight_corners(points: PackedVector2Array) -> PackedVecto
 			apart.append(p)
 	if apart.size() > 1 and apart[0].distance_to(apart[apart.size() - 1]) <= 0.05:
 		apart.remove_at(apart.size() - 1)
-	var clean := PackedVector2Array()
-	for i in apart.size():
-		var from: Vector2 = clean[clean.size() - 1] if not clean.is_empty() else apart[apart.size() - 1]
-		if _off_segment(apart[i], from, apart[(i + 1) % apart.size()]) > 0.05:
-			clean.append(apart[i])
-	return clean
+	# One at a time, each judged against the neighbours still there: of two all
+	# but on top of one another, only one goes.
+	var k: int = 0
+	var kept_run: int = 0
+	while apart.size() >= 3 and kept_run < apart.size():
+		k %= apart.size()
+		if _off_segment(apart[k], apart[k - 1], apart[(k + 1) % apart.size()]) > 0.05:
+			k += 1
+			kept_run += 1
+		else:
+			apart.remove_at(k)
+			kept_run = 0
+	return apart
 
 static func _area(points: PackedVector2Array) -> float:
 	var twice: float = 0.0
@@ -654,7 +673,7 @@ static func _check_part(raw: Variant, i: int, schema: int = SCHEMA_VERSION) -> D
 			return {"reason": "part %d (%s) needs '%s'" % [i, type, k]}
 	if spec.has("shape"):
 		var outline: PackedVector2Array = local_outline(clean)
-		var problem: String = outline_problem(outline)
+		var problem: String = outline_problem(outline, deg_to_rad(float(clean.get("rotation", 0.0))), pos)
 		if problem != "":
 			return {"reason": "part %d (%s) %s" % [i, type, problem]}
 		if not spec["sized"]: # a sized one's box is checked above
