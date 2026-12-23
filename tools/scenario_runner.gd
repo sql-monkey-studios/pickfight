@@ -1271,6 +1271,7 @@ const SCENARIO_NAMES: PackedStringArray = [
 	"stock_last_life_and_steal_banners",
 	"hill_taken_banner_names_holder",
 	"stage_builder_rebuilds_stages_from_definitions_1046",
+	"stage_def_schema_2_catalogue_and_capacity_1398",
 	"heckler_award_for_most_landed_boos_1085",
 	"crumbling_ledge_plays_crack_once_per_cycle_1083",
 	"fan_plays_whoosh_on_entry_once_per_second_1084",
@@ -4393,6 +4394,8 @@ func _run_scenario(name: String) -> Array[String]:
 			return await _scenario_hill_taken_banner_names_holder()
 		"stage_builder_rebuilds_stages_from_definitions_1046":
 			return await _scenario_stage_builder_rebuilds_stages_from_definitions_1046()
+		"stage_def_schema_2_catalogue_and_capacity_1398":
+			return _scenario_stage_def_schema_2_catalogue_and_capacity_1398()
 
 		"heckler_award_for_most_landed_boos_1085":
 			return await _scenario_heckler_award_for_most_landed_boos_1085()
@@ -59559,7 +59562,7 @@ func _scenario_stage_def_good_and_hostile_1045() -> Array[String]:
 	cases.append(["malformed JSON", "{\"schema\": 1,", "malformed JSON"])
 	cases.append(["not an object", "[1, 2]", "must be a JSON object"])
 	var m: Dictionary = good.duplicate(true)
-	m["schema"] = 2
+	m["schema"] = 3
 	cases.append(["wrong schema", JSON.stringify(m), "schema version"])
 	m = good.duplicate(true)
 	m["parts"].append({"type": "Script", "pos": [0, 0]})
@@ -68428,3 +68431,103 @@ func _scenario_dev_call_leave_while_joining_1411() -> Array[String]:
 	stub.queue_free()
 	await _teardown(built["main"])
 	return failures
+
+## #1398: schema 2 (typed params, rotation, catalogue cost). A schema 1 file still
+## loads and comes back as schema 2; BouncePad and the new settings are checked
+## for range, type and unknown names; the capacity cap refuses an over-full stage;
+## the builder places a BouncePad with its size, launch speed and rotation.
+func _scenario_stage_def_schema_2_catalogue_and_capacity_1398() -> Array[String]:
+	var failures: Array[String] = []
+	var sd: GDScript = load("res://scripts/StageDef.gd")
+	var builder: GDScript = load("res://scripts/StageBuilder.gd")
+	var spawns: Array = []
+	for i in 8:
+		spawns.append([-300 + i * 80, -40])
+	var kill: Dictionary = {"type": "KillFloor", "pos": [0, 900]}
+	var pad: Dictionary = {"type": "BouncePad", "pos": [0, 300], "size": [120, 16], "params": {"launch_speed": 1500}}
+	var v1: Dictionary = {"schema": 1, "name": "Old", "spawns": spawns,
+		"parts": [{"type": "Platform", "pos": [0, 0], "size": [800, 24], "params": {"one_way": true}}, kill]}
+	var upgraded: Dictionary = sd.validate(v1)
+	if not upgraded["ok"] or upgraded["def"]["schema"] != 2:
+		failures.append("schema 1 file did not load as schema 2: %s" % upgraded["reason"])
+	var v2: Dictionary = {"schema": 2, "name": "Pad", "spawns": spawns, "parts": [pad, kill]}
+	var good: Dictionary = sd.validate(v2)
+	if not good["ok"]:
+		failures.append("schema 2 bounce pad rejected: %s" % good["reason"])
+	else:
+		var wire: Dictionary = sd.to_json_data(good["def"])
+		var again: Dictionary = sd.validate_text(JSON.stringify(wire))
+		if not again["ok"] or again["def"] != good["def"]:
+			failures.append("schema 2 definition does not round-trip")
+	# Each hostile case: a mutation of the good definition and the reason fragment it must carry.
+	var cases: Array = []
+	var m: Dictionary = v2.duplicate(true)
+	m["parts"] = [{"type": "BouncePad", "pos": [0, 300], "size": [120, 16], "params": {"launch_speed": 5000}}, kill]
+	cases.append(["launch speed too high", JSON.stringify(m), "must be from"])
+	m["parts"] = [{"type": "BouncePad", "pos": [0, 300], "size": [120, 16], "params": {"launch_speed": "fast"}}, kill]
+	cases.append(["launch speed wrong type", JSON.stringify(m), "must be a number"])
+	m["parts"] = [{"type": "BouncePad", "pos": [0, 300], "size": [120, 16], "params": {"bounce": 1}}, kill]
+	cases.append(["unknown bounce pad param", JSON.stringify(m), "unknown param 'bounce'"])
+	m["parts"] = [{"type": "BouncePad", "pos": [0, 300], "size": [120, 16], "rotation": 200}, kill]
+	cases.append(["rotation out of range", JSON.stringify(m), "rotation must be"])
+	m["parts"] = [{"type": "Platform", "pos": [0, 300], "size": [120, 16], "rotation": 45}, kill]
+	cases.append(["rotation on a fixed part", JSON.stringify(m), "takes no rotation"])
+	m = v1.duplicate(true)
+	m["parts"] = [{"type": "Platform", "pos": [0, 0], "size": [800, 24], "rotation": 10}, kill]
+	cases.append(["rotation in schema 1", JSON.stringify(m), "takes no rotation"])
+	m = v1.duplicate(true)
+	m["parts"] = [pad, kill]
+	cases.append(["bounce pad in schema 1", JSON.stringify(m), "unknown type 'BouncePad'"])
+	m = v1.duplicate(true)
+	m["parts"] = [{"type": "Platform", "pos": [0, 0], "size": [800, 24], "params": {"one_way": 1}}, kill]
+	cases.append(["bool given as a number", JSON.stringify(m), "must be true or false"])
+	var many: Array = [kill]
+	for i in 51:
+		many.append({"type": "BouncePad", "pos": [i * 40 - 1000, 0], "size": [30, 16]})
+	m = {"schema": 2, "name": "Full", "spawns": spawns, "parts": many}
+	cases.append(["over capacity", JSON.stringify(m), "over capacity (103 of 100"])
+	for c: Array in cases:
+		var res: Dictionary = sd.validate_text(c[1])
+		if res["ok"]:
+			failures.append("%s was accepted" % c[0])
+		elif not String(res["reason"]).contains(c[2]):
+			failures.append("%s: reason '%s' lacks '%s'" % [c[0], res["reason"], c[2]])
+	# A full stage of plain parts still fits, whatever the cap.
+	var plain: Array = [kill]
+	for i in 63:
+		plain.append({"type": "Platform", "pos": [i * 40 - 1200, 0], "size": [30, 16]})
+	if not sd.validate({"schema": 2, "name": "Plain", "spawns": spawns, "parts": plain})["ok"]:
+		failures.append("a 64-part plain stage no longer fits")
+	# Setting specs on their own: points, choices and numbers.
+	if not sd.check_param({"type": "points"}, [[1, 2], [3, 4]])["ok"]:
+		failures.append("a list of two points was refused")
+	if sd.check_param({"type": "points"}, [])["ok"]:
+		failures.append("an empty list of points was accepted")
+	var nine: Array = []
+	for i in 9:
+		nine.append([i, 0])
+	if sd.check_param({"type": "points"}, nine)["ok"]:
+		failures.append("nine points were accepted")
+	if sd.check_param({"type": "points"}, [[9000, 0]])["ok"]:
+		failures.append("an out-of-bounds point was accepted")
+	if sd.check_param({"type": "choice", "options": ["a", "b"]}, "c")["ok"]:
+		failures.append("a choice outside its list was accepted")
+	if not sd.check_param({"type": "choice", "options": ["a", "b"]}, "b")["ok"]:
+		failures.append("a choice in its list was refused")
+	# The builder places the pad with its size, launch speed and rotation.
+	var rotated: Dictionary = {"schema": 2, "name": "Pad", "spawns": spawns, "parts": [
+		{"type": "BouncePad", "pos": [0, 300], "size": [200, 20], "rotation": 90, "params": {"launch_speed": 1500}}, kill]}
+	var built: Dictionary = builder.build(rotated)
+	if not built["ok"]:
+		failures.append("builder rejected a rotated pad: %s" % built["reason"])
+	else:
+		var stage: Node2D = built["stage"]
+		var pad_node: Node2D = stage.get_node_or_null("Part0") as Node2D
+		if pad_node == null or pad_node.get("launch_speed") != 1500.0 or pad_node.get("size") != Vector2(200, 20):
+			failures.append("the built bounce pad lacks its launch speed or size")
+		elif absf(pad_node.rotation - PI / 2.0) > 0.001:
+			failures.append("the built bounce pad is not rotated 90 degrees")
+		stage.free()
+	_scenario_completed = true
+	return failures
+

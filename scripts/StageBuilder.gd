@@ -24,8 +24,6 @@ extends RefCounted
 
 const StageDefScript := preload("res://scripts/StageDef.gd")
 const StageScript := preload("res://scripts/Stage.gd")
-const PlatformScene := preload("res://scenes/parts/Platform.tscn")
-const KillFloorScene := preload("res://scenes/parts/KillFloor.tscn")
 
 ## The rotation weight a mode tag gives a stage in that mode, and in any other,
 ## the same as the built-in mode stages (Bastion, Mesa, Pitch).
@@ -76,6 +74,28 @@ static func _wrap(checked: Dictionary) -> Dictionary:
 		return {"ok": false, "reason": checked["reason"], "stage": null}
 	return {"ok": true, "reason": "", "stage": _build_valid(checked["def"])}
 
+## One part node from its catalogue entry (StageDef.CATALOGUE): the entry's scene,
+## its size if sized, its rotation if given, and each param set on the node by
+## its spec's "prop" (default: the param's name). A param left out takes its
+## spec's default. The kill floor is named `KillZone`, which RoundManager rises.
+static func _build_part(i: int, part: Dictionary) -> Node2D:
+	var type: String = part["type"]
+	var entry: Dictionary = StageDefScript.CATALOGUE[type]
+	var node: Node2D = (load(entry["scene"]) as PackedScene).instantiate() as Node2D
+	node.name = "KillZone" if type == StageDefScript.KILL_FLOOR else "Part%d" % i
+	if entry["sized"]:
+		node.set("size", part["size"])
+	var given: Dictionary = part.get("params", {})
+	var specs: Dictionary = entry["params"]
+	for key: String in specs:
+		var spec: Dictionary = specs[key]
+		var value: Variant = given.get(key, spec.get("default"))
+		node.set(String(spec.get("prop", key)), value)
+	if part.has("rotation"):
+		node.rotation = deg_to_rad(float(part["rotation"]))
+	node.position = part["pos"]
+	return node
+
 static func _build_valid(def: Dictionary) -> Node2D:
 	var stage := Node2D.new()
 	stage.set_script(StageScript)
@@ -91,18 +111,7 @@ static func _build_valid(def: Dictionary) -> Node2D:
 		stage.mode_weights = weights
 	var parts: Array = def["parts"]
 	for i in parts.size():
-		var part: Dictionary = parts[i]
-		var node: Node2D
-		if part["type"] == StageDefScript.KILL_FLOOR:
-			node = KillFloorScene.instantiate() as Node2D
-			node.name = "KillZone"
-		else:
-			node = PlatformScene.instantiate() as Node2D
-			node.name = "Part%d" % i
-			node.size = part["size"]
-			node.one_way = bool((part["params"] as Dictionary).get("one_way", false))
-		node.position = part["pos"]
-		stage.add_child(node)
+		stage.add_child(_build_part(i, parts[i]))
 	var spawns: Array = def["spawns"]
 	for i in spawns.size():
 		var marker := Marker2D.new()
