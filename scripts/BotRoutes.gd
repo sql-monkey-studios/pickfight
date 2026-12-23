@@ -6,7 +6,9 @@ extends RefCounted
 ## every rectangle collision shape on a `StaticBody2D` that is not one of
 ## `SKIP_SCRIPTS` (parts that move, turn, break or give way) gives the face that
 ## points most upward as a **surface**, level or sloped, when that face is tilted
-## no more than MAX_WALK_SLOPE (#1400). Level tops at the same height that touch
+## no more than MAX_WALK_SLOPE (#1400). A shape part (#1401) gives every edge of
+## its outline that faces up no more steeply than that, a run of them (a dome)
+## straightened to within SHAPE_FLAT. Level tops at the same height that touch
 ## or overlap merge into one; a surface with no open space just above it (buried
 ## under other terrain) is left out. Bounce pads are not surfaces; they are
 ## where a launch link starts.
@@ -61,6 +63,10 @@ const SKIP_SCRIPTS: Array[Script] = [
 	preload("res://scripts/CrumblingLedge.gd"), preload("res://scripts/CollapsingFloor.gd"),
 ]
 const PAD_SCRIPT: Script = preload("res://scripts/BouncePad.gd")
+const SHAPE_SCRIPT: Script = preload("res://scripts/ShapePart.gd")
+## A shape's walkable edges stay within this (px) of the surfaces made of them,
+## and one rising less than this is level.
+const SHAPE_FLAT: float = 4.0
 
 ## Gaps and heights a bot can manage (px).
 const LEAP_GAP: float = 90.0
@@ -111,6 +117,10 @@ func build(stage: Node, space: PhysicsDirectSpaceState2D, exclude: Array[RID], p
 	for node: Node in stage.find_children("*", "StaticBody2D", true, false):
 		var script: Script = node.get_script()
 		if script == PAD_SCRIPT or script in SKIP_SCRIPTS:
+			continue
+		if script == SHAPE_SCRIPT:
+			var body := node as Node2D
+			_add_shape_faces(body.global_transform * (node.get("outline") as PackedVector2Array))
 			continue
 		for child: Node in node.get_children():
 			if not (child is CollisionShape2D) or not ((child as CollisionShape2D).shape is RectangleShape2D):
@@ -165,6 +175,60 @@ static func _up_face(at: Vector2, size: Vector2, turn: float) -> Dictionary:
 	var y1: float = left.y if absf(right.y - left.y) < LEVEL else right.y
 	return {"x0": left.x, "x1": right.x, "y0": left.y, "y1": y1}
 
+## The walkable surfaces of a shape's `outline` (world points): each run of
+## edges that face up no more steeply than MAX_WALK_SLOPE, straightened.
+func _add_shape_faces(outline: PackedVector2Array) -> void:
+	var n: int = outline.size()
+	var twice: float = 0.0
+	for i in n:
+		twice += outline[i].cross(outline[(i + 1) % n])
+	var points: PackedVector2Array = outline.duplicate()
+	if twice < 0.0: # clockwise on screen, so a top edge runs left to right
+		points.reverse()
+	var walkable: Array[bool] = []
+	for i in n:
+		var edge: Vector2 = points[(i + 1) % n] - points[i]
+		var normal := Vector2(edge.y, -edge.x)
+		walkable.append(absf(rad_to_deg(Vector2.UP.angle_to(normal))) <= MAX_WALK_SLOPE + 0.1)
+	var start: int = walkable.find(false) # a closed outline always has one
+	if start < 0:
+		return
+	var run := PackedVector2Array()
+	for k in range(1, n + 1):
+		var i: int = (start + k) % n
+		if walkable[i]:
+			if run.is_empty():
+				run.append(points[i])
+			run.append(points[(i + 1) % n])
+		elif not run.is_empty():
+			_add_run(run)
+			run = PackedVector2Array()
+
+## `run` (a left-to-right line of walkable edges) as straight surfaces: split at
+## the point furthest from the chord until all lie within SHAPE_FLAT of it.
+func _add_run(run: PackedVector2Array) -> void:
+	var last: int = run.size() - 1
+	var furthest: int = -1
+	var off: float = SHAPE_FLAT
+	for i in range(1, last):
+		var away: float = run[i].distance_to(Geometry2D.get_closest_point_to_segment(run[i], run[0], run[last]))
+		if away > off:
+			furthest = i
+			off = away
+	if furthest >= 0:
+		_add_run(run.slice(0, furthest + 1))
+		_add_run(run.slice(furthest))
+		return
+	var y0: float = run[0].y
+	var y1: float = run[last].y
+	if run[last].x - run[0].x < WALK_ROOM:
+		return
+	if absf(y1 - y0) < SHAPE_FLAT: # level, at the highest it gets
+		for p: Vector2 in run:
+			y0 = minf(y0, p.y)
+		y1 = y0
+	surfaces.append({"x0": run[0].x, "x1": run[last].x, "y0": y0, "y1": y1})
+
 ## The surface a point stands over: the one that is at `ground_y` (the ground
 ## the caller found straight below the point) at its x, or -1. Where a slope
 ## meets another surface, the one nearer the ground.
@@ -192,6 +256,13 @@ func next_hop(from: int, from_x: float, to: int, goal_x: float) -> Dictionary:
 	var first: Dictionary = {}
 	var open: Array[int] = [from]
 	var done: Dictionary = {}
+	# The links by the surface they leave: a stage of many shapes has thousands.
+	var leaving: Dictionary = {}
+	for link: Dictionary in links:
+		var of: int = link["from"]
+		if not leaving.has(of):
+			leaving[of] = []
+		(leaving[of] as Array).append(link)
 	while not open.is_empty():
 		var cur: int = open[0]
 		for o: int in open:
@@ -201,8 +272,8 @@ func next_hop(from: int, from_x: float, to: int, goal_x: float) -> Dictionary:
 		if cur == to:
 			return first.get(cur, {})
 		done[cur] = true
-		for link: Dictionary in links:
-			if link["from"] != cur or done.has(link["to"]):
+		for link: Dictionary in leaving.get(cur, []):
+			if done.has(link["to"]):
 				continue
 			var nxt: int = link["to"]
 			var land_x: float = (link["land"] as Vector2).x
