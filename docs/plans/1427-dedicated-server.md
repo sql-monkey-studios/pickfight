@@ -261,10 +261,77 @@ process the spike started. No accounts, secrets or player data are used.
 
 # Part 2: results, build plan and cost
 
-_Not measured yet. Filled in by S2 to S6._
+Measured on 2026-12-23 on one Mac (Intel i7-9750H, 6 cores / 12 threads, 16 GB, macOS 15.8.3, Godot 4.6.2),
+everything local. Raw files are in `test-results/issue-1427/`.
 
 ## Results
+
+### Delay (S2)
+
+Felt delay is the time from a changed input to the drawn arm turning, median in milliseconds. "A" is today
+(a player hosts), "B" a server beside the relay, "C" a server with the relay inside it. Every client had
+25 ms of added delay each way.
+
+| Case | A creator | A joiners | B creator | B joiners | C creator | C joiners |
+|---|---|---|---|---|---|---|
+| M1 healthy | 33 | 198 | 148 | 149 | 182 | 165 |
+| M2 creator's PC at 20 fps | 50 | 265 | 198 | 149 | | |
+| M3 creator's connection held 150 ms each second | 33 | 199 | 149 | 149 | | |
+
+- Four runs for each M1 and M2 cell in A and B, two for every other, 40 s of samples each (the plan said 60 s),
+  154 to 364 samples per figure. Full table with run medians, counts, shares over 700 ms and snapshot gaps:
+  `latency-summary.md`.
+- **Tool check:** #1422's shape gave 199 ms against #1422's 199 ms.
+- **Load:** the Mac was not idle. The runs themselves hold the 1-minute load at about 6 to 9, and another game's
+  test suite ran during much of the hour. One burst (load up to 73) spoiled three runs: they are in
+  `latency/excluded-loaded/`, and the two cells were run again. Every kept run has all processes at full frame rate
+  and the delay proxy on time. `load-log.txt` has the load every 15 s.
+- **M3 barely shows in a median.** A 150 ms hold once a second touches a minority of inputs. It does show in the
+  tail: in A the joiners' 90th percentile rose from 232 to 332 ms and their longest snapshot gap from 34 to
+  167 ms, while in B they stayed at 165 ms and 34 ms. The pass rule below uses medians, so these do not count.
+- C came out 16 to 34 ms slower than B. The relay inside the server is read only once a frame there, which the
+  separate relay is not.
+### Capacity (S3)
+
+_Pending._
+
+### Small machines on Linux (S4)
+
+_Pending._
+
 ## Recommendation
+
+_Pending._
+
 ## Build tickets, in order
+
+Not filed here. Each waits for a member's yes except the first, which player hosting needs as well.
+
+| # | Ticket | Depends on |
+|---|---|---|
+| 1 | Relay capacity for launch: more than one relay, or a bigger one, with room codes that find the right relay. | Nothing. |
+| 2 | H1: put one server on a test machine, play with real remote players, compare with this spike, delete it. | A member's approval of the cost. |
+| 3 | Seatless Online match in the game: a server entry point that opens a room and starts when every seat is Ready. | 2. |
+| 4 | Server CPU per match: profile it and cut it, since it sets most of the bill. | 3. |
+| 5 | Room owner seat: owner token, the host's menus and settings on the client, passed on when the owner leaves. | 3. |
+| 6 | Supervisor: one process per request, returns the code; room cap, per-IP cap, idle and lifetime limits, health checks. | 3. |
+| 7 | Client: "Host a match" asks the supervisor, sets Steam invites from the code, falls back to player hosting. | 5, 6. |
+| 8 | Custom stage upload in chunks, checked with `StageDef`. | 5. |
+| 9 | Deploys: build and ship the server with each release, drain the old one, demo and full flag. | 6. |
+| 10 | Match statistics consent, server logs and crash collection, privacy policy. | 5, 6. |
+
 ## Monthly cost and regions
+
+_Pending._
+
 ## What this does not show
+
+- **The cause of the bad playtest (#1422).** A dedicated server helps when the host's PC or connection is slow.
+  It does nothing for a slow joiner PC or a slow joiner connection.
+- **Real networks.** The added delay has no packet loss, jitter or bandwidth limit, and the creator, the joiners
+  and the server were all on one Mac.
+- **A hosted machine.** Cores and the Linux figures come from this Mac and Docker Desktop's virtual machine. A
+  hosted core is probably slower.
+- **Players far from the server.** A server beside the relay shortens nobody's path to `iad`.
+- **C's delay** beyond the healthy case, so C is not proposed.
+- **Real players.** The load clients and bots send input at the normal rate but do not play like people.
