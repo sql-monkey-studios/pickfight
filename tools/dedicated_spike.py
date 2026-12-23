@@ -779,7 +779,7 @@ def limits(secs, only):
             except RuntimeError as e:
                 save("cores-%02d.json" % count, {"meta": meta(), "failed": str(e)})
                 say("cores n=%d FAILED %s" % (count, str(e)[-600:]))
-                broke = True
+                broke = "OOMKilled=true" not in str(e)  # out of memory is a real limit, anything else is not
                 break
             cs = r["containers"]
             if control is None:
@@ -794,8 +794,10 @@ def limits(secs, only):
             if not r["all_fit"]:
                 break
             best = count
-        say("matches per core (last count where all passed): %d" % best)
-        if best or not broke:  # nothing was measured if the first run never finished
+        if broke:
+            say("matches per core not recorded: a run failed for a reason other than memory")
+        else:
+            say("matches per core (last count where all passed): %d" % best)
             save("matches-per-core.json", {"meta": meta(), "matches_per_core": best})
     if only in ("", "relay"):
         for rooms in (1, 4):

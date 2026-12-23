@@ -41,6 +41,7 @@ ASSUMED = {
     "up": 2000 + 60 * OVERHEAD,      # guessed input payload
     "cores_per_room": 0.05,          # four players; #1422 saw 7-8% of a core in all with two
     "matches_per_core": 2,           # the idle server alone used about a third of a Mac core
+    "relay_fixed_cores": 0.066,      # the relay with no room, as measured on the Mac
 }
 
 
@@ -72,7 +73,8 @@ def inputs(data=HERE):
         fixed = four["no_room"]["cpu_sec_per_sec"]
         per_room = (four["with_rooms"]["cpu_sec_per_sec"] - fixed) / four["rooms"]
     if per_room <= 0:
-        fixed = load(data, "capacity-relay-no-room.json")["relay_no_room"]["cpu_sec_per_sec"]
+        alone = load(data, "capacity-relay-no-room.json")
+        fixed = alone["relay_no_room"]["cpu_sec_per_sec"] if alone else ASSUMED["relay_fixed_cores"]
         per_room = ASSUMED["cores_per_room"]
         missing.append("relay cost per room (relay-4room.json)")
     matches = ASSUMED["matches_per_core"]

@@ -95,6 +95,24 @@ with tempfile.TemporaryDirectory(prefix="pf1427-cost-") as tmp:
         tool.save("relay-4room.json", bad)
         check("%s relay run is not used" % label, cost.inputs(tmp)[0]["relay_cores_per_room"], 0.05)
 
+# --- a matches-per-core run that broke ----------------------------------------
+
+for label, error, want in (("a broken run records no capacity", "no such container", 2),
+                           ("running out of memory is a capacity", "exited: OOMKilled=true", 1)):
+    with tempfile.TemporaryDirectory(prefix="pf1427-cost-") as tmp:
+        tool.OUT = tmp
+
+        def third_dies(count, secs, error=error):
+            if count == 2 and "OOMKilled" in error or count == 3:
+                raise RuntimeError(error)
+            return fake_cores_run(count, secs)
+
+        tool.cores_run = third_dies
+        quietly(tool.limits, 120, "cores")
+        check(label, (cost.inputs(tmp)[0]["matches_per_core"], os.path.exists(os.path.join(tmp, "matches-per-core.json"))),
+              (want, "OOMKilled" in error))
+    tool.cores_run = fake_cores_run
+
 # --- a failed unlimited control run -------------------------------------------
 
 with tempfile.TemporaryDirectory(prefix="pf1427-cost-") as tmp:
