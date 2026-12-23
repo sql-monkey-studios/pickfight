@@ -646,3 +646,16 @@ DEVCALL_NOT_FOUND,Call code not found. Check it.,Call-Code nicht gefunden. Prüf
 DEVCALL_ENDED,The call ended.,Der Call ist beendet.,L'appel est terminé.,La llamada terminó.,A chamada terminou.,通话已结束。,通話は終了しました。,통화가 끝났어요.,Звонок завершён.
 DEVCALL_FULL,This call is full.,Dieser Call ist voll.,Cet appel est complet.,Esta llamada está llena.,Esta chamada está cheia.,此通话已满。,この通話は満員です。,이 통화는 가득 찼어요.,В звонке нет мест.
 DEVCALL_REFUSED,Could not join the call. Check your device clock.,Beitritt nicht möglich. Prüfe die Uhr deines Geräts.,Impossible de rejoindre. Vérifie l'heure de ton appareil.,No se pudo unir. Revisa el reloj del dispositivo.,Não foi possível entrar. Confira o relógio do aparelho.,"无法加入通话,请检查设备时间。",参加できません。端末の時計を確認してね。,통화에 참가할 수 없어요. 기기 시간을 확인해 주세요.,Не удалось войти. Проверьте часы устройства.
+STAGE_PART_PLATFORM,Platform,Plattform,Plateforme,Plataforma,Plataforma,平台,足場,발판,Платформа
+STAGE_PART_BOUNCE_PAD,Bounce pad,Sprungfeld,Tremplin,Trampolín,Trampolim,弹跳垫,ジャンプ台,점프대,Батут
+STAGE_PART_SPAWN,Spawn point,Startpunkt,Point d'apparition,Punto de aparición,Ponto de surgimento,出生点,スポーン地点,스폰 지점,Точка появления
+STAGE_PARAM_ONE_WAY,One-way,Nur von unten,Traversable,Atravesable,Atravessável,单向平台,すり抜け足場,통과 발판,Проходимая
+STAGE_PARAM_LAUNCH_SPEED,Launch speed,Sprungkraft,Force de propulsion,Fuerza de salto,Força do salto,弹射速度,打ち上げ速度,발사 속도,Сила броска
+STAGE_TAB_TERRAIN,Terrain,Gelände,Terrain,Terreno,Terreno,地形,地形,지형,Ландшафт
+STAGE_TAB_MOVERS,Movers,Bewegliches,Mobiles,Móviles,Móveis,移动机关,動く仕掛け,이동 장치,Подвижное
+STAGE_TAB_LAUNCH,Launch & wind,Sprung & Wind,Sauts et vent,Saltos y viento,Saltos e vento,弹射与风,ジャンプと風,발사와 바람,Броски и ветер
+STAGE_TAB_SURFACES,Surfaces,Oberflächen,Surfaces,Superficies,Superfícies,地面材质,床の種類,바닥,Покрытия
+STAGE_TAB_HAZARDS,Hazards,Gefahren,Dangers,Peligros,Perigos,危险物,危険物,위험 요소,Опасности
+STAGE_TAB_MARKERS,Markers,Markierungen,Repères,Marcadores,Marcadores,标记,マーカー,표식,Метки
+STAGE_EDITOR_CAPACITY,Capacity %d/%d,Kapazität %d/%d,Capacité %d/%d,Capacidad %d/%d,Capacidade %d/%d,容量 %d/%d,容量 %d/%d,용량 %d/%d,Объём %d/%d
+STAGE_EDITOR_OVER_CAPACITY,Stage full: this part needs %d capacity and %d is left,"Stage voll: Dieses Teil braucht %d Kapazität, frei sind %d","Stage plein : cet élément demande %d de capacité, il en reste %d",Escenario lleno: esta pieza necesita %d de capacidad y quedan %d,Fase cheia: esta peça precisa de %d de capacidade e restam %d,"关卡已满:此部件需要 %d 容量,只剩 %d",容量が足りません: このパーツには %d 必要で、残りは %d です,스테이지가 가득 찼어요: 이 부품은 용량 %d이(가) 필요한데 %d 남았어요,"Арена заполнена: детали нужно %d объёма, осталось %d"

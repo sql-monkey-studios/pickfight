@@ -12,7 +12,10 @@ extends Node2D
 ## so the editor never changes the viewport's own transform): a faint 8 px grid,
 ## the StageDef bounds, and the normal 1600x900 screen centred on the origin.
 ## Tools: Select/Move (V), Platform (P) and Spawn (S); positions snap to the
-## grid unless Shift is held. The side panel holds the name, a live status line
+## grid unless Shift is held. The palette along the bottom (#1398) picks any part
+## StageDef.CATALOGUE marks placeable (or the spawn point), with a capacity
+## meter; the card beside a selected part holds its settings, built from the
+## catalogue's param specs. The side panel holds the name, a live status line
 ## (StageDef's reason, or "Ready to save") and New / Open / Save / Import /
 ## Export / Test / Back to title. Modes are not edited here; a loaded
 ## definition's `modes` are kept as they are.
@@ -34,12 +37,18 @@ const UiThemeScript := preload("res://scripts/UiTheme.gd")
 const TOOL_SELECT: String = "select"
 const TOOL_PLATFORM: String = "platform"
 const TOOL_SPAWN: String = "spawn"
+## Placing any picked part but a platform (`picked_part()` says which).
+const TOOL_PART: String = "part"
+## The toolbar's buttons.
 const TOOLS: Array[String] = [TOOL_SELECT, TOOL_PLATFORM, TOOL_SPAWN]
+## The palette's one item that is not a catalogue part.
+const SPAWN_ITEM: String = "Spawn"
+const SPAWN_ICON: String = "res://art/stage_parts/spawn.svg"
+const TAB_KEYS: Dictionary = {"Terrain": "STAGE_TAB_TERRAIN", "Movers": "STAGE_TAB_MOVERS", "Launch": "STAGE_TAB_LAUNCH",
+	"Surfaces": "STAGE_TAB_SURFACES", "Hazards": "STAGE_TAB_HAZARDS", "Markers": "STAGE_TAB_MARKERS"}
 
 ## The snap grid, in world px.
 const GRID: float = 8.0
-## A plain click with the Platform tool makes one this size.
-const CLICK_PLATFORM_SIZE: Vector2 = Vector2(240, 24)
 ## The normal screen, outlined about the origin for scale.
 const SCREEN_SIZE: Vector2 = Vector2(1600, 900)
 ## A new stage's name. Not translated: a stage's file key keeps only ASCII
@@ -57,10 +66,17 @@ const S_PAN_DELAY_SEC: float = 0.2
 const SPAWN_RADIUS_PX: float = 14.0
 const HANDLE_PX: float = 7.0
 const PICK_PX: float = 8.0
-## A Platform-tool press and release closer than this (screen px) is a plain click.
+## The direction chevron: its gap above the part's top face, height and half width.
+const CHEVRON_GAP_PX: float = 10.0
+const CHEVRON_HEIGHT_PX: float = 8.0
+const CHEVRON_HALF_PX: float = 10.0
+## A placing press and release closer than this (screen px) is a plain click.
 const CLICK_PX: float = 4.0
 const PANEL_WIDTH_PX: float = 380.0
 const TEXT_PX: int = 18
+## The palette strip's height, which the canvas view keeps clear of.
+const PALETTE_HEIGHT_PX: float = 164.0
+const SETTINGS_WIDTH_PX: float = 320.0
 
 const CANVAS_COLOR: Color = Color("1B2036")
 const BOUNDS_COLOR: Color = Color(1.0, 1.0, 1.0, 0.55)
@@ -84,7 +100,8 @@ var _sel_kind: String = ""
 var _sel_index: int = -1
 var _undo: Array[Dictionary] = []
 var _redo: Array[Dictionary] = []
-## "name" while the last undo step is a run of name typing (one step for it).
+## "name" while the last undo step is a run of name typing, "param:<part>:<key>"
+## while it is a run of one setting's slider (one step for either).
 var _last_action: String = ""
 var _view_center: Vector2 = Vector2.ZERO
 var _zoom: float = 0.5
@@ -93,6 +110,18 @@ var _drag: Dictionary = {}
 var _panning: bool = false
 var _hover: Vector2 = Vector2.ZERO
 var _hover_valid: bool = false
+var _hover_free: bool = false
+## The catalogue part being placed, "" when none.
+var _picked: String = ""
+var _tab: String = "Terrain"
+var _tab_buttons: Dictionary = {}
+var _item_buttons: Dictionary = {}
+var _capacity_label: Label
+var _capacity_bar: ProgressBar
+var _settings_card: PanelContainer
+var _settings_rows: VBoxContainer
+## "<index>|<type>" of the part the settings card is built for, "" when none.
+var _settings_for: String = ""
 var _s_held_sec: float = 0.0
 var _message: String = ""
 var _builtins: PackedStringArray = PackedStringArray()
@@ -212,11 +241,76 @@ func set_view(center: Vector2, zoom: float) -> void:
 	_apply_view()
 
 func set_tool(tool_name: String) -> void:
+	if tool_name == TOOL_PLATFORM:
+		pick_part("Platform")
+		return
 	if not TOOLS.has(tool_name):
 		return
+	_end_drag()
 	_tool = tool_name
-	_drag = {}
+	_picked = ""
+	if tool_name == TOOL_SPAWN:
+		_tab = "Markers"
 	_refresh()
+
+## Picks the catalogue part to place (a palette item). False when `type` is not
+## a placeable part.
+func pick_part(type: String) -> bool:
+	if not _is_placeable(type):
+		return false
+	_end_drag()
+	_picked = type
+	_tool = TOOL_PLATFORM if type == "Platform" else TOOL_PART
+	_tab = String(StageDefScript.CATALOGUE[type]["category"])
+	_refresh()
+	return true
+
+## The catalogue part being placed, "" when the tool is not placing one.
+func picked_part() -> String:
+	return _picked
+
+static func _is_placeable(type: String) -> bool:
+	return StageDefScript.CATALOGUE.has(type) and bool(StageDefScript.CATALOGUE[type]["placeable"])
+
+# --- Palette --------------------------------------------------------------------
+
+## The items under a palette tab: the catalogue's placeable parts, then the spawn
+## point under Markers.
+func palette_items(category: String) -> Array[String]:
+	var out: Array[String] = []
+	for type: String in StageDefScript.CATALOGUE:
+		if _is_placeable(type) and StageDefScript.CATALOGUE[type]["category"] == category:
+			out.append(type)
+	if category == "Markers":
+		out.append(SPAWN_ITEM)
+	return out
+
+## The tabs shown: those with something in them.
+func palette_tabs() -> Array[String]:
+	var out: Array[String] = []
+	for category: String in StageDefScript.CATEGORIES:
+		if not palette_items(category).is_empty():
+			out.append(category)
+	return out
+
+func show_tab(category: String) -> void:
+	if palette_tabs().has(category):
+		_tab = category
+		_refresh()
+
+## Picks a palette item: a part, or the spawn point.
+func pick_item(item: String) -> void:
+	if item == SPAWN_ITEM:
+		set_tool(TOOL_SPAWN)
+	else:
+		pick_part(item)
+
+## The capacity the stage's parts use, of StageDef.MAX_CAPACITY.
+func capacity_used() -> int:
+	var used: int = 0
+	for part: Dictionary in _parts():
+		used += int((StageDefScript.CATALOGUE.get(part.get("type"), {}) as Dictionary).get("cost", 0))
+	return used
 
 ## Renames the stage (the name field's seam); a run of renames is one undo step.
 func set_stage_name(stage_name: String) -> void:
@@ -247,7 +341,8 @@ func _kill_floor_index() -> int:
 			return i
 	return -1
 
-func _is_platform(i: int) -> bool:
+## Part `i` is a box on the canvas (every part but the kill floor's line).
+func _is_box(i: int) -> bool:
 	return i >= 0 and i < _parts().size() and (_parts()[i] as Dictionary).get("type") != StageDefScript.KILL_FLOOR
 
 static func _vec(a: Variant) -> Vector2:
@@ -256,21 +351,69 @@ static func _vec(a: Variant) -> Vector2:
 static func _arr(v: Vector2) -> Array:
 	return [float(v.x), float(v.y)]
 
+## The part's box before its rotation.
 static func _part_rect(part: Dictionary) -> Rect2:
-	var size: Vector2 = _vec(part["size"])
-	return Rect2(_vec(part["pos"]) - size * 0.5, size)
+	var geometry: Dictionary = StageDefScript.part_geometry(part)
+	var size: Vector2 = geometry["size"]
+	return Rect2((geometry["pos"] as Vector2) - size * 0.5, size)
 
-## Writes `rect` to platform `i`, kept to StageDef's size limits and bounds.
-func _set_platform_rect(i: int, rect: Rect2) -> void:
+## What the canvas draws and picks for part `i`: StageDef.part_geometry(), what
+## the round builds, and its "corners".
+func drawn_part(i: int) -> Dictionary:
+	var geometry: Dictionary = StageDefScript.part_geometry(_parts()[i])
+	geometry["corners"] = StageDefScript.geometry_corners(geometry)
+	var marked: bool = bool(StageDefScript.CATALOGUE[_parts()[i]["type"]]["shows_direction"])
+	geometry["chevron"] = _chevron(geometry) if marked else PackedVector2Array()
+	return geometry
+
+## A chevron just past a `part_geometry()` box's top face, pointing along its
+## local up: left end, tip, right end, the same screen size at every zoom.
+func _chevron(geometry: Dictionary) -> PackedVector2Array:
+	var up: Vector2 = Vector2.UP.rotated(float(geometry["angle"]))
+	var right: Vector2 = Vector2.RIGHT.rotated(float(geometry["angle"]))
+	var base: Vector2 = (geometry["pos"] as Vector2) + up * ((geometry["size"] as Vector2).y * 0.5 + CHEVRON_GAP_PX / _zoom)
+	var half: Vector2 = right * (CHEVRON_HALF_PX / _zoom)
+	return PackedVector2Array([base - half, base + up * (CHEVRON_HEIGHT_PX / _zoom), base + half])
+
+## `rect` kept to StageDef's size limits and bounds.
+static func _boxed(rect: Rect2) -> Rect2:
 	var size := Vector2(
 		clampf(rect.size.x, StageDefScript.MIN_PART_SIDE, StageDefScript.MAX_PART_WIDTH),
 		clampf(rect.size.y, StageDefScript.MIN_PART_SIDE, StageDefScript.MAX_PART_HEIGHT))
 	var origin := Vector2(
 		clampf(rect.position.x, -StageDefScript.BOUNDS_X, StageDefScript.BOUNDS_X - size.x),
 		clampf(rect.position.y, -StageDefScript.BOUNDS_Y, StageDefScript.BOUNDS_Y - size.y))
+	return Rect2(origin, size)
+
+## Writes `rect` to part `i` (an unsized part takes only its centre).
+func _set_box(i: int, rect: Rect2) -> void:
 	var part: Dictionary = _parts()[i]
-	part["pos"] = _arr(origin + size * 0.5)
-	part["size"] = _arr(size)
+	if not bool(StageDefScript.CATALOGUE[part["type"]]["sized"]):
+		part["pos"] = _arr(_clamp_point(rect.get_center()))
+		return
+	var boxed: Rect2 = _boxed(rect)
+	var turn: float = deg_to_rad(float(part.get("rotation", 0.0)))
+	if not is_zero_approx(turn): # kept inside the bounds as turned, as StageDef checks it
+		var limit: Vector2 = Vector2(StageDefScript.BOUNDS_X, StageDefScript.BOUNDS_Y) - StageDefScript.half_extents(boxed.size, turn)
+		boxed.position = rect.get_center().clamp(-limit, limit) - boxed.size * 0.5
+	part["pos"] = _arr(boxed.get_center())
+	part["size"] = _arr(boxed.size)
+
+## A part's settings at their catalogue defaults, in JSON shape.
+static func _default_params(type: String) -> Dictionary:
+	var out: Dictionary = {}
+	var specs: Dictionary = (StageDefScript.CATALOGUE.get(type, {}) as Dictionary).get("params", {})
+	for key: String in specs:
+		if (specs[key] as Dictionary).has("default"):
+			out[key] = _json_value(specs[key]["default"])
+	return out
+
+static func _json_value(v: Variant) -> Variant:
+	if v is Vector2:
+		return _arr(v)
+	if v is Array:
+		return (v as Array).map(_json_value)
+	return float(v) if typeof(v) == TYPE_INT else v
 
 static func _clamp_point(p: Vector2) -> Vector2:
 	return Vector2(clampf(p.x, -StageDefScript.BOUNDS_X, StageDefScript.BOUNDS_X),
@@ -285,8 +428,10 @@ static func snap(p: Vector2, free: bool = false) -> Vector2:
 func _load_def(data: Dictionary, key: String) -> void:
 	_def = _as_floats(data.duplicate(true))
 	for part: Dictionary in _parts():
-		if part.get("type") != StageDefScript.KILL_FLOOR and not part.has("params"):
-			part["params"] = {"one_way": false}
+		var params: Dictionary = _default_params(String(part.get("type", "")))
+		params.merge(part.get("params", {}), true)
+		if not params.is_empty():
+			part["params"] = params
 	_key = key
 	_dirty = false
 	_undo.clear()
@@ -328,6 +473,7 @@ func _push_undo(before: Dictionary) -> void:
 	_dirty = true
 
 func undo() -> bool:
+	_end_drag() # a move in progress is the step undone
 	if _undo.is_empty():
 		return false
 	_redo.append(working_def())
@@ -336,6 +482,7 @@ func undo() -> bool:
 	return true
 
 func redo() -> bool:
+	_end_drag()
 	if _redo.is_empty():
 		return false
 	_undo.append(working_def())
@@ -378,12 +525,18 @@ func item_at(p: Vector2) -> Dictionary:
 	var parts: Array = _parts()
 	var tolerance: float = PICK_PX / _zoom
 	for i in range(parts.size() - 1, -1, -1):
-		if _is_platform(i) and _part_rect(parts[i]).grow(tolerance * 0.5).has_point(p):
+		if _is_box(i) and _part_has_point(parts[i], p, tolerance * 0.5):
 			return {"kind": "part", "index": i}
 	var kill: int = _kill_floor_index()
 	if kill >= 0 and absf(_vec(parts[kill]["pos"]).y - p.y) <= tolerance:
 		return {"kind": "part", "index": kill}
 	return {}
+
+static func _part_has_point(part: Dictionary, p: Vector2, slack: float) -> bool:
+	var geometry: Dictionary = StageDefScript.part_geometry(part)
+	var local: Vector2 = Transform2D(float(geometry["angle"]), geometry["pos"] as Vector2).affine_inverse() * p
+	var size: Vector2 = geometry["size"]
+	return Rect2(-size * 0.5, size).grow(slack).has_point(local)
 
 ## Selects the item at `p` (or nothing). True when something was selected.
 func select_at(p: Vector2) -> bool:
@@ -396,33 +549,58 @@ func select_at(p: Vector2) -> bool:
 	_refresh()
 	return not item.is_empty()
 
-## The selected platform's handles, world points, in HANDLE_* order.
+## A box's handles, world points, in HANDLE_* order.
 func _handles(rect: Rect2) -> Array[Vector2]:
 	var c: Vector2 = rect.get_center()
 	return [rect.position, Vector2(c.x, rect.position.y), Vector2(rect.end.x, rect.position.y), Vector2(rect.end.x, c.y),
 		rect.end, Vector2(c.x, rect.end.y), Vector2(rect.position.x, rect.end.y), Vector2(rect.position.x, c.y)]
 
-## The selected platform's handle at `p`, or -1.
-func handle_at(p: Vector2) -> int:
-	if _sel_kind != "part" or not _is_platform(_sel_index):
-		return -1
-	var handles: Array[Vector2] = _handles(_part_rect(_parts()[_sel_index]))
-	for i in handles.size():
-		if handles[i].distance_to(p) <= (HANDLE_PX + 2.0) / _zoom:
-			return i
-	return -1
+## Only a sized, unrotated part is resized (rotation's own handles are #1400's).
+func _has_handles(i: int) -> bool:
+	if not _is_box(i):
+		return false
+	var part: Dictionary = _parts()[i]
+	return bool(StageDefScript.CATALOGUE[part["type"]]["sized"]) and is_zero_approx(float(part.get("rotation", 0.0)))
 
-## A selected platform's handle point in world px (a scenario's way to grab it).
+## The selected part's handle at `p`, or -1.
+func handle_at(p: Vector2) -> int:
+	if _sel_kind != "part" or not _has_handles(_sel_index):
+		return -1
+	var rect: Rect2 = _part_rect(_parts()[_sel_index])
+	var reach: float = (HANDLE_PX + 2.0) / _zoom
+	if rect.has_point(p): # inside a thin box, leave its middle to the move drag
+		reach = minf(reach, minf(rect.size.x, rect.size.y) * 0.25)
+	var handles: Array[Vector2] = _handles(rect)
+	var best: int = -1
+	for i in handles.size(): # the nearest: a thin part's handles are close together
+		var away: float = handles[i].distance_to(p)
+		if away <= reach:
+			best = i
+			reach = away
+	return best
+
+## A selected part's handle point in world px (a scenario's way to grab it).
 func handle_point(handle: int) -> Vector2:
-	if _sel_kind != "part" or not _is_platform(_sel_index):
+	if _sel_kind != "part" or not _has_handles(_sel_index):
 		return Vector2.ZERO
 	return _handles(_part_rect(_parts()[_sel_index]))[handle]
 
 # --- Editing seams ------------------------------------------------------------------
 
+## Ends a canvas drag in progress before something else edits the stage: a move
+## or resize becomes its own undo step, a part being drawn is dropped.
+func _end_drag() -> void:
+	if _drag.is_empty():
+		return
+	var drag: Dictionary = _drag
+	_drag = {}
+	if drag["mode"] != "draw":
+		_push_undo(drag["before"])
+	_refresh()
+
 ## A mouse press at world point `p`. Right-click deletes what is under it; the
 ## left button acts by tool: Select grabs a handle or item to drag (or clears
-## the selection), Platform starts drawing one, Spawn adds a spawn.
+## the selection), a picked part starts drawing one, Spawn adds a spawn.
 func world_press(p: Vector2, button: MouseButton = MOUSE_BUTTON_LEFT, shift: bool = false) -> void:
 	_hover = p
 	_hover_valid = true
@@ -435,8 +613,8 @@ func world_press(p: Vector2, button: MouseButton = MOUSE_BUTTON_LEFT, shift: boo
 	match _tool:
 		TOOL_SELECT:
 			_press_select(p)
-		TOOL_PLATFORM:
-			_drag = {"mode": "draw", "press": p, "start": snap(p, shift), "end": snap(p, shift), "before": working_def()}
+		TOOL_PLATFORM, TOOL_PART:
+			_drag = {"mode": "draw", "press": p, "start": snap(p, shift)}
 		TOOL_SPAWN:
 			add_spawn(p, shift)
 	_refresh()
@@ -452,21 +630,21 @@ func _press_select(p: Vector2) -> void:
 	var origin: Vector2
 	if _sel_kind == "spawn":
 		origin = _vec(_spawns()[_sel_index])
-	elif _is_platform(_sel_index):
+	elif _is_box(_sel_index):
 		origin = _part_rect(_parts()[_sel_index]).position
 	else:
 		origin = _vec(_parts()[_sel_index]["pos"])
 	_drag = {"mode": "move", "press": p, "kind": _sel_kind, "index": _sel_index, "origin": origin, "before": working_def()}
 
-## The mouse dragged to world point `p` (with the left button held).
+## The mouse moved to world point `p`: a drag in progress follows it, else only
+## the ghost does.
 func world_drag(p: Vector2, shift: bool = false) -> void:
 	_hover = p
 	_hover_valid = true
+	_hover_free = shift
 	if _drag.is_empty():
 		return
 	match String(_drag["mode"]):
-		"draw":
-			_drag["end"] = snap(p, shift)
 		"move":
 			_drag_move(p, shift)
 		"resize":
@@ -478,9 +656,8 @@ func _drag_move(p: Vector2, shift: bool) -> void:
 	var i: int = _drag["index"]
 	if _drag["kind"] == "spawn":
 		_spawns()[i] = _arr(_clamp_point(to))
-	elif _is_platform(i):
-		var size: Vector2 = _vec(_parts()[i]["size"])
-		_set_platform_rect(i, Rect2(to, size))
+	elif _is_box(i):
+		_set_box(i, Rect2(to, _part_rect(_parts()[i]).size))
 	else: # the kill floor moves only up and down
 		var pos: Vector2 = _drag["origin"]
 		_parts()[i]["pos"] = _arr(Vector2(pos.x, clampf(to.y, -StageDefScript.BOUNDS_Y, StageDefScript.BOUNDS_Y)))
@@ -501,24 +678,44 @@ func _drag_resize(p: Vector2, shift: bool) -> void:
 		top = clampf(m.y, maxf(bottom - StageDefScript.MAX_PART_HEIGHT, -StageDefScript.BOUNDS_Y), bottom - StageDefScript.MIN_PART_SIDE)
 	if HANDLE_BOTTOM.has(h):
 		bottom = clampf(m.y, top + StageDefScript.MIN_PART_SIDE, minf(top + StageDefScript.MAX_PART_HEIGHT, StageDefScript.BOUNDS_Y))
-	_set_platform_rect(_drag["index"], Rect2(left, top, right - left, bottom - top))
+	_set_box(_drag["index"], Rect2(left, top, right - left, bottom - top))
 
-## The left button let go at world point `p`: a drawn platform is made (a
-## plain click makes a 240x24 one), and a move or resize becomes one undo step.
+## The left button let go at world point `p`: the picked part is placed (a plain
+## click at its default size), and a move or resize becomes one undo step.
 func world_release(p: Vector2, shift: bool = false) -> void:
 	if _drag.is_empty():
 		return
 	var drag: Dictionary = _drag
 	_drag = {}
 	if drag["mode"] == "draw":
-		var press: Vector2 = drag["press"]
-		if press.distance_to(p) * _zoom < CLICK_PX:
-			_add_platform(Rect2(snap(p - CLICK_PLATFORM_SIZE * 0.5, shift), CLICK_PLATFORM_SIZE))
-		else:
-			_add_platform(_drawn_rect(drag["start"], snap(p, shift)))
+		_add_part(_picked, _placing_rect(drag, p, shift))
 	else:
 		_push_undo(drag["before"])
 	_refresh()
+
+## The box the picked part would take with the mouse at `p`: its default size
+## centred there, or (`drag` a draw that has moved) the box drawn so far.
+func _placing_rect(drag: Dictionary, p: Vector2, shift: bool) -> Rect2:
+	var entry: Dictionary = StageDefScript.CATALOGUE[_picked]
+	var size: Vector2 = entry["default_size"]
+	if not bool(entry["sized"]):
+		var at: Vector2 = _clamp_point(snap(p, shift))
+		return Rect2(at - size * 0.5, size)
+	if drag.is_empty() or (drag["press"] as Vector2).distance_to(p) * _zoom < CLICK_PX:
+		return _boxed(Rect2(snap(p - size * 0.5, shift), size))
+	return _boxed(_drawn_rect(drag["start"], snap(p, shift)))
+
+## What a press here would place, as {"type", "pos", "size", "angle"}, or {}
+## when nothing is being placed.
+func ghost() -> Dictionary:
+	if not _hover_valid or (not _drag.is_empty() and _drag["mode"] != "draw"):
+		return {}
+	if _tool == TOOL_SPAWN:
+		return {"type": SPAWN_ITEM, "pos": _clamp_point(snap(_hover, _hover_free)), "size": Vector2.ZERO, "angle": 0.0}
+	if _picked == "":
+		return {}
+	var rect: Rect2 = _placing_rect(_drag, _hover, _hover_free)
+	return {"type": _picked, "pos": rect.get_center(), "size": rect.size, "angle": 0.0}
 
 ## The box drawn from corner `a` to `b`, kept to the size limits from `a`.
 static func _drawn_rect(a: Vector2, b: Vector2) -> Rect2:
@@ -526,20 +723,34 @@ static func _drawn_rect(a: Vector2, b: Vector2) -> Rect2:
 	var h: float = clampf(absf(b.y - a.y), StageDefScript.MIN_PART_SIDE, StageDefScript.MAX_PART_HEIGHT)
 	return Rect2(a.x if b.x >= a.x else a.x - w, a.y if b.y >= a.y else a.y - h, w, h)
 
-func _add_platform(rect: Rect2) -> bool:
+## Places a `type` part in `rect`, selected, at its default settings; refused
+## (with why) past StageDef.MAX_PARTS or MAX_CAPACITY.
+func _add_part(type: String, rect: Rect2) -> bool:
+	var entry: Dictionary = StageDefScript.CATALOGUE[type]
+	var left: int = StageDefScript.MAX_CAPACITY - capacity_used()
 	if _parts().size() >= StageDefScript.MAX_PARTS:
 		_message = _trf("STAGE_EDITOR_TOO_MANY_PARTS", StageDefScript.MAX_PARTS)
+	elif int(entry["cost"]) > left:
+		_message = _trf("STAGE_EDITOR_OVER_CAPACITY", [int(entry["cost"]), maxi(left, 0)])
+	else:
+		var before: Dictionary = working_def()
+		var part: Dictionary = {"type": type, "pos": [0.0, 0.0]}
+		if bool(entry["sized"]):
+			part["size"] = [0.0, 0.0]
+		var params: Dictionary = _default_params(type)
+		if not params.is_empty():
+			part["params"] = params
+		_parts().append(part)
+		var i: int = _parts().size() - 1
+		_set_box(i, rect)
+		_push_undo(before)
+		_message = ""
+		_sel_kind = "part"
+		_sel_index = i
 		_refresh()
-		return false
-	var before: Dictionary = working_def()
-	_parts().append({"type": "Platform", "pos": [0.0, 0.0], "size": [0.0, 0.0], "params": {"one_way": false}})
-	var i: int = _parts().size() - 1
-	_set_platform_rect(i, rect)
-	_push_undo(before)
-	_sel_kind = "part"
-	_sel_index = i
+		return true
 	_refresh()
-	return true
+	return false
 
 ## Adds a spawn at world point `p` (snapped unless `shift`); refused past
 ## StageDef.MAX_SPAWNS. True when added.
@@ -559,9 +770,10 @@ func add_spawn(p: Vector2, shift: bool = false) -> bool:
 ## Deletes the selected item. The kill floor stays: every stage needs exactly
 ## one. True when something was deleted.
 func delete_selected() -> bool:
+	_end_drag()
 	if _sel_kind == "":
 		return false
-	if _sel_kind == "part" and not _is_platform(_sel_index):
+	if _sel_kind == "part" and not _is_box(_sel_index):
 		_message = tr("STAGE_EDITOR_KILL_FLOOR_STAYS")
 		_refresh()
 		return false
@@ -577,22 +789,60 @@ func delete_selected() -> bool:
 
 ## Deletes the item at world point `p` (right-click). True when deleted.
 func delete_at(p: Vector2) -> bool:
+	_end_drag()
 	if not select_at(p):
 		return false
 	return delete_selected()
 
-## Toggles one-way on the selected platform. True when there was one.
-func toggle_one_way() -> bool:
-	if _sel_kind != "part" or not _is_platform(_sel_index):
+## The catalogue's spec of setting `key` on the selected part, or {}.
+func _selected_spec(key: String) -> Dictionary:
+	if _sel_kind != "part":
+		return {}
+	var entry: Dictionary = StageDefScript.CATALOGUE.get(_parts()[_sel_index].get("type"), {})
+	return (entry.get("params", {}) as Dictionary).get(key, {})
+
+## Sets setting `key` of the selected part, one undo step; with `run` (a slider)
+## every value until `end_param_run()` or another selection is the same step.
+## False when the part has no such setting or refuses the value.
+func set_param(key: String, value: Variant, run: bool = false) -> bool:
+	var spec: Dictionary = _selected_spec(key)
+	if spec.is_empty():
 		return false
-	var before: Dictionary = working_def()
+	var checked: Dictionary = StageDefScript.check_param(spec, value)
+	if not bool(checked["ok"]):
+		return false
 	var part: Dictionary = _parts()[_sel_index]
 	var params: Dictionary = part.get("params", {})
-	params["one_way"] = not bool(params.get("one_way", false))
+	var new_value: Variant = _json_value(checked["value"])
+	if params.has(key) and params[key] == new_value:
+		return true
+	_end_drag() # a move in progress is its own step
+	var before: Dictionary = working_def()
+	params[key] = new_value
 	part["params"] = params
-	_push_undo(before)
+	var run_key: String = "param:%d:%s" % [_sel_index, key]
+	if run and _last_action == run_key and not _undo.is_empty():
+		_dirty = true
+	else:
+		_push_undo(before)
+		if run:
+			_last_action = run_key
 	_refresh()
 	return true
+
+## A slider drag ended: the next change is a new undo step.
+func end_param_run() -> void:
+	if not _last_action.begins_with("param:"):
+		return
+	_last_action = ""
+	if not _undo.is_empty() and _undo.back() == _def: # dragged back to where it began
+		_undo.pop_back()
+
+## Toggles one-way on the selected part. True when it has that setting.
+func toggle_one_way() -> bool:
+	if _selected_spec("one_way").is_empty():
+		return false
+	return set_param("one_way", not bool((_parts()[_sel_index].get("params", {}) as Dictionary).get("one_way", false)))
 
 # --- File actions ---------------------------------------------------------------
 
@@ -655,7 +905,7 @@ func export_path(path: String) -> Dictionary:
 ## Test-plays the working definition, saved or not. "" when the game is
 ## starting, else why not (shown).
 func test_play() -> String:
-	_drag = {}
+	_end_drag()
 	var reason: String = StageTestPlayScript.start(get_tree(), working_def(), editor_state())
 	if reason != "":
 		_message = _trf("STAGE_EDITOR_CANT_TEST", reason)
@@ -685,7 +935,7 @@ func _guard_unsaved(action: Callable) -> void:
 
 ## Everything needed to come back exactly as left after a test round.
 func editor_state() -> Dictionary:
-	return {"def": working_def(), "key": _key, "dirty": _dirty, "tool": _tool,
+	return {"def": working_def(), "key": _key, "dirty": _dirty, "tool": _tool, "part": _picked,
 		"view_center": _view_center, "zoom": _zoom, "selection": selection(),
 		"undo": _undo.duplicate(true), "redo": _redo.duplicate(true)}
 
@@ -693,7 +943,11 @@ func editor_state() -> Dictionary:
 func restore(state: Dictionary) -> void:
 	_load_def(state.get("def", new_stage_def()), String(state.get("key", "")))
 	_dirty = bool(state.get("dirty", false))
-	_tool = String(state.get("tool", TOOL_SELECT)) if TOOLS.has(state.get("tool")) else TOOL_SELECT
+	var tool_name: String = String(state.get("tool", TOOL_SELECT))
+	if tool_name == TOOL_PART or tool_name == TOOL_PLATFORM:
+		pick_part(String(state.get("part", "Platform")))
+	else:
+		set_tool(tool_name)
 	for step: Variant in state.get("undo", []):
 		_undo.append(step as Dictionary)
 	for step: Variant in state.get("redo", []):
@@ -708,10 +962,11 @@ func restore(state: Dictionary) -> void:
 
 # --- View -----------------------------------------------------------------------
 
-## The part of the screen the canvas shows (left of the side panel).
+## The part of the screen the canvas is centred in (left of the side panel,
+## above the palette).
 func _canvas_size() -> Vector2:
 	var vp: Vector2 = get_viewport_rect().size
-	return Vector2(maxf(vp.x - PANEL_WIDTH_PX, 1.0), maxf(vp.y, 1.0))
+	return Vector2(maxf(vp.x - PANEL_WIDTH_PX, 1.0), maxf(vp.y - PALETTE_HEIGHT_PX, 1.0))
 
 func _apply_view() -> void:
 	if _world == null:
@@ -731,7 +986,7 @@ func zoom_at(at: Vector2, factor: float) -> void:
 	_view_center += before - screen_to_world(at)
 	_apply_view()
 
-## Frames the whole stage (Home): its platforms, spawns and kill floor.
+## Frames the whole stage (Home): its parts, spawns and kill floor.
 func frame_stage() -> void:
 	var box := Rect2()
 	var first: bool = true
@@ -740,9 +995,7 @@ func frame_stage() -> void:
 		if part.get("type") == StageDefScript.KILL_FLOOR:
 			points.append(_vec(part["pos"]))
 		else:
-			var r: Rect2 = _part_rect(part)
-			points.append(r.position)
-			points.append(r.end)
+			points.append_array(StageDefScript.geometry_corners(StageDefScript.part_geometry(part)))
 	for s: Variant in _spawns():
 		points.append(_vec(s))
 	for p: Vector2 in points:
@@ -759,7 +1012,8 @@ func frame_stage() -> void:
 
 func _keyboard_pan(delta: float) -> void:
 	_s_held_sec = _s_held_sec + delta if Input.is_physical_key_pressed(KEY_S) else 0.0
-	if _overlay != null or Input.is_key_pressed(KEY_CTRL) or get_viewport().gui_get_focus_owner() is LineEdit:
+	# A focused field takes the arrow keys itself.
+	if _overlay != null or Input.is_key_pressed(KEY_CTRL) or get_viewport().gui_get_focus_owner() != null:
 		return
 	var dir := Vector2.ZERO
 	if Input.is_physical_key_pressed(KEY_A) or Input.is_physical_key_pressed(KEY_LEFT):
@@ -827,12 +1081,7 @@ func _mouse_motion(motion: InputEventMouseMotion) -> void:
 		_view_center -= motion.relative / _zoom
 		_apply_view()
 		return
-	var p: Vector2 = screen_to_world(motion.position)
-	if not _drag.is_empty():
-		world_drag(p, motion.shift_pressed)
-	else:
-		_hover = p
-		_hover_valid = true
+	world_drag(screen_to_world(motion.position), motion.shift_pressed)
 
 ## The editor's keys. True when the key was the editor's. Esc closes a popup,
 ## else does nothing (and never reaches the settings menu: no accidental exit).
@@ -901,18 +1150,28 @@ func _draw_world() -> void:
 	var hovered: Dictionary = item_at(_hover) if _hover_valid and _drag.is_empty() else {}
 	var parts: Array = _parts()
 	for i in parts.size():
-		if _is_platform(i):
-			_draw_platform(i, hovered)
+		if _is_box(i):
+			_draw_part(i, hovered)
 	var kill: int = _kill_floor_index()
 	if kill >= 0:
 		_draw_kill_floor(kill, hovered)
-	if not _drag.is_empty() and _drag["mode"] == "draw":
-		var r: Rect2 = _drawn_rect(_drag["start"], _drag["end"])
-		_world.draw_rect(r, Color(SELECT_COLOR, 0.35))
-		_world.draw_rect(r, SELECT_COLOR, false, 2.0 / _zoom)
 	var spawns: Array = _spawns()
 	for i in spawns.size():
 		_draw_spawn(i, hovered)
+	_draw_ghost()
+
+## The ghost of what a press would place, while the mouse is over the canvas.
+func _draw_ghost() -> void:
+	var shown: Dictionary = ghost()
+	if shown.is_empty() or (_drag.is_empty() and get_viewport().gui_get_hovered_control() != null):
+		return
+	if shown["type"] == SPAWN_ITEM:
+		_world.draw_circle(shown["pos"], SPAWN_RADIUS_PX / _zoom, Color(StagePreviewsScript.SPAWN, 0.45))
+		return
+	var corners: PackedVector2Array = StageDefScript.geometry_corners(shown)
+	_world.draw_colored_polygon(corners, Color(StageDefScript.CATALOGUE[shown["type"]]["color"], 0.4))
+	corners.append(corners[0])
+	_world.draw_polyline(corners, SELECT_COLOR, 2.0 / _zoom)
 
 ## The grid: 8 px lines when they are far enough apart, else 64 or 256; every
 ## 64th and 256th px line a little stronger.
@@ -938,20 +1197,24 @@ func _draw_grid(area: Rect2) -> void:
 		if lines[level].size() >= 2:
 			_world.draw_multiline(lines[level], Color(1.0, 1.0, 1.0, alphas[level]), -1.0)
 
-func _draw_platform(i: int, hovered: Dictionary) -> void:
+func _draw_part(i: int, hovered: Dictionary) -> void:
 	var part: Dictionary = _parts()[i]
-	var r: Rect2 = _part_rect(part)
-	var one_way: bool = bool((part.get("params", {}) as Dictionary).get("one_way", false))
+	var corners: PackedVector2Array = drawn_part(i)["corners"]
 	var selected: bool = _sel_kind == "part" and _sel_index == i
-	if one_way:
-		_world.draw_rect(r, Color(StagePreviewsScript.ONE_WAY, 0.55))
-		_world.draw_dashed_line(r.position, Vector2(r.end.x, r.position.y), StagePreviewsScript.ONE_WAY, 4.0 / _zoom, 12.0 / _zoom)
+	if bool((part.get("params", {}) as Dictionary).get("one_way", false)):
+		_world.draw_colored_polygon(corners, Color(StagePreviewsScript.ONE_WAY, 0.55))
+		_world.draw_dashed_line(corners[0], corners[1], StagePreviewsScript.ONE_WAY, 4.0 / _zoom, 12.0 / _zoom)
 	else:
-		_world.draw_rect(r, StagePreviewsScript.PLATFORM)
+		_world.draw_colored_polygon(corners, StageDefScript.CATALOGUE[part["type"]]["color"])
 	var outline: Color = SELECT_COLOR if selected else (HOVER_COLOR if hovered.get("kind") == "part" and hovered.get("index") == i else UiThemeScript.INK)
-	_world.draw_rect(r, outline, false, (3.0 if selected else 1.5) / _zoom)
-	if selected:
-		for h: Vector2 in _handles(r):
+	corners.append(corners[0])
+	_world.draw_polyline(corners, outline, (3.0 if selected else 1.5) / _zoom)
+	var chevron: PackedVector2Array = drawn_part(i)["chevron"]
+	if not chevron.is_empty():
+		_world.draw_polyline(chevron, UiThemeScript.INK, 7.0 / _zoom)
+		_world.draw_polyline(chevron, StageDefScript.CATALOGUE[part["type"]]["color"], 3.0 / _zoom)
+	if selected and _has_handles(i):
+		for h: Vector2 in _handles(_part_rect(part)):
 			var half: float = HANDLE_PX / _zoom
 			_world.draw_rect(Rect2(h - Vector2(half, half), Vector2(half, half) * 2.0), SELECT_COLOR)
 			_world.draw_rect(Rect2(h - Vector2(half, half), Vector2(half, half) * 2.0), UiThemeScript.INK, false, 1.5 / _zoom)
@@ -1000,12 +1263,15 @@ func _build_ui() -> void:
 	_ui.add_child(_ui_root)
 	_build_toolbar()
 	_build_panel()
+	_build_palette()
+	_build_settings_card()
 
 func _build_toolbar() -> void:
 	var bar := PanelContainer.new()
 	bar.name = "Toolbar"
 	bar.theme_type_variation = UiThemeScript.CREAM_PANEL
 	bar.mouse_filter = Control.MOUSE_FILTER_STOP
+	bar.mouse_force_pass_scroll_events = false # the wheel over a panel does not zoom
 	bar.position = Vector2(16, 16)
 	_ui_root.add_child(bar)
 	var row := HBoxContainer.new()
@@ -1024,6 +1290,7 @@ func _build_panel() -> void:
 	panel.name = "Panel"
 	panel.theme_type_variation = UiThemeScript.CARD_PANEL
 	panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	panel.mouse_force_pass_scroll_events = false
 	panel.anchor_left = 1.0
 	panel.anchor_right = 1.0
 	panel.anchor_bottom = 1.0
@@ -1086,8 +1353,228 @@ func _refresh() -> void:
 		_message_label.text = _message
 	for tool_name: String in _tool_buttons:
 		(_tool_buttons[tool_name] as Button).theme_type_variation = UiThemeScript.SEG_BUTTON_ON if tool_name == _tool else UiThemeScript.SEG_BUTTON
+	_refresh_palette()
+	_refresh_settings()
 	if _world != null:
 		_world.queue_redraw()
+
+## The palette strip along the bottom of the canvas: the tabs and the capacity
+## meter, then the open tab's parts.
+func _build_palette() -> void:
+	var bar := PanelContainer.new()
+	bar.name = "Palette"
+	bar.theme_type_variation = UiThemeScript.CARD_PANEL
+	bar.mouse_filter = Control.MOUSE_FILTER_STOP
+	bar.mouse_force_pass_scroll_events = false
+	bar.anchor_top = 1.0
+	bar.anchor_right = 1.0
+	bar.anchor_bottom = 1.0
+	bar.offset_left = 16.0
+	bar.offset_right = -PANEL_WIDTH_PX - 8.0
+	bar.offset_top = -PALETTE_HEIGHT_PX + 8.0
+	bar.offset_bottom = -12.0
+	bar.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	_ui_root.add_child(bar)
+	var column := VBoxContainer.new()
+	column.add_theme_constant_override("separation", 8)
+	bar.add_child(column)
+	var head := HBoxContainer.new()
+	head.add_theme_constant_override("separation", 6)
+	column.add_child(head)
+	for category: String in palette_tabs():
+		var tab: Button = ScreenKitScript.themed_button(tr(TAB_KEYS[category]), UiThemeScript.SEG_BUTTON, "Tab_" + category)
+		tab.add_theme_font_size_override("font_size", 18)
+		tab.pressed.connect(show_tab.bind(category))
+		_tab_buttons[category] = tab
+		head.add_child(tab)
+	var spacer := Control.new()
+	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	head.add_child(spacer)
+	_capacity_label = ScreenKitScript.themed_label("", TEXT_PX, UiThemeScript.INK_BOLD_LABEL, HORIZONTAL_ALIGNMENT_RIGHT, "CapacityText")
+	head.add_child(_capacity_label)
+	_capacity_bar = ProgressBar.new()
+	_capacity_bar.name = "Capacity"
+	_capacity_bar.show_percentage = false
+	_capacity_bar.max_value = StageDefScript.MAX_CAPACITY
+	_capacity_bar.custom_minimum_size = Vector2(220, 20)
+	_capacity_bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_capacity_bar.add_theme_stylebox_override("background", UiThemeScript.box(Color.WHITE, 8, 3))
+	head.add_child(_capacity_bar)
+	var items := HBoxContainer.new()
+	items.name = "Items"
+	items.add_theme_constant_override("separation", 8)
+	column.add_child(items)
+	for category: String in palette_tabs():
+		for item: String in palette_items(category):
+			items.add_child(_palette_button(item))
+
+func _palette_button(item: String) -> Button:
+	var entry: Dictionary = StageDefScript.CATALOGUE.get(item, {})
+	var label: String = tr(String(entry.get("label", "STAGE_PART_SPAWN")))
+	var button: Button = ScreenKitScript.themed_button(label, UiThemeScript.PICK_BUTTON, "Item_" + item)
+	button.icon = item_icon(item)
+	button.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	button.vertical_icon_alignment = VERTICAL_ALIGNMENT_TOP
+	button.add_theme_constant_override("icon_max_width", 40)
+	button.toggle_mode = true
+	button.custom_minimum_size = Vector2(132, 76)
+	button.pressed.connect(func() -> void:
+		get_viewport().gui_release_focus()
+		pick_item(item))
+	_item_buttons[item] = button
+	return button
+
+## A palette item's icon, null when it has none that loads.
+static func item_icon(item: String) -> Texture2D:
+	var path: String = String((StageDefScript.CATALOGUE.get(item, {}) as Dictionary).get("icon", SPAWN_ICON))
+	return load(path) as Texture2D if ResourceLoader.exists(path) else null
+
+func _refresh_palette() -> void:
+	if _capacity_bar == null:
+		return
+	for category: String in _tab_buttons:
+		(_tab_buttons[category] as Button).theme_type_variation = UiThemeScript.SEG_BUTTON_ON if category == _tab else UiThemeScript.SEG_BUTTON
+	for category: String in palette_tabs():
+		for item: String in palette_items(category):
+			var button: Button = _item_buttons[item]
+			button.visible = category == _tab
+			button.set_pressed_no_signal(item == _picked or (item == SPAWN_ITEM and _tool == TOOL_SPAWN))
+	var used: int = capacity_used()
+	_capacity_label.text = _trf("STAGE_EDITOR_CAPACITY", [used, StageDefScript.MAX_CAPACITY])
+	_capacity_bar.value = used
+	var full: bool = used >= StageDefScript.MAX_CAPACITY
+	_capacity_bar.add_theme_stylebox_override("fill", UiThemeScript.box(UiThemeScript.PINK if full else UiThemeScript.SKY, 8, 3))
+
+# --- Settings card --------------------------------------------------------------
+
+## The card holding the selected part's settings, top right of the canvas.
+func _build_settings_card() -> void:
+	_settings_card = PanelContainer.new()
+	_settings_card.name = "Settings"
+	_settings_card.theme_type_variation = UiThemeScript.CARD_PANEL
+	_settings_card.mouse_filter = Control.MOUSE_FILTER_STOP
+	_settings_card.mouse_force_pass_scroll_events = false
+	_settings_card.anchor_left = 1.0
+	_settings_card.anchor_right = 1.0
+	_settings_card.offset_left = -PANEL_WIDTH_PX - 8.0 - SETTINGS_WIDTH_PX
+	_settings_card.offset_right = -PANEL_WIDTH_PX - 8.0
+	_settings_card.offset_top = 96.0
+	_settings_card.visible = false
+	_ui_root.add_child(_settings_card)
+	_settings_rows = VBoxContainer.new()
+	_settings_rows.add_theme_constant_override("separation", 8)
+	_settings_card.add_child(_settings_rows)
+
+## The settings card, or null when the selection has no settings.
+func settings_panel() -> Control:
+	return _settings_card if _settings_for != "" else null
+
+## Rebuilds the card only when another part is selected (never under a slider
+## being dragged), then shows the definition's values in it.
+func _refresh_settings() -> void:
+	if _settings_card == null:
+		return
+	var wanted: String = ""
+	if _sel_kind == "part" and _sel_index < _parts().size():
+		var type: String = _parts()[_sel_index]["type"]
+		if not (StageDefScript.CATALOGUE[type]["params"] as Dictionary).is_empty():
+			wanted = "%d|%s" % [_sel_index, type]
+	if wanted != _settings_for:
+		end_param_run()
+		_settings_for = wanted
+		for child: Node in _settings_rows.get_children():
+			_settings_rows.remove_child(child)
+			child.queue_free()
+		_settings_card.visible = wanted != ""
+		if wanted != "":
+			_build_settings(StageDefScript.CATALOGUE[_parts()[_sel_index]["type"]])
+			_settings_card.size = Vector2(SETTINGS_WIDTH_PX, 0.0) # as tall as its rows
+	if wanted == "":
+		return
+	var params: Dictionary = _parts()[_sel_index].get("params", {})
+	var specs: Dictionary = StageDefScript.CATALOGUE[_parts()[_sel_index]["type"]]["params"]
+	for key: String in specs:
+		var control: Control = _settings_rows.find_child("Param_" + key, true, false)
+		if control == null or not params.has(key):
+			continue
+		match String(specs[key]["type"]):
+			"bool":
+				(control as BaseButton).set_pressed_no_signal(bool(params[key]))
+			"number":
+				# The slider rounds to its step; the label shows the stage's own value.
+				(control as Range).set_value_no_signal(float(params[key]))
+				(_settings_rows.find_child("Value_" + key, true, false) as Label).text = String.num(float(params[key]), 1).trim_suffix(".0")
+			"choice":
+				(control as OptionButton).select((specs[key]["options"] as Array).find(params[key]))
+
+## One control per setting of catalogue `entry` (points have no control yet).
+func _build_settings(entry: Dictionary) -> void:
+	_settings_rows.add_child(ScreenKitScript.themed_label(tr(entry["label"]), 24, UiThemeScript.INK_HEADING_LABEL, HORIZONTAL_ALIGNMENT_LEFT, "PartName"))
+	var specs: Dictionary = entry["params"]
+	for key: String in specs:
+		var spec: Dictionary = specs[key]
+		var label: String = tr(String(spec["label"]))
+		var control: Control = null
+		match String(spec["type"]):
+			"bool":
+				var check := CheckButton.new()
+				check.text = label
+				for color: String in ["font_color", "font_hover_color", "font_focus_color", "font_pressed_color", "font_hover_pressed_color"]:
+					check.add_theme_color_override(color, UiThemeScript.INK)
+				check.focus_mode = Control.FOCUS_NONE
+				check.toggled.connect(func(on: bool) -> void: set_param(key, on))
+				control = check
+			"number":
+				var head := HBoxContainer.new()
+				_settings_rows.add_child(head)
+				var name_label: Label = ScreenKitScript.themed_label(label, TEXT_PX, UiThemeScript.INK_BOLD_LABEL)
+				name_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+				head.add_child(name_label)
+				head.add_child(ScreenKitScript.themed_label("", TEXT_PX, UiThemeScript.INK_BOLD_LABEL, HORIZONTAL_ALIGNMENT_RIGHT, "Value_" + key))
+				var slider := HSlider.new()
+				slider.min_value = float(spec["min"])
+				slider.max_value = float(spec["max"])
+				slider.step = float(spec.get("step", 1.0))
+				slider.custom_minimum_size = Vector2(0, 24)
+				slider.focus_mode = Control.FOCUS_NONE # the canvas keeps Home and WASD
+				slider.scrollable = false
+				_style_slider(slider)
+				slider.set_value_no_signal(float(_parts()[_sel_index].get("params", {}).get(key, spec["default"])))
+				slider.value_changed.connect(func(v: float) -> void: set_param(key, v, true))
+				slider.drag_ended.connect(func(_changed: bool) -> void: end_param_run())
+				control = slider
+			"choice":
+				_settings_rows.add_child(ScreenKitScript.themed_label(label, TEXT_PX, UiThemeScript.INK_BOLD_LABEL))
+				var picker := OptionButton.new()
+				var options: Array = spec["options"]
+				for option: String in options:
+					picker.add_item(tr(option))
+				picker.focus_mode = Control.FOCUS_NONE
+				picker.item_selected.connect(func(at: int) -> void: set_param(key, options[at]))
+				control = picker
+		if control != null:
+			control.name = "Param_" + key
+			_settings_rows.add_child(control)
+
+## The default slider all but vanishes on cream: an inked track and grabber.
+static func _style_slider(slider: HSlider) -> void:
+	var margin := Vector4(0, 5, 0, 5)
+	slider.add_theme_stylebox_override("slider", UiThemeScript.box(Color.WHITE, 6, 3, Vector2.ZERO, margin))
+	for area: String in ["grabber_area", "grabber_area_highlight"]:
+		slider.add_theme_stylebox_override(area, UiThemeScript.box(UiThemeScript.SKY, 6, 3, Vector2.ZERO, margin))
+	var dot := GradientTexture2D.new()
+	dot.width = 22
+	dot.height = 22
+	dot.fill = GradientTexture2D.FILL_RADIAL
+	dot.fill_from = Vector2(0.5, 0.5)
+	dot.fill_to = Vector2(1.0, 0.5)
+	dot.gradient = Gradient.new()
+	dot.gradient.interpolation_mode = Gradient.GRADIENT_INTERPOLATE_CONSTANT
+	dot.gradient.offsets = PackedFloat32Array([0.0, 0.92])
+	dot.gradient.colors = PackedColorArray([UiThemeScript.INK, Color(UiThemeScript.INK, 0.0)])
+	for icon: String in ["grabber", "grabber_highlight", "grabber_disabled"]:
+		slider.add_theme_icon_override(icon, dot)
 
 # --- Popups ---------------------------------------------------------------------
 

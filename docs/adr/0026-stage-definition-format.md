@@ -86,3 +86,39 @@ all-off fallback, and are left out of World Tour (`builtin_stages()`).
 The editor and the game are separate scenes. `StageTestPlay.gd` carries the
 stage under test and the editor's state across the swap; Main plays an offline
 Solo Classic round on that stage alone and swaps back to the editor afterwards.
+
+## Amendment: schema 2, typed settings and capacity (#1398)
+
+- **Version.** Definitions are schema 2. A schema 1 file still loads and comes back
+  as schema 2; schema 1 accepts only Platform and KillFloor, bool settings and no
+  rotation, so an older build never reads a part it does not know.
+- **One catalogue.** `StageDef.CATALOGUE` holds each part's scene, label, palette
+  category, whether it is sized and rotatable, its capacity cost, and its settings.
+  The validator and `StageBuilder` both read it; the builder sets each setting on
+  the node by its spec's property name.
+- **Setting types.** `bool`; `number` with a min and max; `choice` from a list;
+  `point`; `points` (1 to 8 points). Each value is checked in `StageDef.validate()`,
+  on the host and again on each Online client.
+- **Rotation.** A part may carry `rotation` in degrees (-180 to 180) only when its
+  catalogue entry is rotatable (BouncePad is). A part with a non-zero rotation
+  is bounds-checked by its rotated extents (`StageDef.half_extents()`, with 0.01
+  of float slack); an unrotated part is checked as before. The editor's move
+  clamp uses the same extents, so a moved rotated part stays valid.
+- **Capacity.** Each part costs its catalogue `cost` (Platform and KillFloor 1,
+  BouncePad 2). The kill floor counts, and shows on the editor's meter. A stage's total may not exceed `MAX_CAPACITY` (100). A stage of
+  64 plain parts always fits.
+- **First new part.** BouncePad: `size`, and `launch_speed` (200 to 4000 px/s, default 2000).
+- **What the editor reads (catalogue fields).** `label` and each setting's `label`
+  are translation keys; `placeable` says whether the palette offers the part
+  (KillFloor is not); `category` is its palette tab, one of `CATEGORIES`;
+  `default_size` is the size a click places; `color` is used by the editor and the
+  drawn preview; `icon` is the palette icon; `shows_direction` draws a chevron
+  along the part's local up in the editor, so a half-turned pad does not look
+  like an unturned one; a number setting's `step` is its
+  slider's step. None of these changes what `validate()` accepts, and an off-step
+  number stays as written until the slider is moved.
+- **One geometry.** `StageDef.part_geometry()` gives a part's place, size and
+  angle to `StageBuilder`, the editor's canvas and picking, and the previews.
+- **Online protocol 5.** A released joiner reads only schema 1 and would silently
+  drop a schema 2 `stage_def`, drawing no stage, so `PROTOCOL_VERSION` is 5 and
+  the host refuses an older joiner when it joins.

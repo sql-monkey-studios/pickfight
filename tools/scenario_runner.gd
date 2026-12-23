@@ -1276,6 +1276,18 @@ const SCENARIO_NAMES: PackedStringArray = [
 	"stock_last_life_and_steal_banners",
 	"hill_taken_banner_names_holder",
 	"stage_builder_rebuilds_stages_from_definitions_1046",
+	"stage_def_schema_2_catalogue_and_capacity_1398",
+	"stage_editor_palette_place_tune_undo_1398",
+	"stage_editor_every_placeable_part_1398",
+	"stage_editor_draws_what_the_round_builds_1398",
+	"stage_editor_pad_launches_in_test_play_1398",
+	"online_remote_builds_custom_pad_stage_1398",
+	"stage_editor_pad_reopens_and_off_step_value_kept_1398",
+	"stage_editor_thin_pad_drags_by_its_middle_1398",
+	"stage_editor_card_takes_no_keys_or_wheel_1398",
+	"stage_def_rotated_bounds_1398",
+	"stage_editor_pad_shows_direction_1398",
+	"stage_editor_delete_or_tool_ends_drag_1398",
 	"heckler_award_for_most_landed_boos_1085",
 	"crumbling_ledge_plays_crack_once_per_cycle_1083",
 	"fan_plays_whoosh_on_entry_once_per_second_1084",
@@ -4408,6 +4420,30 @@ func _run_scenario(name: String) -> Array[String]:
 			return await _scenario_hill_taken_banner_names_holder()
 		"stage_builder_rebuilds_stages_from_definitions_1046":
 			return await _scenario_stage_builder_rebuilds_stages_from_definitions_1046()
+		"stage_def_schema_2_catalogue_and_capacity_1398":
+			return _scenario_stage_def_schema_2_catalogue_and_capacity_1398()
+		"stage_editor_palette_place_tune_undo_1398":
+			return await _scenario_stage_editor_palette_place_tune_undo_1398()
+		"stage_editor_every_placeable_part_1398":
+			return await _scenario_stage_editor_every_placeable_part_1398()
+		"stage_editor_draws_what_the_round_builds_1398":
+			return await _scenario_stage_editor_draws_what_the_round_builds_1398()
+		"stage_editor_pad_launches_in_test_play_1398":
+			return await _scenario_stage_editor_pad_launches_in_test_play_1398()
+		"online_remote_builds_custom_pad_stage_1398":
+			return await _scenario_online_remote_builds_custom_pad_stage_1398()
+		"stage_editor_pad_reopens_and_off_step_value_kept_1398":
+			return await _scenario_stage_editor_pad_reopens_and_off_step_value_kept_1398()
+		"stage_editor_thin_pad_drags_by_its_middle_1398":
+			return await _scenario_stage_editor_thin_pad_drags_by_its_middle_1398()
+		"stage_editor_card_takes_no_keys_or_wheel_1398":
+			return await _scenario_stage_editor_card_takes_no_keys_or_wheel_1398()
+		"stage_def_rotated_bounds_1398":
+			return await _scenario_stage_def_rotated_bounds_1398()
+		"stage_editor_pad_shows_direction_1398":
+			return await _scenario_stage_editor_pad_shows_direction_1398()
+		"stage_editor_delete_or_tool_ends_drag_1398":
+			return await _scenario_stage_editor_delete_or_tool_ends_drag_1398()
 
 		"heckler_award_for_most_landed_boos_1085":
 			return await _scenario_heckler_award_for_most_landed_boos_1085()
@@ -59838,7 +59874,7 @@ func _scenario_stage_def_good_and_hostile_1045() -> Array[String]:
 	cases.append(["malformed JSON", "{\"schema\": 1,", "malformed JSON"])
 	cases.append(["not an object", "[1, 2]", "must be a JSON object"])
 	var m: Dictionary = good.duplicate(true)
-	m["schema"] = 2
+	m["schema"] = 3
 	cases.append(["wrong schema", JSON.stringify(m), "schema version"])
 	m = good.duplicate(true)
 	m["parts"].append({"type": "Script", "pos": [0, 0]})
@@ -64110,6 +64146,356 @@ func _scenario_title_stage_editor_card_1047() -> Array[String]:
 		await _kind_close_435(demo_rig)
 	DemoBuildType1047.forced = -1
 	_test_play_reset_1047()
+	_scenario_completed = true
+	return failures
+
+## Puts away the first-run telemetry notice an earlier scenario may have left
+## up: it covers part of the canvas and takes the real clicks sent below.
+func _put_away_notice_1398() -> void:
+	var ui: CanvasLayer = get_root().get_node("Sfx").build_settings_ui()
+	ui.host.mark_telemetry_notice_seen()
+	ui.refresh()
+
+## The screen point the editor shows world point `p` at.
+func _editor_screen_1398(editor: Node, p: Vector2) -> Vector2:
+	return (p - (editor.screen_to_world(Vector2.ZERO) as Vector2)) * float(editor.view()["zoom"])
+
+## A real mouse button event at screen point `at`, through the root viewport.
+func _editor_button_1398(at: Vector2, button: MouseButton, pressed: bool) -> void:
+	var ev := InputEventMouseButton.new()
+	ev.button_index = button
+	ev.pressed = pressed
+	ev.button_mask = MOUSE_BUTTON_MASK_LEFT if pressed and button == MOUSE_BUTTON_LEFT else 0
+	ev.position = at
+	ev.global_position = at
+	get_root().push_input(ev, true)
+
+## A real mouse move to screen point `at`, the left button held or not.
+func _editor_motion_1398(at: Vector2, held: bool) -> void:
+	var ev := InputEventMouseMotion.new()
+	ev.button_mask = MOUSE_BUTTON_MASK_LEFT if held else 0
+	ev.position = at
+	ev.global_position = at
+	get_root().push_input(ev, true)
+
+## A real left drag on the canvas, from world point `from` to world point `to`.
+func _editor_drag_1398(editor: Node, from: Vector2, to: Vector2) -> void:
+	var a: Vector2 = _editor_screen_1398(editor, from)
+	var b: Vector2 = _editor_screen_1398(editor, to)
+	_editor_motion_1398(a, false)
+	_editor_button_1398(a, MOUSE_BUTTON_LEFT, true)
+	_editor_motion_1398(b, true)
+	_editor_button_1398(b, MOUSE_BUTTON_LEFT, false)
+
+## A selected default pad (120x16), dragged by its middle at the framing zoom,
+## moves and keeps its size; its edge handles still resize it, just inside the
+## edge and just outside it.
+func _scenario_stage_editor_thin_pad_drags_by_its_middle_1398() -> Array[String]:
+	var failures: Array[String] = []
+	_put_away_notice_1398()
+	_stage_editor_reset_1047()
+	var editor: Node = await _stage_editor_1047()
+	editor.pick_part("BouncePad")
+	_editor_click_1398(editor, Vector2(0, -104))
+	editor.set_tool("select")
+	editor.frame_stage()
+	await process_frame
+	var pad := func() -> Rect2:
+		var part: Dictionary = editor.working_def()["parts"][2]
+		var size := Vector2(part["size"][0], part["size"][1])
+		return Rect2(Vector2(part["pos"][0], part["pos"][1]) - size * 0.5, size)
+	var before: Rect2 = pad.call()
+	_editor_drag_1398(editor, before.get_center(), before.get_center() + Vector2(40, 40))
+	var after: Rect2 = pad.call()
+	if after.size != before.size or not after.position.is_equal_approx(before.position + Vector2(40, 40)):
+		failures.append("a middle drag at zoom %.2f turned %s into %s" % [editor.view()["zoom"], before, after])
+		editor.undo()
+	else:
+		before = after
+		var c: Vector2 = before.get_center()
+		# [what, press, drag by, want size]
+		var cases: Array = [
+			["the right handle", Vector2(before.end.x, c.y), Vector2(40, 0), before.size + Vector2(40, 0)],
+			["just inside the right edge", Vector2(before.end.x - 2.0, c.y), Vector2(42, 0), before.size + Vector2(40, 0)],
+			["just outside the right edge", Vector2(before.end.x + 8.0, c.y), Vector2(32, 0), before.size + Vector2(40, 0)],
+			["the top handle", Vector2(c.x, before.position.y), Vector2(0, -40), before.size + Vector2(0, 40)],
+			["the bottom handle", Vector2(c.x, before.end.y), Vector2(0, 40), before.size + Vector2(0, 40)],
+		]
+		for case: Array in cases:
+			_editor_drag_1398(editor, case[1], (case[1] as Vector2) + (case[2] as Vector2))
+			if not (pad.call() as Rect2).size.is_equal_approx(case[3]):
+				failures.append("%s gave size %s, wanted %s" % [case[0], (pad.call() as Rect2).size, case[3]])
+			editor.undo()
+	editor.queue_free()
+	await process_frame
+	_scenario_completed = true
+	return failures
+
+## The settings card takes neither the keyboard nor the wheel: after a real
+## click and drag on the slider, Home and WASD still work the canvas; the wheel
+## over the card, palette, toolbar or side panel neither changes a value nor
+## zooms, and still zooms over the canvas.
+func _scenario_stage_editor_card_takes_no_keys_or_wheel_1398() -> Array[String]:
+	var failures: Array[String] = []
+	_put_away_notice_1398()
+	_stage_editor_reset_1047()
+	var editor: Node = await _stage_editor_1047()
+	editor.pick_part("BouncePad")
+	_editor_click_1398(editor, Vector2(0, -104))
+	for i in 3:
+		await process_frame
+	var slider: HSlider = editor.find_child("Param_launch_speed", true, false) as HSlider
+	var rect: Rect2 = slider.get_global_rect()
+	var from: Vector2 = rect.get_center()
+	var to: Vector2 = from + Vector2(rect.size.x * 0.2, 0)
+	_editor_motion_1398(from, false)
+	_editor_button_1398(from, MOUSE_BUTTON_LEFT, true)
+	_editor_motion_1398(to, true)
+	_editor_button_1398(to, MOUSE_BUTTON_LEFT, false)
+	await process_frame
+	var speed := func() -> float: return editor.working_def()["parts"][2]["params"]["launch_speed"]
+	var dragged: float = speed.call()
+	if dragged <= 2100.0:
+		failures.append("a real drag on the slider left the speed at %s, the check proves nothing" % dragged)
+	if get_root().gui_get_focus_owner() != null:
+		failures.append("the slider took the keyboard focus")
+	await _tap_key(KEY_HOME)
+	if speed.call() != dragged:
+		failures.append("Home after a slider drag set the speed to %s" % speed.call())
+	var x: float = editor.view()["center"].x
+	await _key_event(KEY_A, true)
+	for i in 4:
+		await process_frame
+	await _key_event(KEY_A, false)
+	if not editor.view()["center"].x < x:
+		failures.append("A did not pan after a slider drag")
+	var spots: Dictionary = {"the slider": slider, "the card's title": editor.find_child("PartName", true, false),
+		"the palette": editor.get_node("UI/Root/Palette"), "a palette item": editor.find_child("Item_BouncePad", true, false),
+		"the toolbar": editor.find_child("Tool_select", true, false), "the side panel": editor.get_node("UI/Root/Panel"),
+		"the side panel's button": editor.find_child("Save", true, false)}
+	for spot: String in spots:
+		for wheel: MouseButton in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
+			var at: Vector2 = (spots[spot] as Control).get_global_rect().get_center()
+			var zoom: float = editor.view()["zoom"]
+			var value: float = speed.call()
+			_editor_motion_1398(at, false)
+			_editor_button_1398(at, wheel, true)
+			_editor_button_1398(at, wheel, false)
+			await process_frame
+			if editor.view()["zoom"] != zoom or speed.call() != value:
+				failures.append("wheel %d over %s: zoom %s to %s, speed %s to %s" % [wheel, spot, zoom, editor.view()["zoom"], value, speed.call()])
+	var canvas := Vector2(600, 300)
+	var zoomed: float = editor.view()["zoom"]
+	_editor_motion_1398(canvas, false)
+	_editor_button_1398(canvas, MOUSE_BUTTON_WHEEL_UP, true)
+	if not editor.view()["zoom"] > zoomed:
+		failures.append("the wheel over the canvas no longer zooms")
+	for type: Array in [["BouncePad", Vector2(0, -104)], ["Platform", Vector2(0, 200)]]:
+		editor.set_tool("select")
+		editor.select_at(type[1])
+		for key: String in StageDef1049.CATALOGUE[type[0]]["params"]:
+			var control: Control = editor.find_child("Param_" + key, true, false) as Control
+			if control == null or control.focus_mode != Control.FOCUS_NONE:
+				failures.append("%s's '%s' control is missing or can take focus" % [type[0], key])
+	editor.queue_free()
+	await process_frame
+	_scenario_completed = true
+	return failures
+
+## A rotated part is checked by its rotated extents (an unrotated one as
+## before), and moving one in the editor keeps it inside the bounds.
+func _scenario_stage_def_rotated_bounds_1398() -> Array[String]:
+	var failures: Array[String] = []
+	_stage_editor_reset_1047()
+	_stages_dir_1047()
+	var long_pad := func(at: Array, turn: float) -> Dictionary:
+		return _stage_with_part_1398("Long", {"type": "BouncePad", "pos": at, "size": [2000.0, 8.0], "rotation": turn})
+	# [pos, rotation, accepted]
+	for case: Array in [[[0.0, 2996.0], 0.0, true], [[0.0, 2996.0], 90.0, false], [[0.0, 2996.0], 180.0, true],
+			[[0.0, 2996.0], -180.0, true], [[0.0, 2000.0], 90.0, true], [[0.0, 2001.0], 90.0, false],
+			[[3996.0, 0.0], 90.0, true], [[3996.0, 0.0], 0.0, false], [[0.0, 2900.0], 30.0, false]]:
+		var res: Dictionary = StageDef1049.validate(long_pad.call(case[0], case[1]))
+		if bool(res["ok"]) != case[2]:
+			failures.append("a 2000x8 pad at %s turned %s: accepted %s (%s)" % [case[0], case[1], res["ok"], res["reason"]])
+	var stored: Dictionary = CustomStages1047.save(long_pad.call([0.0, -400.0], 90.0), PackedStringArray())
+	var editor: Node = await _stage_editor_1047()
+	editor.open_key(stored["key"])
+	# [drag by, want pos]
+	var grab := Vector2(0, -400)
+	for case: Array in [[Vector2(0, 6000), Vector2(0, 2000)], [Vector2(6000, -6000), Vector2(3996, -2000)],
+			[Vector2(-9000, 0), Vector2(-3996, -2000)]]:
+		editor.world_press(grab)
+		editor.world_drag(grab + case[0])
+		editor.world_release(grab + case[0])
+		var part: Dictionary = editor.working_def()["parts"][1]
+		grab = Vector2(part["pos"][0], part["pos"][1])
+		var checked: Dictionary = StageDef1049.validate(editor.working_def())
+		if grab.distance_to(case[1]) > 0.01 or part["size"] != [2000.0, 8.0] or not bool(checked["ok"]):
+			failures.append("dragged by %s the turned pad is %s (%s), wanted pos %s" % [case[0], part, checked["reason"], case[1]])
+	editor.queue_free()
+	await process_frame
+	CustomStages1047.dir_override = ""
+	_scenario_completed = true
+	return failures
+
+## A part whose catalogue entry shows a direction gets a chevron on the side of
+## its local up, so a half-turned pad does not look like an unturned one.
+func _scenario_stage_editor_pad_shows_direction_1398() -> Array[String]:
+	var failures: Array[String] = []
+	_stage_editor_reset_1047()
+	_stages_dir_1047()
+	var editor: Node
+	for turn: float in [0.0, 180.0, 90.0, -45.0]:
+		var stored: Dictionary = CustomStages1047.save(_stage_with_part_1398("Turn %d" % int(turn),
+			{"type": "BouncePad", "pos": [0.0, -400.0], "size": [120.0, 16.0], "rotation": turn}), PackedStringArray())
+		editor = await _stage_editor_1047()
+		editor.open_key(stored["key"])
+		var chevron: PackedVector2Array = editor.drawn_part(1).get("chevron", PackedVector2Array())
+		var up: Vector2 = Vector2.UP.rotated(deg_to_rad(turn))
+		if chevron.size() != 3:
+			failures.append("turned %s: the pad has no chevron" % turn)
+		else:
+			var from_pad: Vector2 = chevron[1] - Vector2(0, -400)
+			if from_pad.dot(up) <= 8.0 or absf(from_pad.cross(up)) > 0.01 or (chevron[1] - chevron[0]).dot(up) <= 0.0 or (chevron[1] - chevron[2]).dot(up) <= 0.0:
+				failures.append("turned %s: chevron %s does not point along %s" % [turn, chevron, up])
+		if not (editor.drawn_part(0).get("chevron", PackedVector2Array()) as PackedVector2Array).is_empty():
+			failures.append("a platform has a chevron")
+		editor.queue_free()
+		await process_frame
+	if FileAccess.get_file_as_string("res://scripts/StageEditor.gd").contains("BouncePad"):
+		failures.append("StageEditor.gd names the bounce pad")
+	CustomStages1047.dir_override = ""
+	_scenario_completed = true
+	return failures
+
+## Delete, right-click or a tool key during a canvas drag ends the drag first:
+## a move or resize is its own undo step, a part being drawn is dropped, and
+## moving the mouse on changes nothing.
+func _scenario_stage_editor_delete_or_tool_ends_drag_1398() -> Array[String]:
+	var failures: Array[String] = []
+	_put_away_notice_1398()
+	var from := Vector2(-300, -104)
+	var moved := Vector2(-260, -104)
+	# [what, how the drag is interrupted, parts left, undo steps it adds, the pad's x]
+	var cases: Array = [["Delete", "delete", 3, 2, 0.0], ["right-click", "right", 3, 2, 0.0],
+		["the platform key", "platform", 4, 1, -260.0], ["the spawn key", "spawn", 4, 1, -260.0]]
+	for case: Array in cases:
+		_stage_editor_reset_1047()
+		var editor: Node = await _stage_editor_1047()
+		editor.pick_part("BouncePad")
+		_editor_click_1398(editor, from)
+		_editor_click_1398(editor, Vector2(300, -104))
+		editor.set_tool("select")
+		editor.frame_stage()
+		await process_frame
+		var steps: int = editor.undo_depth()
+		_editor_motion_1398(_editor_screen_1398(editor, from), false)
+		_editor_button_1398(_editor_screen_1398(editor, from), MOUSE_BUTTON_LEFT, true)
+		_editor_motion_1398(_editor_screen_1398(editor, moved), true)
+		match String(case[1]):
+			"delete":
+				await _tap_key(KEY_DELETE)
+			"right":
+				_editor_button_1398(_editor_screen_1398(editor, moved), MOUSE_BUTTON_RIGHT, true)
+				_editor_button_1398(_editor_screen_1398(editor, moved), MOUSE_BUTTON_RIGHT, false)
+			"platform":
+				await _tap_key(KEY_P)
+			"spawn":
+				await _tap_key(KEY_S)
+		var then: Dictionary = editor.working_def()
+		_editor_motion_1398(_editor_screen_1398(editor, Vector2(-100, -300)), true)
+		_editor_button_1398(_editor_screen_1398(editor, Vector2(-100, -300)), MOUSE_BUTTON_LEFT, false)
+		var parts: Array = editor.working_def()["parts"]
+		if editor.working_def() != then:
+			failures.append("%s: the mouse still edited after it: %s" % [case[0], parts])
+		if parts.size() != case[2] or editor.undo_depth() != steps + int(case[3]):
+			failures.append("%s: %d parts and %d undo steps, wanted %d and %d" % [case[0], parts.size(), editor.undo_depth() - steps, case[2], case[3]])
+		elif case[2] == 4 and parts[2]["pos"] != [case[4], -104.0]:
+			failures.append("%s: the dragged pad is at %s" % [case[0], parts[2]["pos"]])
+		elif case[2] == 3:
+			if parts[2]["pos"] != [300.0, -104.0]:
+				failures.append("%s: the other pad moved to %s" % [case[0], parts[2]["pos"]])
+			editor.undo()
+			if (editor.working_def()["parts"] as Array).size() != 4 or editor.working_def()["parts"][2]["pos"] != [-260.0, -104.0]:
+				failures.append("%s: one undo did not bring the pad back where it was dragged to: %s" % [case[0], editor.working_def()["parts"]])
+		editor.queue_free()
+		await process_frame
+	# Undo, redo and Test end a move too: it is a step of its own first.
+	for what: String in ["undo", "redo", "test"]:
+		_stage_editor_reset_1047()
+		StageTestPlayEd1047.change_scene = func(_path: String) -> void: pass
+		var editor: Node = await _stage_editor_1047()
+		editor.pick_part("BouncePad")
+		editor.world_press(from)
+		editor.world_release(from)
+		editor.set_tool("select")
+		var steps: int = editor.undo_depth()
+		editor.world_press(from)
+		editor.world_drag(moved)
+		match what:
+			"undo":
+				editor.undo()
+			"redo":
+				editor.redo()
+			"test":
+				editor.test_play()
+		var then: Dictionary = editor.working_def()
+		editor.world_drag(Vector2(-100, -300))
+		editor.world_release(Vector2(-100, -300))
+		if editor.working_def() != then:
+			failures.append("%s: the drag went on after it" % what)
+		var x: float = from.x if what == "undo" else moved.x
+		var added: int = 0 if what == "undo" else 1
+		if then["parts"][2]["pos"] != [x, -104.0] or editor.undo_depth() != steps + added:
+			failures.append("%s mid-drag: the pad is at %s with %d new undo steps, wanted x %s and %d" % [what, then["parts"][2]["pos"], editor.undo_depth() - steps, x, added])
+		if what == "undo" and (not editor.redo() or editor.working_def()["parts"][2]["pos"] != [moved.x, -104.0]):
+			failures.append("undo mid-drag: redo did not bring the move back")
+		editor.queue_free()
+		await process_frame
+		_stage_editor_reset_1047()
+	# A part being drawn is dropped.
+	for key: Key in [KEY_DELETE, KEY_V]:
+		_stage_editor_reset_1047()
+		var editor: Node = await _stage_editor_1047()
+		editor.pick_part("BouncePad")
+		var start: Dictionary = editor.working_def()
+		_editor_motion_1398(_editor_screen_1398(editor, from), false)
+		_editor_button_1398(_editor_screen_1398(editor, from), MOUSE_BUTTON_LEFT, true)
+		_editor_motion_1398(_editor_screen_1398(editor, Vector2(100, -40)), true)
+		await _tap_key(key)
+		_editor_button_1398(_editor_screen_1398(editor, Vector2(100, -40)), MOUSE_BUTTON_LEFT, false)
+		if editor.working_def() != start or editor.undo_depth() != 0:
+			failures.append("key %d during a draw still placed: %s" % [key, editor.working_def()["parts"]])
+		editor.queue_free()
+		await process_frame
+	# The one-way key is an edit too: the move is its own step, then the toggle.
+	_stage_editor_reset_1047()
+	var keyed: Node = await _stage_editor_1047()
+	keyed.pick_part("Platform")
+	_editor_click_1398(keyed, from)
+	keyed.set_tool("select")
+	keyed.frame_stage()
+	await process_frame
+	var last: int = (keyed.working_def()["parts"] as Array).size() - 1
+	var placed: Dictionary = keyed.working_def()["parts"][last]
+	var depth: int = keyed.undo_depth()
+	_editor_motion_1398(_editor_screen_1398(keyed, from), false)
+	_editor_button_1398(_editor_screen_1398(keyed, from), MOUSE_BUTTON_LEFT, true)
+	_editor_motion_1398(_editor_screen_1398(keyed, moved), true)
+	await _tap_key(KEY_O)
+	var toggled: Dictionary = keyed.working_def()["parts"][last]
+	_editor_button_1398(_editor_screen_1398(keyed, moved), MOUSE_BUTTON_LEFT, false)
+	if keyed.undo_depth() != depth + 2 or toggled["params"] == placed["params"] or toggled["pos"] == placed["pos"]:
+		failures.append("one-way mid-drag: %d undo steps, the part is %s" % [keyed.undo_depth() - depth, toggled])
+	keyed.undo()
+	var once: Dictionary = keyed.working_def()["parts"][last]
+	if once["pos"] != toggled["pos"] or once["params"] != placed["params"]:
+		failures.append("one-way mid-drag: one undo left %s, wanted only the toggle undone" % once)
+	keyed.undo()
+	if keyed.working_def()["parts"][last] != placed:
+		failures.append("one-way mid-drag: two undos left %s" % keyed.working_def()["parts"][last])
+	keyed.queue_free()
+	await process_frame
 	_scenario_completed = true
 	return failures
 
@@ -68706,4 +69092,471 @@ func _scenario_dev_call_leave_while_joining_1411() -> Array[String]:
 	_dev_reset_1411(ui)
 	stub.queue_free()
 	await _teardown(built["main"])
+	return failures
+
+## #1398: schema 2 (typed params, rotation, catalogue cost). A schema 1 file still
+## loads and comes back as schema 2; BouncePad and the new settings are checked
+## for range, type and unknown names; the capacity cap refuses an over-full stage;
+## the builder places a BouncePad with its size, launch speed and rotation.
+func _scenario_stage_def_schema_2_catalogue_and_capacity_1398() -> Array[String]:
+	var failures: Array[String] = []
+	var sd: GDScript = load("res://scripts/StageDef.gd")
+	var builder: GDScript = load("res://scripts/StageBuilder.gd")
+	var spawns: Array = []
+	for i in 8:
+		spawns.append([-300 + i * 80, -40])
+	var kill: Dictionary = {"type": "KillFloor", "pos": [0, 900]}
+	var pad: Dictionary = {"type": "BouncePad", "pos": [0, 300], "size": [120, 16], "params": {"launch_speed": 1500}}
+	var v1: Dictionary = {"schema": 1, "name": "Old", "spawns": spawns,
+		"parts": [{"type": "Platform", "pos": [0, 0], "size": [800, 24], "params": {"one_way": true}}, kill]}
+	var upgraded: Dictionary = sd.validate(v1)
+	if not upgraded["ok"] or upgraded["def"]["schema"] != 2:
+		failures.append("schema 1 file did not load as schema 2: %s" % upgraded["reason"])
+	var v2: Dictionary = {"schema": 2, "name": "Pad", "spawns": spawns, "parts": [pad, kill]}
+	var good: Dictionary = sd.validate(v2)
+	if not good["ok"]:
+		failures.append("schema 2 bounce pad rejected: %s" % good["reason"])
+	else:
+		var wire: Dictionary = sd.to_json_data(good["def"])
+		var again: Dictionary = sd.validate_text(JSON.stringify(wire))
+		if not again["ok"] or again["def"] != good["def"]:
+			failures.append("schema 2 definition does not round-trip")
+	# Each hostile case: a mutation of the good definition and the reason fragment it must carry.
+	var cases: Array = []
+	var m: Dictionary = v2.duplicate(true)
+	m["parts"] = [{"type": "BouncePad", "pos": [0, 300], "size": [120, 16], "params": {"launch_speed": 5000}}, kill]
+	cases.append(["launch speed too high", JSON.stringify(m), "must be from"])
+	m["parts"] = [{"type": "BouncePad", "pos": [0, 300], "size": [120, 16], "params": {"launch_speed": "fast"}}, kill]
+	cases.append(["launch speed wrong type", JSON.stringify(m), "must be a number"])
+	m["parts"] = [{"type": "BouncePad", "pos": [0, 300], "size": [120, 16], "params": {"bounce": 1}}, kill]
+	cases.append(["unknown bounce pad param", JSON.stringify(m), "unknown param 'bounce'"])
+	m["parts"] = [{"type": "BouncePad", "pos": [0, 300], "size": [120, 16], "rotation": 200}, kill]
+	cases.append(["rotation out of range", JSON.stringify(m), "rotation must be"])
+	m["parts"] = [{"type": "Platform", "pos": [0, 300], "size": [120, 16], "rotation": 45}, kill]
+	cases.append(["rotation on a fixed part", JSON.stringify(m), "takes no rotation"])
+	m = v1.duplicate(true)
+	m["parts"] = [{"type": "Platform", "pos": [0, 0], "size": [800, 24], "rotation": 10}, kill]
+	cases.append(["rotation in schema 1", JSON.stringify(m), "takes no rotation"])
+	m = v1.duplicate(true)
+	m["parts"] = [pad, kill]
+	cases.append(["bounce pad in schema 1", JSON.stringify(m), "unknown type 'BouncePad'"])
+	m = v1.duplicate(true)
+	m["parts"] = [{"type": "Platform", "pos": [0, 0], "size": [800, 24], "params": {"one_way": 1}}, kill]
+	cases.append(["bool given as a number", JSON.stringify(m), "must be true or false"])
+	var many: Array = [kill]
+	for i in 51:
+		many.append({"type": "BouncePad", "pos": [i * 40 - 1000, 0], "size": [30, 16]})
+	m = {"schema": 2, "name": "Full", "spawns": spawns, "parts": many}
+	cases.append(["over capacity", JSON.stringify(m), "over capacity (103 of 100"])
+	for c: Array in cases:
+		var res: Dictionary = sd.validate_text(c[1])
+		if res["ok"]:
+			failures.append("%s was accepted" % c[0])
+		elif not String(res["reason"]).contains(c[2]):
+			failures.append("%s: reason '%s' lacks '%s'" % [c[0], res["reason"], c[2]])
+	# A full stage of plain parts still fits, whatever the cap.
+	var plain: Array = [kill]
+	for i in 63:
+		plain.append({"type": "Platform", "pos": [i * 40 - 1200, 0], "size": [30, 16]})
+	if not sd.validate({"schema": 2, "name": "Plain", "spawns": spawns, "parts": plain})["ok"]:
+		failures.append("a 64-part plain stage no longer fits")
+	# Setting specs on their own: points, choices and numbers.
+	if not sd.check_param({"type": "points"}, [[1, 2], [3, 4]])["ok"]:
+		failures.append("a list of two points was refused")
+	if sd.check_param({"type": "points"}, [])["ok"]:
+		failures.append("an empty list of points was accepted")
+	var nine: Array = []
+	for i in 9:
+		nine.append([i, 0])
+	if sd.check_param({"type": "points"}, nine)["ok"]:
+		failures.append("nine points were accepted")
+	if sd.check_param({"type": "points"}, [[9000, 0]])["ok"]:
+		failures.append("an out-of-bounds point was accepted")
+	if sd.check_param({"type": "choice", "options": ["a", "b"]}, "c")["ok"]:
+		failures.append("a choice outside its list was accepted")
+	if not sd.check_param({"type": "choice", "options": ["a", "b"]}, "b")["ok"]:
+		failures.append("a choice in its list was refused")
+	# The builder places the pad with its size, launch speed and rotation.
+	var rotated: Dictionary = {"schema": 2, "name": "Pad", "spawns": spawns, "parts": [
+		{"type": "BouncePad", "pos": [0, 300], "size": [200, 20], "rotation": 90, "params": {"launch_speed": 1500}}, kill]}
+	var built: Dictionary = builder.build(rotated)
+	if not built["ok"]:
+		failures.append("builder rejected a rotated pad: %s" % built["reason"])
+	else:
+		var stage: Node2D = built["stage"]
+		var pad_node: Node2D = stage.get_node_or_null("Part0") as Node2D
+		if pad_node == null or pad_node.get("launch_speed") != 1500.0 or pad_node.get("size") != Vector2(200, 20):
+			failures.append("the built bounce pad lacks its launch speed or size")
+		elif absf(pad_node.rotation - PI / 2.0) > 0.001:
+			failures.append("the built bounce pad is not rotated 90 degrees")
+		stage.free()
+	_scenario_completed = true
+	return failures
+
+
+# --- Issue #1398: the stage editor's parts palette ------------------------------
+
+## The new stage plus `pad` (a part in JSON shape), named `stage_name`.
+func _stage_with_part_1398(stage_name: String, pad: Dictionary) -> Dictionary:
+	var spawns: Array = []
+	for i in 8:
+		spawns.append([-525.0 + 150.0 * i, 160.0])
+	return {"schema": 2, "name": stage_name, "spawns": spawns, "parts": [
+		{"type": "Platform", "pos": [0.0, 200.0], "size": [1200.0, 24.0], "params": {"one_way": false}},
+		pad, {"type": "KillFloor", "pos": [0.0, 900.0]}]}
+
+## A saved default bounce pad (no "params" at all) and a tuned one reopen valid
+## and save back equal; selecting a pad whose speed is off the slider's step
+## changes neither the definition nor the dirty flag.
+func _scenario_stage_editor_pad_reopens_and_off_step_value_kept_1398() -> Array[String]:
+	var failures: Array[String] = []
+	_stage_editor_reset_1047()
+	_stages_dir_1047()
+	var cases: Dictionary = {
+		"Plain pad": {"type": "BouncePad", "pos": [0.0, 80.0], "size": [120.0, 16.0]},
+		"Tuned pad": {"type": "BouncePad", "pos": [0.0, 80.0], "size": [200.0, 24.0], "params": {"launch_speed": 1234.5}},
+	}
+	for stage_name: String in cases:
+		var stored: Dictionary = CustomStages1047.save(_stage_with_part_1398(stage_name, cases[stage_name]), PackedStringArray())
+		if not bool(stored["ok"]):
+			failures.append("fixture %s was not saved: %s" % [stage_name, stored["reason"]])
+			continue
+		var editor: Node = await _stage_editor_1047()
+		editor.open_key(stored["key"])
+		var checked: Dictionary = StageDef1049.validate(editor.working_def())
+		if not bool(checked["ok"]):
+			failures.append("%s reopened invalid: %s" % [stage_name, checked["reason"]])
+		var before: Dictionary = editor.working_def()
+		editor.select_at(Vector2(0, 80))
+		await process_frame
+		if editor.working_def() != before or editor.is_dirty() or editor.undo_depth() != 0:
+			failures.append("%s: selecting the pad changed the stage (dirty %s, undo %d)" % [stage_name, editor.is_dirty(), editor.undo_depth()])
+		var want_speed: float = 1234.5 if stage_name == "Tuned pad" else 2000.0
+		var value_label: Node = editor.find_child("Value_launch_speed", true, false)
+		if value_label == null or (value_label as Label).text != String.num(want_speed, 1).trim_suffix(".0"):
+			failures.append("%s: the launch speed is not shown as %s" % [stage_name, want_speed])
+		var again: Dictionary = editor.save_stage()
+		if not bool(again["ok"]):
+			failures.append("%s did not save again: %s" % [stage_name, again.get("reason")])
+		elif _stage_editor_norm_1047(CustomStages1047.load_stage(stored["key"])["def"]) != _stage_editor_norm_1047(before):
+			failures.append("%s saved back different" % stage_name)
+		editor.queue_free()
+		await process_frame
+	CustomStages1047.dir_override = ""
+	_scenario_completed = true
+	return failures
+
+## One click of the editor's canvas at `at`.
+func _editor_click_1398(editor: Node, at: Vector2) -> void:
+	editor.world_press(at)
+	editor.world_release(at)
+
+## The palette's tabs and items, the snapped ghost, click and drag placing
+## within the size limits, the settings card's controls with one undo step per
+## slider run, the tool keys, the picked part kept over a test round, and
+## placing refused past the capacity and the part cap.
+func _scenario_stage_editor_palette_place_tune_undo_1398() -> Array[String]:
+	var failures: Array[String] = []
+	_stage_editor_reset_1047()
+	var editor: Node = await _stage_editor_1047()
+	if editor.palette_tabs() != ["Terrain", "Launch", "Markers"] or editor.palette_items("Markers") != ["Spawn"] or editor.palette_items("Terrain") != ["Platform"]:
+		failures.append("tabs %s, terrain %s, markers %s" % [editor.palette_tabs(), editor.palette_items("Terrain"), editor.palette_items("Markers")])
+	(editor.find_child("Tab_Launch", true, false) as Button).pressed.emit()
+	var item: Button = editor.find_child("Item_BouncePad", true, false) as Button
+	if item == null or not item.visible:
+		failures.append("the Launch tab does not show the bounce pad")
+		return failures
+	item.pressed.emit()
+	if editor.picked_part() != "BouncePad" or editor.current_tool() != "part":
+		failures.append("pressing the item picked '%s' (tool %s)" % [editor.picked_part(), editor.current_tool()])
+	editor.world_drag(Vector2(303, 101))
+	var ghost: Dictionary = editor.ghost()
+	if ghost.get("pos") != Vector2(300, 104) or ghost.get("size") != Vector2(120, 16) or editor.undo_depth() != 0:
+		failures.append("the ghost is %s, wanted a 120x16 box at (300, 104) and no edit" % [ghost])
+	_editor_click_1398(editor, Vector2(303, 101))
+	var placed: Dictionary = editor.working_def()["parts"][2]
+	if placed.get("type") != "BouncePad" or placed.get("pos") != [300.0, 104.0] or placed.get("size") != [120.0, 16.0] or placed.get("params") != {"launch_speed": 2000.0}:
+		failures.append("a click placed %s" % [placed])
+	if editor.undo_depth() != 1 or editor.capacity_used() != 4:
+		failures.append("after one pad: undo %d, capacity %d (wanted 1 and 4)" % [editor.undo_depth(), editor.capacity_used()])
+	var slider: HSlider = editor.find_child("Param_launch_speed", true, false) as HSlider
+	if editor.settings_panel() == null or slider == null or slider.min_value != 200.0 or slider.max_value != 4000.0 or slider.step != 50.0:
+		failures.append("the pad has no launch speed slider with the catalogue's limits")
+		return failures
+	for v: float in [2500.0, 2600.0, 2700.0]:
+		slider.value = v
+	if editor.undo_depth() != 2 or editor.working_def()["parts"][2]["params"]["launch_speed"] != 2700.0:
+		failures.append("one slider drag made %d undo steps, speed %s" % [editor.undo_depth() - 1, editor.working_def()["parts"][2]["params"]])
+	if editor.find_child("Param_launch_speed", true, false) != slider:
+		failures.append("the slider was rebuilt during its drag")
+	slider.drag_ended.emit(true)
+	slider.value = 1000.0
+	if editor.undo_depth() != 3:
+		failures.append("a second drag was not its own undo step (%d)" % editor.undo_depth())
+	editor.undo()
+	if slider.value != 2700.0:
+		failures.append("undo left the slider at %s" % slider.value)
+	editor.undo()
+	if editor.working_def()["parts"][2]["params"]["launch_speed"] != 2000.0:
+		failures.append("undoing the first drag gave %s" % [editor.working_def()["parts"][2]["params"]])
+	# Another selection ends the run too.
+	(editor.find_child("Param_launch_speed", true, false) as HSlider).value = 2100.0
+	var depth: int = editor.undo_depth()
+	editor.set_tool("select")
+	editor.select_at(Vector2(0, 200))
+	var one_way: CheckButton = editor.find_child("Param_one_way", true, false) as CheckButton
+	if one_way == null or editor.find_child("Param_launch_speed", true, false) != null:
+		failures.append("the platform's card is not its one-way switch alone")
+	else:
+		one_way.button_pressed = true
+		if editor.working_def()["parts"][0]["params"]["one_way"] != true or editor.undo_depth() != depth + 1:
+			failures.append("the switch did not set one-way as one step")
+		depth += 1
+	editor.select_at(Vector2(300, 104))
+	(editor.find_child("Param_launch_speed", true, false) as HSlider).value = 2200.0
+	if editor.undo_depth() != depth + 1:
+		failures.append("a change after reselecting joined the old run")
+	for pair: Array in [[KEY_P, "platform"], [KEY_S, "spawn"], [KEY_V, "select"]]:
+		await _tap_key(pair[0])
+		if editor.current_tool() != pair[1]:
+			failures.append("key %d gave tool %s, wanted %s" % [pair[0], editor.current_tool(), pair[1]])
+	# A drag draws a sized pad, kept to the size limits.
+	editor.pick_part("BouncePad")
+	editor.world_press(Vector2(400, 0))
+	editor.world_drag(Vector2(600, 40))
+	editor.world_release(Vector2(600, 40))
+	var drawn: Dictionary = editor.working_def()["parts"][3]
+	if drawn.get("pos") != [500.0, 20.0] or drawn.get("size") != [200.0, 40.0]:
+		failures.append("a drag drew %s" % [drawn])
+	editor.world_press(Vector2(-1504, -904))
+	editor.world_drag(Vector2(1504, 200))
+	editor.world_release(Vector2(1504, 200))
+	if editor.working_def()["parts"][4]["size"] != [2000.0, 1000.0]:
+		failures.append("an oversize drag drew %s" % [editor.working_def()["parts"][4]["size"]])
+	# The picked part comes back from a test round.
+	var state: Dictionary = editor.editor_state()
+	editor.queue_free()
+	await process_frame
+	editor = await _stage_editor_1047()
+	editor.restore(state)
+	if editor.picked_part() != "BouncePad" or editor.current_tool() != "part":
+		failures.append("restore gave '%s' (tool %s)" % [editor.picked_part(), editor.current_tool()])
+	# Capacity: 49 pads with the platform and kill floor fill 100.
+	editor.new_stage()
+	editor.pick_part("BouncePad")
+	for i in 49:
+		_editor_click_1398(editor, Vector2(-1800 + (i % 10) * 160, -1200 - (i / 10) * 80))
+	var full: Dictionary = editor.working_def()
+	var steps: int = editor.undo_depth()
+	_editor_click_1398(editor, Vector2(0, -2400))
+	if editor.capacity_used() != 100 or editor.working_def() != full or editor.undo_depth() != steps:
+		failures.append("a pad past capacity was placed (%d used)" % editor.capacity_used())
+	if editor.message_text() != TranslationServer.translate("STAGE_EDITOR_OVER_CAPACITY") % [2, 0]:
+		failures.append("no plain capacity reason: '%s'" % editor.message_text())
+	if (editor.find_child("Capacity", true, false) as ProgressBar).value != 100.0:
+		failures.append("the capacity meter does not read full")
+	editor.new_stage()
+	editor.pick_part("Platform")
+	for i in 63:
+		_editor_click_1398(editor, Vector2(-1800 + (i % 10) * 300, -1200 - (i / 10) * 80))
+	if (editor.working_def()["parts"] as Array).size() != 64 or editor.message_text() != TranslationServer.translate("STAGE_EDITOR_TOO_MANY_PARTS") % 64:
+		failures.append("the 65th part: %d parts, '%s'" % [(editor.working_def()["parts"] as Array).size(), editor.message_text()])
+	editor.queue_free()
+	await process_frame
+	_scenario_completed = true
+	return failures
+
+## Every placeable catalogue entry needs only its entry, a label and an icon:
+## it is in the palette, places a valid default, gets a control per setting and
+## saves and reopens equal.
+func _scenario_stage_editor_every_placeable_part_1398() -> Array[String]:
+	var failures: Array[String] = []
+	_stage_editor_reset_1047()
+	_stages_dir_1047()
+	var keys: Dictionary = {}
+	var csv := FileAccess.open("res://translations/strings.csv", FileAccess.READ)
+	while not csv.eof_reached():
+		var line: PackedStringArray = csv.get_csv_line()
+		keys[line[0]] = line.size()
+	var tried: int = 0
+	for type: String in StageDef1049.CATALOGUE:
+		var entry: Dictionary = StageDef1049.CATALOGUE[type]
+		if not bool(entry["placeable"]):
+			continue
+		tried += 1
+		var editor: Node = await _stage_editor_1047()
+		editor.set_stage_name("Part %s" % type)
+		var item: Button = editor.find_child("Item_" + type, true, false) as Button
+		if not editor.palette_items(entry["category"]).has(type) or item == null or item.icon == null:
+			failures.append("%s: no palette item with an icon" % type)
+		var labels: Array = [entry["label"]]
+		for key: String in entry["params"]:
+			labels.append(entry["params"][key]["label"])
+		for label: String in labels:
+			if keys.get(label, 0) != 10:
+				failures.append("%s: '%s' is not in strings.csv in nine languages" % [type, label])
+		editor.pick_part(type)
+		_editor_click_1398(editor, Vector2(0, -300))
+		var def: Dictionary = editor.working_def()
+		var checked: Dictionary = StageDef1049.validate(def)
+		if (def["parts"] as Array).size() != 3 or not bool(checked["ok"]):
+			failures.append("%s: the default placement is invalid: %s" % [type, checked["reason"]])
+		for key: String in entry["params"]:
+			if editor.find_child("Param_" + key, true, false) == null:
+				failures.append("%s: no control for '%s'" % [type, key])
+		var saved: Dictionary = editor.save_stage()
+		editor.new_stage()
+		if not bool(saved["ok"]):
+			failures.append("%s: not saved: %s" % [type, saved["reason"]])
+		else:
+			editor.open_key(saved["key"])
+			if editor.working_def() != def:
+				failures.append("%s: reopened as %s, saved %s" % [type, editor.working_def(), def])
+		editor.queue_free()
+		await process_frame
+	if tried < 2:
+		failures.append("only %d placeable parts were tried" % tried)
+	CustomStages1047.dir_override = ""
+	_scenario_completed = true
+	return failures
+
+## The canvas draws each part with the size, place and angle the builder gives
+## its node; a rotated part is picked along its angle, has no resize handles
+## and keeps its colour and angle in the drawn preview.
+func _scenario_stage_editor_draws_what_the_round_builds_1398() -> Array[String]:
+	var failures: Array[String] = []
+	_stage_editor_reset_1047()
+	_stages_dir_1047()
+	var pad: Dictionary = {"type": "BouncePad", "pos": [0.0, -400.0], "size": [200.0, 24.0], "rotation": 90.0}
+	var def: Dictionary = _stage_with_part_1398("Tipped", pad)
+	var stored: Dictionary = CustomStages1047.save(def, PackedStringArray())
+	var editor: Node = await _stage_editor_1047()
+	editor.open_key(stored["key"])
+	var stage: Node2D = StageBuilder1049.build(editor.working_def())["stage"]
+	for i in 2:
+		var shown: Dictionary = editor.drawn_part(i)
+		var node: Node2D = stage.get_node("Part%d" % i) as Node2D
+		if shown["size"] != node.get("size") or shown["pos"] != node.position or not is_equal_approx(shown["angle"], node.rotation):
+			failures.append("part %d drawn as %s, built size %s at %s turned %s" % [i, shown, node.get("size"), node.position, node.rotation])
+		var half: Vector2 = node.get("size") * 0.5
+		if (shown["corners"][2] as Vector2).distance_to(node.transform * half) > 0.01:
+			failures.append("part %d's drawn corner %s is not the built one %s" % [i, shown["corners"][2], node.transform * half])
+	stage.free()
+	# Standing on end: 24 wide, 200 tall.
+	if editor.item_at(Vector2(0, -480)) != {"kind": "part", "index": 1}:
+		failures.append("the rotated pad was not picked along its angle")
+	if not editor.item_at(Vector2(80, -400)).is_empty():
+		failures.append("the rotated pad was picked where only its unturned box is")
+	editor.select_at(Vector2(0, -400))
+	for h: Vector2 in [Vector2(-100, -412), Vector2(100, -400), Vector2(0, -500), Vector2(12, -300)]:
+		if editor.handle_at(h) != -1:
+			failures.append("a rotated pad has a resize handle at %s" % h)
+	var image: Image = (load("res://scripts/StagePreviews.gd") as GDScript).draw_preview(editor.working_def()).get_image()
+	var green: Rect2i = Rect2i()
+	var pad_color: Color = StageDef1049.CATALOGUE["BouncePad"]["color"]
+	for y in image.get_height():
+		for x in image.get_width():
+			if _color_distance(image.get_pixel(x, y), pad_color) < 0.02:
+				green = Rect2i(x, y, 1, 1) if green.size == Vector2i.ZERO else green.merge(Rect2i(x, y, 1, 1))
+	if green.size.y <= green.size.x * 3:
+		failures.append("the preview's pad is %s, wanted a tall green box" % [green])
+	editor.queue_free()
+	await process_frame
+	CustomStages1047.dir_override = ""
+	_scenario_completed = true
+	return failures
+
+## A pad placed and tuned in the editor, sent through Test, built and packed:
+## a player dropped on it is launched, higher at a higher speed.
+func _scenario_stage_editor_pad_launches_in_test_play_1398() -> Array[String]:
+	var failures: Array[String] = []
+	var rises: Array[float] = []
+	for speed: float in [1000.0, 2500.0]:
+		_stage_editor_reset_1047()
+		StageTestPlayEd1047.change_scene = func(_path: String) -> void: pass
+		var editor: Node = await _stage_editor_1047()
+		editor.pick_part("BouncePad")
+		_editor_click_1398(editor, Vector2(0, -100))
+		(editor.find_child("Param_launch_speed", true, false) as HSlider).value = speed
+		var reason: String = editor.test_play()
+		var played: Dictionary = StageTestPlayEd1047.def.duplicate(true)
+		editor.queue_free()
+		await process_frame
+		_stage_editor_reset_1047()
+		if reason != "":
+			failures.append("Test refused: %s" % reason)
+			break
+		var stage: Node2D = StageBuilder1049.pack(StageBuilder1049.build(played)["stage"]).instantiate()
+		get_root().add_child(stage)
+		var pad: Node2D = stage.get_node("Part2") as Node2D
+		if pad.get("launch_speed") != speed:
+			failures.append("the built pad launches at %s, tuned %s" % [pad.get("launch_speed"), speed])
+		var drop_y: float = pad.position.y - PAD_SIZE.y / 2.0 - PAD_DROP_HEIGHT - PLAYER_RADIUS
+		var player: RigidBody2D = _spawn_player(stage, Vector2(pad.position.x, drop_y))
+		player.set_input_vector(Vector2.UP)
+		var peak: float = INF
+		var launched: bool = false
+		for tick in PAD_WATCH_TICKS:
+			await physics_frame
+			launched = launched or pad.launch_count() > 0
+			if launched:
+				peak = minf(peak, player.global_position.y)
+				if player.linear_velocity.y >= 0.0 and peak < player.global_position.y:
+					break
+		if not launched:
+			failures.append("speed %s: the player was never launched" % speed)
+		rises.append(pad.position.y - peak)
+		await _teardown(stage, false)
+	if rises.size() == 2:
+		print("      rise above the pad: %.0f px at 1000, %.0f px at 2500" % rises)
+		if not rises[1] > rises[0] + PAD_MIN_EXTRA_RISE:
+			failures.append("2500 rose %.0f px, 1000 rose %.0f px" % [rises[1], rises[0]])
+	_scenario_completed = true
+	return failures
+
+## Online: the client builds the custom stage from stage_def (the pad's size and
+## angle) and, told the host pad's state by its path-based id, flashes and
+## squashes as the host's does.
+func _scenario_online_remote_builds_custom_pad_stage_1398() -> Array[String]:
+	var failures: Array[String] = []
+	var rig: Dictionary = {"nodes": [], "relay": null}
+	var custom_id: int = RemoteClientScript241.stage_paths().size()
+	var def: Dictionary = _stage_with_part_1398("Online pad",
+		{"type": "BouncePad", "pos": [0.0, -200.0], "size": [220.0, 24.0], "rotation": 15.0, "params": {"launch_speed": 1800.0}})
+	var client: Node = await _rc_client_241(rig, "ws://127.0.0.1:1")
+	client._on_host_text(JSON.stringify({"t": "stage_def", "id": custom_id, "def": def}))
+	_pf_feed_976(client, _rc_world_241(custom_id, 1))
+	await process_frame
+	var holder := SubViewport.new()
+	holder.world_2d = World2D.new()
+	get_root().add_child(holder)
+	var host_stage: Node2D = StageBuilder1049.build(def)["stage"]
+	host_stage.set("stage_index", custom_id)
+	holder.add_child(host_stage)
+	var pad: Node2D = host_stage.get_node("Part1") as Node2D
+	var id: int = NetSyncScript976.part_id(host_stage, pad)
+	var copy: Node2D = client.part_node(id) as Node2D
+	if copy == null:
+		failures.append("the client has no part under the host's id for the pad")
+	elif copy.get("size") != Vector2(220, 24) or not is_equal_approx(copy.rotation, deg_to_rad(15.0)) or copy.position != pad.position:
+		failures.append("the client's pad is %s at %s turned %s" % [copy.get("size"), copy.position, copy.rotation])
+	else:
+		var player: RigidBody2D = _spawn_player(host_stage, pad.position + Vector2(0, -80))
+		player.linear_velocity = Vector2(0, 400)
+		if not await _await_condition(func() -> bool: return pad.launch_count() > 0, 2000):
+			failures.append("the host pad never launched anyone, the check proves nothing")
+		var colour: Color = pad.visual_color()
+		var squash: Variant = NetSyncScript976.read(pad, ["_visual:scale"])[0]
+		if _color_distance(colour, PAD_COLOR) <= DISTINCT_COLOR_MIN_DISTANCE:
+			failures.append("the host pad did not flash, the check proves nothing")
+		var world: Dictionary = _rc_world_241(custom_id, 1)
+		world["parts"] = [{"part_id": id, "state": NetSyncScript976.part_state(pad)}]
+		_pf_feed_976(client, world)
+		if _pf_col_off_976(copy.visual_color(), colour):
+			failures.append("the client's pad colour %s, host %s" % [copy.visual_color(), colour])
+		var copy_squash: Vector2 = NetSyncScript976.read(copy, ["_visual:scale"])[0]
+		if copy_squash.distance_to(squash) > 0.01 or (squash as Vector2).y >= 0.99:
+			failures.append("the client's squash %s, host %s" % [copy_squash, squash])
+	holder.queue_free()
+	await _rc_close_241(rig)
 	return failures
