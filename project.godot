@@ -65,6 +65,7 @@ common/physics_jitter_fix=0.0
 
 [rendering]
 
+gl_compatibility/driver.macos="opengl3_angle"
 renderer/rendering_method="gl_compatibility"
 renderer/rendering_method.mobile="gl_compatibility"
 textures/vram_compression/import_etc2_astc=true
