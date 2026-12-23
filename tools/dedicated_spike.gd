@@ -6,6 +6,8 @@ extends SceneTree
 ##   server  the seatless host; --embed-relay=1 runs Relay.gd in the same process
 ##   client  the real RemoteClient.tscn, four directions, one flip every 700 ms
 ##   load    a cheap protocol-only client for capacity runs
+## The bot count is --spike-bots: the game itself reads --bots and would seat
+## them at boot, leaving the clients out of the running match.
 ## Every relay URL must be ws://127.0.0.1:<port>; anything else is refused.
 ## The host and client loops are the ones #1422 used (its scripts were never
 ## committed), with a sleeping variant of the pacing for CPU measurements.
@@ -17,7 +19,7 @@ const KIND_TEXT: int = 1
 const KIND_SNAPSHOT: int = 2
 
 var opts := {"role": "", "relay": "", "codefile": "", "out": "", "fps": "60", "pace": "spin",
-		"secs": "30", "warm": "5", "clients": "2", "bots": "0", "name": "A", "port": "0",
+		"secs": "30", "warm": "5", "clients": "2", "spike-bots": "0", "name": "A", "port": "0",
 		"mode": "latency", "embed-relay": "0", "idle": "0"}
 var _due: int = 0
 
@@ -161,8 +163,8 @@ func _run_match(is_host: bool) -> void:
 	if not idle:
 		while _remote_pcs(server) < int(opts.clients):
 			await _frame()
-		if int(opts.bots) > 0:
-			print("bots seated %d" % server.set_bot_count(int(opts.bots)))
+		if int(opts["spike-bots"]) > 0:
+			print("bots seated %d" % server.set_bot_count(int(opts["spike-bots"])))
 		_write(str(opts.codefile) + ".go", "go")
 
 	var probe: Node = load("res://scripts/RemoteClient.gd").new() if is_host else null # its felt rules; never in the tree
@@ -182,6 +184,8 @@ func _run_match(is_host: bool) -> void:
 	var phys0 := 0
 	var phys1 := 0
 	var stages := {}
+	var in_round_min := 99
+	var in_round_max := 0
 	var cgroup_open := {}
 	var cgroup_close := {}
 	var window_msec := int(float(opts.secs) * 1000.0)
@@ -205,6 +209,10 @@ func _run_match(is_host: bool) -> void:
 				frames_ms.append((usec - last_usec) / 1000.0)
 			close_unix = Time.get_unix_time_from_system()
 			sent1 = server.snapshot_frames_sent
+			var fighters: int = (rm.get("_in_round") as Variant).size()
+			if fighters > 0:
+				in_round_min = mini(in_round_min, fighters)
+				in_round_max = maxi(in_round_max, fighters)
 			phys1 = Engine.get_physics_frames()
 			var stage: Variant = rm.get("_current_stage")
 			if stage != null and is_instance_valid(stage):
@@ -236,7 +244,7 @@ func _run_match(is_host: bool) -> void:
 			"phys_hz": (phys1 - phys0) / span, "frame_ms_p50": _pct(frames_ms, 0.5),
 			"frame_ms_p95": _pct(frames_ms, 0.95), "frame_ms_max": _pct(frames_ms, 1.0),
 			"open_unix": open_unix, "close_unix": close_unix, "span_sec": span, "felts": felts,
-			"stages": stages.keys(), "bots": int(opts.bots),
+			"stages": stages.keys(), "bots": int(opts["spike-bots"]), "in_round_min": in_round_min, "in_round_max": in_round_max,
 			"cgroup_open": cgroup_open, "cgroup_close": cgroup_close})
 
 # --- client (the real RemoteClient) -------------------------------------------

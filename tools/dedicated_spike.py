@@ -177,12 +177,12 @@ class Run:
         argv += ["--%s=%s" % (k.replace("_", "-"), v) for k, v in args.items()]
         return self.start(proc, argv)
 
-    def container(self, name, role, port, quota_ms=0, mem_mb=512, cpuset=None, **args):
+    def container(self, name, role, publish, quota_ms=0, mem_mb=512, cpuset=None, **args):
         """The tool in a Linux container; its files are in self.box(name)."""
         os.makedirs(self.box(name))
         cname = "%s-%s" % (os.path.basename(self.dir), name)
         argv = ["docker", "run", "--name", cname, "--memory=%dm" % mem_mb, "--memory-swap=%dm" % mem_mb,
-                "-p", "127.0.0.1:%d:%d" % (port, port), "-v", self.box(name) + ":/run/pf"]
+                "-p", "127.0.0.1:%d:%d" % (publish, publish), "-v", self.box(name) + ":/run/pf"]
         if quota_ms:
             argv += ["--cpu-period=80000", "--cpu-quota=%d" % (quota_ms * 1000)]
         if cpuset is not None:
@@ -519,7 +519,7 @@ def capacity_run(topo, loads, bots, secs):
         url = "ws://127.0.0.1:%d" % port
         if topo == "B":
             run.relay(port)
-        run.godot("server", "server", relay=url, embed_relay=int(topo == "C"), clients=loads, bots=bots,
+        run.godot("server", "server", relay=url, embed_relay=int(topo == "C"), clients=loads, spike_bots=bots,
                   secs=secs, warm=5, mode="capacity", pace="sleep")
         run.wait_log("server", "ROOM")
         names = ["load%d" % (i + 1) for i in range(loads)]
@@ -611,7 +611,7 @@ def limit_run(quota_ms, mem_mb, secs):
         run.proxy(legs, "sleep")
         began = time.time()
         run.container("server", "server", port, quota_ms, mem_mb, relay="ws://127.0.0.1:%d" % port, embed_relay=1,
-                      clients=2, bots=6, secs=secs, warm=5, mode="capacity", pace="sleep")
+                      clients=2, spike_bots=6, secs=secs, warm=5, mode="capacity", pace="sleep")
         code = os.path.join(run.box("server"), "code")
         run.wait_file("server", code, 300)
         boot = time.time() - began
@@ -627,6 +627,10 @@ def limit_run(quota_ms, mem_mb, secs):
         return {"meta": meta(), "quota_ms_per_80ms": quota_ms, "memory_mb": mem_mb, "seconds_to_room_code": round(boot, 1),
                 "server": server, "clients": clients, "errors": run.errors(), "felt_p50": pct(felts, 0.5), "felt_n": len(felts),
                 "gap_p95": max([c["gap_p95"] for c in clients if c] or [-1]), "load_after": os.getloadavg()}
+    except RuntimeError as e:
+        state = [subprocess.run(["docker", "inspect", n, "--format", "OOMKilled={{.State.OOMKilled}} exit={{.State.ExitCode}}"],
+                                capture_output=True, text=True).stdout.strip() for n in CONTAINERS]
+        raise RuntimeError("%s\n%s" % (e, state))
     finally:
         run.close()
 
@@ -639,7 +643,7 @@ def cores_run(count, secs):
         servers = ["s%d" % (i + 1) for i in range(count)]
         for n, port in zip(servers, ports):
             run.container(n, "server", port, 0, 512, cpuset=0, relay="ws://127.0.0.1:%d" % port, embed_relay=1,
-                          clients=2, bots=6, secs=secs, warm=5, mode="capacity", pace="sleep")
+                          clients=2, spike_bots=6, secs=secs, warm=5, mode="capacity", pace="sleep")
         for n in servers:
             run.wait_file(n, os.path.join(run.box(n), "code"), 300)
         loads = []
@@ -699,7 +703,7 @@ def relay_run(rooms, secs):
         for i in range(rooms):
             code = os.path.join(run.dir, "code%d" % i)
             codes.append(code)
-            run.godot("server%d" % i, "server", relay=url, clients=4, bots=4, codefile=code, secs=secs, warm=5,
+            run.godot("server%d" % i, "server", relay=url, clients=4, spike_bots=4, codefile=code, secs=secs, warm=5,
                       mode="capacity", pace="sleep")
             run.wait_log("server%d" % i, "ROOM", 60)
             for k in range(4):
@@ -741,7 +745,8 @@ def limits(secs, only):
                 try:
                     r = limit_run(quota, mem, secs)
                 except RuntimeError as e:
-                    r = {"meta": meta(), "quota_ms_per_80ms": quota, "memory_mb": mem, "failed": str(e)}
+                    r = {"meta": meta(), "quota_ms_per_80ms": quota, "memory_mb": mem, "failed": str(e),
+                         "oom_killed": "OOMKilled=true" in str(e)}
                 if "failed" not in r:
                     control = control or r
                     s = r["server"]
@@ -749,8 +754,10 @@ def limits(secs, only):
                                      and r["felt_p50"] <= control["felt_p50"] + 25)
                 save("limits-%s-%dmb.json" % (label, mem), r)
                 if "failed" in r:
-                    say("limit=%s/80ms mem=%dMB FAILED %s" % (label, mem, r["failed"][-600:]))
-                    continue
+                    say("limit=%s/80ms mem=%dMB FAILED oom_killed=%s %s" % (label, mem, r["oom_killed"], r["failed"][-600:]))
+                    if r["oom_killed"]:
+                        continue
+                    break
                 say("limit=%s/80ms mem=%dMB fps=%.1f phys_hz=%.1f gap_p95=%s felt_p50=%s n=%d room_code_after=%ss cpu=%s throttled=%s%% peak_mem=%sMB fits=%s %s" % (
                     label, mem, s["fps"], s["phys_hz"], r["gap_p95"], r["felt_p50"], r["felt_n"], r["seconds_to_room_code"],
                     s.get("cpu_sec_per_sec"), s.get("throttled_periods_pct"), s.get("peak_mem_mb"), r["fits"], r["errors"] or ""))
