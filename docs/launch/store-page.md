@@ -1,6 +1,6 @@
-# PickFight: Steam store page draft
+# PickFight: Steam store page
 
-**DRAFT — needs owner approval.** Nothing here is published. Facts come from `docs/FEATURES.md`, `docs/launch/owner-decisions.md`, `docs/launch/digest.md` and `project.godot`. Counts: 47 stages and 6 game modes are from FEATURES.md; 13 weapons in rotation = the pickaxe everyone starts with plus the 12 on-stage pickups (staff, sword, dagger, axe, shield, umbrella, boomstick, grappling hook, flail, boomerang, fishing rod, magnet). The spear and pogo stick stay in the code but are retired from rotation (#642, #655), so they are not counted. Recount from FEATURES.md before submitting.
+**Text approved by the owner on Dec 23, 2026 (#1317), not yet entered in Steamworks.** Facts come from `docs/FEATURES.md`, `docs/launch/owner-decisions.md`, `docs/launch/digest.md` and `project.godot`. Counts: 47 stages and 6 game modes are from FEATURES.md; 13 weapons in rotation = the pickaxe everyone starts with plus the 12 on-stage pickups (staff, sword, dagger, axe, shield, umbrella, boomstick, grappling hook, flail, boomerang, fishing rod, magnet). The spear and pogo stick stay in the code but are retired from rotation (#642, #655), so they are not counted. Recount from FEATURES.md before submitting.
 
 | Field | Value |
 | --- | --- |
