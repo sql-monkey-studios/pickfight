@@ -72424,9 +72424,65 @@ func _scenario_stage_editor_weapon_spawns_1402() -> Array[String]:
 			editor.set_stage_name("New stage")
 		editor.select_at(case[1])
 		editor.delete_selected()
+	# Two abutting platforms, loaded: a point on their shared edge is buried, one
+	# resting on their top faces is not. The warning follows a drag and its undo.
+	var seam: Dictionary = _weapon_stage_1402("Seam", [[0.0, 188.0], [0.0, 200.0]])
+	seam["parts"] = [{"type": "Platform", "pos": [-120.0, 200.0], "size": [240.0, 24.0]},
+		{"type": "Platform", "pos": [120.0, 200.0], "size": [240.0, 24.0]},
+		{"type": "KillFloor", "pos": [0.0, 900.0]}]
+	editor.restore({"def": seam})
+	if editor.weapon_spawn_warning(1) != "inside" or editor.weapon_spawn_warning(0) != "":
+		failures.append("at the seam: '%s', on the top faces: '%s'" % [editor.weapon_spawn_warning(1), editor.weapon_spawn_warning(0)])
+	editor.set_tool("select")
+	editor.world_press(Vector2(0, 200))
+	editor.world_drag(Vector2(0, 80))
+	var dragged: String = editor.weapon_spawn_warning(1)
+	editor.world_release(Vector2(0, 80))
+	editor.undo()
+	if dragged != "" or editor.weapon_spawn_warning(1) != "inside":
+		failures.append("dragged off the seam: '%s', undone: '%s'" % [dragged, editor.weapon_spawn_warning(1)])
 	editor.queue_free()
 	await process_frame
+	await _side_panel_fits_1402(failures)
 	CustomStages1047.dir_override = ""
 	_stage_editor_reset_1047()
 	_scenario_completed = true
 	return failures
+
+## With both weapon warnings and a "Saved as" line up, the side panel fits the
+## 876 px a 900 px tall screen leaves it, in every language; the help makes way
+## for the warnings and comes back without them.
+func _side_panel_fits_1402(failures: Array[String]) -> void:
+	var was_locale: String = TranslationServer.get_locale()
+	var heights := PackedStringArray()
+	for locale: String in ["en", "de", "fr", "es", "pt_BR", "zh_CN", "ja", "ko", "ru"]:
+		TranslationServer.set_locale(locale)
+		_stage_editor_reset_1047()
+		var editor: Node = await _stage_editor_1047()
+		editor.pick_item("WeaponSpawn")
+		_editor_click_1398(editor, Vector2(0, 200))
+		_editor_click_1398(editor, Vector2(1000, 0))
+		editor.set_stage_name("A stage with a rather long name of forty")
+		var saved: Dictionary = editor.save_stage(true)
+		await process_frame
+		await process_frame
+		var warning: Label = editor.find_child("Warning", true, false) as Label
+		if not bool(saved["ok"]) or editor.message_text() == "" or not warning.text.contains("\n"):
+			failures.append("%s: saved %s, message '%s', warning '%s'" % [locale, saved, editor.message_text(), warning.text])
+		var panel: Control = editor.find_child("Panel", true, false) as Control
+		var help: Label = editor.find_child("Help", true, false) as Label
+		var height: float = panel.get_combined_minimum_size().y
+		var help_hidden: bool = not help.visible
+		for at: Vector2 in [Vector2(0, 200), Vector2(1000, 0)]:
+			editor.select_at(at)
+			editor.delete_selected()
+		await process_frame
+		var bare: float = panel.get_combined_minimum_size().y
+		heights.append("%s %d/%d" % [locale, int(height), int(bare)])
+		if height > 876.0 or bare > 876.0 or not help_hidden or not help.visible:
+			failures.append("%s: the side panel is at least %d px tall warned, %d without; help hidden %s then shown %s"
+				% [locale, int(height), int(bare), help_hidden, help.visible])
+		editor.queue_free()
+		await process_frame
+	TranslationServer.set_locale(was_locale)
+	print("      side panel min height, warned/not: %s" % ", ".join(heights))

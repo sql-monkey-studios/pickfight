@@ -50,7 +50,8 @@ const MAX_PARTS: int = 64
 const MIN_SPAWNS: int = 8
 const MAX_SPAWNS: int = 16
 const MAX_WEAPON_SPAWNS: int = 16
-## Every position (parts and spawns) must lie inside +/- BOUNDS_X, +/- BOUNDS_Y.
+## Every position (parts, spawns and weapon spawns) must lie inside
+## +/- BOUNDS_X, +/- BOUNDS_Y.
 const BOUNDS_X: float = 4000.0
 const BOUNDS_Y: float = 3000.0
 ## Float error allowed when a turned part's extents are checked against the bounds.

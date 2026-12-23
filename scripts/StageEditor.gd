@@ -21,7 +21,8 @@ extends Node2D
 ##
 ## Weapon spawns (#1402), drawn as crates, are the palette's other marker: picked,
 ## placed, moved and deleted like a spawn. A line in the side panel warns of one
-## inside terrain or with no ground below it, without blocking a save.
+## inside terrain or with no ground below it, without blocking a save; the
+## panel's help is hidden while it shows.
 ##
 ## Shapes (#1401): the sized presets are placed like a platform. The Terrain tab
 ## also holds two drawing tools that make a "Polygon": Polygon (G) takes a click
@@ -74,6 +75,10 @@ const CRATE_HALF_PX: float = 13.0
 const CRATE_COLOR: Color = Color("c8894a")
 ## Half the height of KillFloor.tscn's box: its surface is this far above its "pos".
 const KILL_SURFACE_RISE: float = 20.0
+## A weapon spawn is buried when the points this far off it on all four
+## diagonals are each inside some part: a shared edge is, a top face is not.
+const BURIED_PROBE_PX: float = 1.0
+const DIAGONALS: Array[Vector2] = [Vector2(-1, -1), Vector2(1, -1), Vector2(1, 1), Vector2(-1, 1)]
 const POLYGON_ITEM: String = "PolygonTool"
 const FREEHAND_ITEM: String = "FreehandTool"
 const FREEHAND_ICON: String = "res://art/stage_parts/freehand.svg"
@@ -195,7 +200,10 @@ var _name_edit: LineEdit
 var _status_label: Label
 var _counts_label: Label
 var _warning_label: Label
+## `_weapon_warnings()` of the definition as `_refresh()` last saw it.
+var _warnings: Array[String] = []
 var _message_label: Label
+var _help_label: Label
 var _tool_buttons: Dictionary = {}
 var _overlay: Control
 var _confirm_action: Callable = Callable()
@@ -276,6 +284,7 @@ func _counts_line() -> String:
 ## Why each weapon spawn deserves a warning (#1402): "inside" terrain,
 ## "no_ground" (nothing solid below it above the kill floor's surface), or "".
 ## Every part with an outline is terrain, one-way platforms and pads included.
+## Costly: `_refresh()` runs it once and everything else reads `_warnings`.
 func _weapon_warnings() -> Array[String]:
 	var out: Array[String] = []
 	var outlines: Array[PackedVector2Array] = []
@@ -287,35 +296,31 @@ func _weapon_warnings() -> Array[String]:
 			outlines.append(StageDefScript.world_outline(part))
 	for raw: Variant in _weapon_spawns():
 		var p: Vector2 = _vec(raw)
-		var inside: bool = false
+		var buried: Array[bool] = [false, false, false, false]
 		var ground: bool = false
 		for outline: PackedVector2Array in outlines:
-			var within: bool = Geometry2D.is_point_in_polygon(p, outline)
+			for c in DIAGONALS.size():
+				buried[c] = buried[c] or Geometry2D.is_point_in_polygon(p + DIAGONALS[c] * BURIED_PROBE_PX, outline)
 			for k in outline.size():
 				var a: Vector2 = outline[k]
 				var b: Vector2 = outline[(k + 1) % outline.size()]
-				# Resting on a face is not inside it.
-				if within and Geometry2D.get_closest_point_to_segment(p, a, b).distance_to(p) <= 0.5:
-					within = false
 				if p.x >= minf(a.x, b.x) and p.x <= maxf(a.x, b.x):
-					var y: float = minf(a.y, b.y) if is_equal_approx(a.x, b.x) else lerpf(a.y, b.y, (p.x - a.x) / (b.x - a.x))
+					var y: float = minf(a.y, b.y) if is_equal_approx(a.x, b.x) \
+							else lerpf(a.y, b.y, (p.x - a.x) / (b.x - a.x))
 					ground = ground or (y >= p.y - 0.5 and y < surface)
-			inside = inside or within
-		out.append("inside" if inside else ("no_ground" if p.y >= surface or not ground else ""))
+		out.append("inside" if not buried.has(false) else ("" if ground else "no_ground"))
 	return out
 
 ## The warning of weapon spawn `i`, as `_weapon_warnings()` names it.
 func weapon_spawn_warning(i: int) -> String:
-	var all: Array[String] = _weapon_warnings()
-	return all[i] if i >= 0 and i < all.size() else ""
+	return _warnings[i] if i >= 0 and i < _warnings.size() else ""
 
 ## The side panel's warning lines, one per kind of trouble, "" without any.
 func weapon_warning_text() -> String:
-	var all: Array[String] = _weapon_warnings()
 	var lines := PackedStringArray()
-	if all.has("inside"):
+	if _warnings.has("inside"):
 		lines.append(tr("STAGE_EDITOR_WEAPON_IN_TERRAIN"))
-	if all.has("no_ground"):
+	if _warnings.has("no_ground"):
 		lines.append(tr("STAGE_EDITOR_WEAPON_NO_GROUND"))
 	return "\n".join(lines)
 
@@ -673,7 +678,8 @@ func _fix_selection() -> void:
 		_clear_selection()
 
 ## The item at world point `p`: {"kind": "part"/"spawn"/"weapon_spawn",
-## "index": i}, or {}. Spawns are on top, then weapon spawns, then platforms (the last drawn first), then the kill floor.
+## "index": i}, or {}. Spawns are on top, then weapon spawns, then platforms
+## (the last drawn first), then the kill floor.
 func item_at(p: Vector2) -> Dictionary:
 	var spawns: Array = _spawns()
 	for i in range(spawns.size() - 1, -1, -1):
@@ -1274,8 +1280,9 @@ func _end_drag() -> void:
 ## drawing a polygon, its last corner; on the edited polygon's corner, that
 ## corner); the left button on the selected part's turn handle turns it, in any
 ## tool, and else acts by tool: Select grabs a handle or item to drag (or clears
-## the selection), a picked part starts drawing one, Spawn and Weapon spawn add
-## one, and Polygon and Freehand draw unless the press is on the edited polygon's corner.
+## the selection), a picked part starts drawing one, Spawn and Weapon spawn
+## add one, and Polygon and Freehand draw unless the press is on the edited
+## polygon's corner.
 func world_press(p: Vector2, button: MouseButton = MOUSE_BUTTON_LEFT, shift: bool = false) -> void:
 	_apply_pending_angle()
 	_hover = p
@@ -2129,7 +2136,6 @@ func _draw_spawn(i: int, hovered: Dictionary) -> void:
 ## The weapon spawns: a crate each, never a numbered disc, with a red "!" on one
 ## that is warned of.
 func _draw_weapon_spawns(hovered: Dictionary) -> void:
-	var warnings: Array[String] = _weapon_warnings()
 	var crates: Array = _weapon_spawns()
 	for i in crates.size():
 		var p: Vector2 = _vec(crates[i])
@@ -2137,7 +2143,7 @@ func _draw_weapon_spawns(hovered: Dictionary) -> void:
 		var lit: bool = selected or (hovered.get("kind") == "weapon_spawn" and hovered.get("index") == i)
 		var rim: Color = SELECT_COLOR if selected else (Color.WHITE if lit else UiThemeScript.INK)
 		_draw_crate(p, 1.0, rim, 3.0 if lit else 2.0)
-		if warnings[i] != "":
+		if weapon_spawn_warning(i) != "":
 			var corner: Vector2 = p + Vector2(CRATE_HALF_PX, -CRATE_HALF_PX) / _zoom
 			_world.draw_circle(corner, 8.0 / _zoom, StagePreviewsScript.KILL)
 			_draw_text(corner + Vector2(-2.5, 5.0) / _zoom, "!", 14, Color.WHITE)
@@ -2261,18 +2267,23 @@ func _build_panel() -> void:
 	spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	column.add_child(spacer)
-	column.add_child(ScreenKitScript.themed_label(tr("STAGE_EDITOR_HELP"), 16, UiThemeScript.HINT_LABEL, HORIZONTAL_ALIGNMENT_LEFT, "Help", TextServer.AUTOWRAP_WORD_SMART))
+	_help_label = ScreenKitScript.themed_label(tr("STAGE_EDITOR_HELP"), 16, UiThemeScript.HINT_LABEL,
+		HORIZONTAL_ALIGNMENT_LEFT, "Help", TextServer.AUTOWRAP_WORD_SMART)
+	column.add_child(_help_label)
 	var foot := Control.new() # keeps the help clear of the Settings button below it
 	foot.custom_minimum_size.y = HELP_FOOT_PX
 	foot.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	column.add_child(foot)
 
 func _refresh() -> void:
+	_warnings = _weapon_warnings()
 	if _status_label != null:
 		_status_label.text = _status_line()
 		_counts_label.text = _counts_line()
 		_warning_label.text = weapon_warning_text()
 		_warning_label.visible = _warning_label.text != ""
+		# The panel has no room for both in every language (#1402).
+		_help_label.visible = not _warning_label.visible
 		_message_label.text = _message
 	for tool_name: String in _tool_buttons:
 		(_tool_buttons[tool_name] as Button).theme_type_variation = UiThemeScript.SEG_BUTTON_ON if tool_name == _tool else UiThemeScript.SEG_BUTTON

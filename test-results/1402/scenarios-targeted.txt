@@ -6,6 +6,7 @@ PASS  stage_def_schema_2_catalogue_and_capacity_1398
 PASS  stage_editor_palette_place_tune_undo_1398
 PASS  stage_editor_every_placeable_part_1398
 PASS  stage_editor_draws_what_the_round_builds_1398
+      rise above the pad: 188 px at 1000, 759 px at 2500
 PASS  stage_editor_pad_launches_in_test_play_1398
 PASS  stage_editor_pad_reopens_and_off_step_value_kept_1398
 PASS  stage_editor_thin_pad_drags_by_its_middle_1398
@@ -28,6 +29,8 @@ PASS  stage_editor_corner_edit_1401
 PASS  stage_editor_shape_refusals_1401
 PASS  stage_editor_shapes_save_test_play_1401
 PASS  stage_editor_draft_is_not_lost_1401
+      1023 points to 2 corners in 710 ms
+      2047 points to 2 corners in 14 ms
 PASS  stage_editor_freehand_cost_1401
 PASS  custom_stage_def_round_trips_and_packs_1049
 PASS  custom_stage_def_sent_to_pc_joiners_1049
@@ -55,5 +58,6 @@ WARNING: RemoteClient: the host's custom stage was rejected: weapon spawn 0 must
 WARNING: RemoteClient: the host's custom stage was rejected: weapon spawn 1 is out of bounds
 WARNING: RemoteClient: the host's custom stage was rejected: too many weapon spawns (17, the cap is 16)
 PASS  weapon_spawns_online_1402
+      side panel min height, warned/not: en 653/777, de 653/829, fr 682/858, es 653/803, pt_BR 653/803, zh_CN 654/726, ja 654/752, ko 662/760, ru 682/832
 PASS  stage_editor_weapon_spawns_1402
 48 passed, 0 failed, 48 total
