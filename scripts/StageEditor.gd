@@ -12,7 +12,9 @@ extends Node2D
 ## so the editor never changes the viewport's own transform): a faint 8 px grid,
 ## the StageDef bounds, and the normal 1600x900 screen centred on the origin.
 ## Tools: Select/Move (V), Platform (P) and Spawn (S); positions snap to the
-## grid unless Shift is held. The palette along the bottom (#1398) picks any part
+## grid unless Shift is held. A selected rotatable part turns (#1400) by the
+## round handle above it (15 degree steps, Shift freely), by Q / E, or by the
+## card's angle field; its resize handles turn with it. The palette along the bottom (#1398) picks any part
 ## StageDef.CATALOGUE marks placeable (or the spawn point), with a capacity
 ## meter; the card beside a selected part holds its settings, built from the
 ## catalogue's param specs. The side panel holds the name, a live status line
@@ -66,6 +68,11 @@ const S_PAN_DELAY_SEC: float = 0.2
 const SPAWN_RADIUS_PX: float = 14.0
 const HANDLE_PX: float = 7.0
 const PICK_PX: float = 8.0
+## The turn handle: how far above the part's top face its centre sits, and its radius.
+const ROTATE_GAP_PX: float = 36.0
+const ROTATE_RADIUS_PX: float = 8.0
+## What a turn snaps to, and what Q and E add (degrees).
+const TURN_STEP: float = 15.0
 ## The direction chevron: its gap above the part's top face, height and half width.
 const CHEVRON_GAP_PX: float = 10.0
 const CHEVRON_HEIGHT_PX: float = 8.0
@@ -77,6 +84,8 @@ const TEXT_PX: int = 18
 ## The palette strip's height, which the canvas view keeps clear of.
 const PALETTE_HEIGHT_PX: float = 164.0
 const SETTINGS_WIDTH_PX: float = 320.0
+## Space left under the help text for the Settings button over that corner.
+const HELP_FOOT_PX: float = 22.0
 
 const CANVAS_COLOR: Color = Color("1B2036")
 const BOUNDS_COLOR: Color = Color(1.0, 1.0, 1.0, 0.55)
@@ -122,6 +131,8 @@ var _settings_card: PanelContainer
 var _settings_rows: VBoxContainer
 ## "<index>|<type>" of the part the settings card is built for, "" when none.
 var _settings_for: String = ""
+## The card's exact angle field, null when the card has none.
+var _angle_edit: LineEdit = null
 var _s_held_sec: float = 0.0
 var _message: String = ""
 var _builtins: PackedStringArray = PackedStringArray()
@@ -555,18 +566,26 @@ func _handles(rect: Rect2) -> Array[Vector2]:
 	return [rect.position, Vector2(c.x, rect.position.y), Vector2(rect.end.x, rect.position.y), Vector2(rect.end.x, c.y),
 		rect.end, Vector2(c.x, rect.end.y), Vector2(rect.position.x, rect.end.y), Vector2(rect.position.x, c.y)]
 
-## Only a sized, unrotated part is resized (rotation's own handles are #1400's).
+## Only a sized part has resize handles.
 func _has_handles(i: int) -> bool:
-	if not _is_box(i):
-		return false
-	var part: Dictionary = _parts()[i]
-	return bool(StageDefScript.CATALOGUE[part["type"]]["sized"]) and is_zero_approx(float(part.get("rotation", 0.0)))
+	return _is_box(i) and bool(StageDefScript.CATALOGUE[_parts()[i]["type"]]["sized"])
+
+## Whether part `i` can be turned (#1400).
+func _is_rotatable(i: int) -> bool:
+	return _is_box(i) and bool(StageDefScript.CATALOGUE[_parts()[i]["type"]]["rotatable"])
+
+static func _degrees_of(part: Dictionary) -> float:
+	return float(part.get("rotation", 0.0))
 
 ## The selected part's handle at `p`, or -1.
 func handle_at(p: Vector2) -> int:
 	if _sel_kind != "part" or not _has_handles(_sel_index):
 		return -1
 	var rect: Rect2 = _part_rect(_parts()[_sel_index])
+	# Looked for in the part's own frame, where its box is square to the axes.
+	var turn: float = deg_to_rad(_degrees_of(_parts()[_sel_index]))
+	if not is_zero_approx(turn):
+		p = rect.get_center() + (p - rect.get_center()).rotated(-turn)
 	var reach: float = (HANDLE_PX + 2.0) / _zoom
 	if rect.has_point(p): # inside a thin box, leave its middle to the move drag
 		reach = minf(reach, minf(rect.size.x, rect.size.y) * 0.25)
@@ -579,11 +598,99 @@ func handle_at(p: Vector2) -> int:
 			reach = away
 	return best
 
+## A part's handles as turned, world points, in HANDLE_* order.
+func _handle_points(part: Dictionary) -> Array[Vector2]:
+	var rect: Rect2 = _part_rect(part)
+	var out: Array[Vector2] = _handles(rect)
+	var turn: float = deg_to_rad(_degrees_of(part))
+	if is_zero_approx(turn):
+		return out
+	var c: Vector2 = rect.get_center()
+	for i in out.size():
+		out[i] = c + (out[i] - c).rotated(turn)
+	return out
+
 ## A selected part's handle point in world px (a scenario's way to grab it).
 func handle_point(handle: int) -> Vector2:
 	if _sel_kind != "part" or not _has_handles(_sel_index):
 		return Vector2.ZERO
-	return _handles(_part_rect(_parts()[_sel_index]))[handle]
+	return _handle_points(_parts()[_sel_index])[handle]
+
+## The selected part's turn handle in world px, above its top face as turned;
+## Vector2.ZERO when the selection does not turn.
+func rotate_handle_point() -> Vector2:
+	if _sel_kind != "part" or not _is_rotatable(_sel_index):
+		return Vector2.ZERO
+	var geometry: Dictionary = StageDefScript.part_geometry(_parts()[_sel_index])
+	var up: Vector2 = Vector2.UP.rotated(float(geometry["angle"]))
+	return (geometry["pos"] as Vector2) + up * ((geometry["size"] as Vector2).y * 0.5 + ROTATE_GAP_PX / _zoom)
+
+func _on_rotate_handle(p: Vector2) -> bool:
+	return _sel_kind == "part" and _is_rotatable(_sel_index) and rotate_handle_point().distance_to(p) <= (ROTATE_RADIUS_PX + 3.0) / _zoom
+
+# --- Turning (#1400) ----------------------------------------------------------------
+
+## `degrees` kept in (-180, 180].
+static func wrap_degrees(degrees: float) -> float:
+	if degrees > -180.0 and degrees <= 180.0:
+		return degrees
+	var out: float = fposmod(degrees + 180.0, 360.0) - 180.0
+	return 180.0 if is_equal_approx(out, -180.0) else out
+
+## A copy of `part` turned to `degrees`, moved in as far as its turned corners
+## need to stay inside the bounds. Level parts carry no "rotation".
+static func _turned(part: Dictionary, degrees: float) -> Dictionary:
+	var out: Dictionary = part.duplicate(true)
+	if is_zero_approx(degrees):
+		out.erase("rotation")
+	else:
+		out["rotation"] = degrees
+	var size: Vector2 = StageDefScript.part_geometry(part)["size"]
+	var limit: Vector2 = Vector2(StageDefScript.BOUNDS_X, StageDefScript.BOUNDS_Y) - StageDefScript.half_extents(size, deg_to_rad(degrees))
+	var at: Vector2 = _vec(part["pos"])
+	if at.clamp(-limit, limit) != at:
+		out["pos"] = _arr(at.clamp(-limit, limit))
+	return out
+
+func _too_steep_text() -> String:
+	return _trf("STAGE_EDITOR_ONE_WAY_TOO_STEEP", int(StageDefScript.MAX_ONE_WAY_TILT))
+
+func _clear_too_steep() -> void:
+	if _message == _too_steep_text():
+		_message = ""
+
+## Puts part `i`, taken as `from`, at `degrees`. False (with the reason shown,
+## nothing changed) when that would tilt a one-way part too far.
+func _turn_part(i: int, from: Dictionary, degrees: float) -> bool:
+	if bool((from.get("params", {}) as Dictionary).get("one_way", false)) and StageDefScript.one_way_too_steep(degrees):
+		_message = _too_steep_text()
+		return false
+	_parts()[i] = _turned(from, degrees)
+	_clear_too_steep()
+	return true
+
+## Turns the selected part to `degrees` (wrapped into (-180, 180]), one undo
+## step. False when it does not turn or the turn is refused.
+func set_angle(degrees: float) -> bool:
+	if _sel_kind != "part" or not _is_rotatable(_sel_index):
+		return false
+	_end_drag()
+	var before: Dictionary = working_def()
+	degrees = wrap_degrees(degrees)
+	if is_equal_approx(degrees, _degrees_of(_parts()[_sel_index])):
+		return true
+	var done: bool = _turn_part(_sel_index, _parts()[_sel_index], degrees)
+	if done:
+		_push_undo(before)
+	_refresh()
+	return done
+
+## Turns the selected part by `degrees` (Q / E).
+func rotate_selected(degrees: float) -> bool:
+	if _sel_kind != "part" or not _is_rotatable(_sel_index):
+		return false
+	_end_drag()
+	return set_angle(_degrees_of(_parts()[_sel_index]) + degrees)
 
 # --- Editing seams ------------------------------------------------------------------
 
@@ -620,6 +727,10 @@ func world_press(p: Vector2, button: MouseButton = MOUSE_BUTTON_LEFT, shift: boo
 	_refresh()
 
 func _press_select(p: Vector2) -> void:
+	if _on_rotate_handle(p):
+		_drag = {"mode": "rotate", "press": p, "index": _sel_index,
+			"part": (_parts()[_sel_index] as Dictionary).duplicate(true), "before": working_def()}
+		return
 	var handle: int = handle_at(p)
 	if handle >= 0:
 		_drag = {"mode": "resize", "press": p, "handle": handle, "index": _sel_index,
@@ -649,6 +760,8 @@ func world_drag(p: Vector2, shift: bool = false) -> void:
 			_drag_move(p, shift)
 		"resize":
 			_drag_resize(p, shift)
+		"rotate":
+			_drag_rotate(p, shift)
 	_refresh()
 
 func _drag_move(p: Vector2, shift: bool) -> void:
@@ -662,7 +775,57 @@ func _drag_move(p: Vector2, shift: bool) -> void:
 		var pos: Vector2 = _drag["origin"]
 		_parts()[i]["pos"] = _arr(Vector2(pos.x, clampf(to.y, -StageDefScript.BOUNDS_Y, StageDefScript.BOUNDS_Y)))
 
+## The turn handle dragged to `p`: the angle swept about the part's centre since
+## the press, added to where it began and snapped. Always worked from the part as
+## the drag found it, so turning out and back leaves it where it was.
+func _drag_rotate(p: Vector2, shift: bool) -> void:
+	var from: Dictionary = _drag["part"]
+	var centre: Vector2 = _vec(from["pos"])
+	var start: float = _degrees_of(from)
+	var press: Vector2 = _drag["press"]
+	var target: float = start
+	if press.distance_to(p) * _zoom >= CLICK_PX:
+		var swept: float = rad_to_deg((press - centre).angle_to(p - centre))
+		target = wrap_degrees(snappedf(start + swept, 1.0 if shift else TURN_STEP))
+	if is_equal_approx(target, start):
+		_parts()[_drag["index"]] = from.duplicate(true)
+		_clear_too_steep()
+	else:
+		_turn_part(_drag["index"], from, target)
+
+## A turned part's resize, in its own frame: the opposite edge or corner stays
+## where it is, the new side snaps to the grid, and a step that would leave the
+## bounds is not applied.
+func _drag_resize_turned(p: Vector2, shift: bool, turn: float) -> void:
+	var r: Rect2 = _drag["rect"]
+	var h: int = _drag["handle"]
+	var c: Vector2 = r.get_center()
+	var m: Vector2 = (p - c).rotated(-turn) # in the part's frame, about its centre
+	var step: float = 1.0 if shift else GRID
+	var low: Vector2 = -r.size * 0.5
+	var high: Vector2 = r.size * 0.5
+	if HANDLE_LEFT.has(h):
+		low.x = high.x - clampf(snappedf(high.x - m.x, step), StageDefScript.MIN_PART_SIDE, StageDefScript.MAX_PART_WIDTH)
+	if HANDLE_RIGHT.has(h):
+		high.x = low.x + clampf(snappedf(m.x - low.x, step), StageDefScript.MIN_PART_SIDE, StageDefScript.MAX_PART_WIDTH)
+	if HANDLE_TOP.has(h):
+		low.y = high.y - clampf(snappedf(high.y - m.y, step), StageDefScript.MIN_PART_SIDE, StageDefScript.MAX_PART_HEIGHT)
+	if HANDLE_BOTTOM.has(h):
+		high.y = low.y + clampf(snappedf(m.y - low.y, step), StageDefScript.MIN_PART_SIDE, StageDefScript.MAX_PART_HEIGHT)
+	var size: Vector2 = high - low
+	var centre: Vector2 = c + ((low + high) * 0.5).rotated(turn)
+	var reach: Vector2 = centre.abs() + StageDefScript.half_extents(size, turn)
+	if reach.x > StageDefScript.BOUNDS_X + StageDefScript.BOUNDS_SLACK or reach.y > StageDefScript.BOUNDS_Y + StageDefScript.BOUNDS_SLACK:
+		return
+	var part: Dictionary = _parts()[_drag["index"]]
+	part["pos"] = _arr(centre)
+	part["size"] = _arr(size)
+
 func _drag_resize(p: Vector2, shift: bool) -> void:
+	var turn: float = deg_to_rad(_degrees_of(_parts()[_drag["index"]]))
+	if not is_zero_approx(turn):
+		_drag_resize_turned(p, shift, turn)
+		return
 	var m: Vector2 = snap(p, shift)
 	var r: Rect2 = _drag["rect"]
 	var h: int = _drag["handle"]
@@ -816,6 +979,11 @@ func set_param(key: String, value: Variant, run: bool = false) -> bool:
 	var new_value: Variant = _json_value(checked["value"])
 	if params.has(key) and params[key] == new_value:
 		return true
+	if key == "one_way" and new_value == true and StageDefScript.one_way_too_steep(_degrees_of(part)):
+		_message = _too_steep_text()
+		_refresh() # puts the switch back
+		return false
+	_clear_too_steep()
 	_end_drag() # a move in progress is its own step
 	var before: Dictionary = working_def()
 	params[key] = new_value
@@ -1094,6 +1262,8 @@ func _key_pressed(key: InputEventKey) -> bool:
 		return true
 	if _overlay != null:
 		return false
+	if _angle_edit != null and _angle_edit.has_focus():
+		return true # typing an angle: no editor key reaches the canvas
 	if key.ctrl_pressed or key.meta_pressed: # Ctrl everywhere, and Cmd on macOS too (#1047 review)
 		match key.keycode:
 			KEY_Z:
@@ -1117,6 +1287,10 @@ func _key_pressed(key: InputEventKey) -> bool:
 			set_tool(TOOL_SPAWN)
 		KEY_O:
 			toggle_one_way()
+		KEY_Q:
+			rotate_selected(-TURN_STEP)
+		KEY_E:
+			rotate_selected(TURN_STEP)
 		KEY_HOME:
 			frame_stage()
 		KEY_DELETE, KEY_BACKSPACE:
@@ -1158,6 +1332,7 @@ func _draw_world() -> void:
 	var spawns: Array = _spawns()
 	for i in spawns.size():
 		_draw_spawn(i, hovered)
+	_draw_handles() # on top, as they are picked first
 	_draw_ghost()
 
 ## The ghost of what a press would place, while the mouse is over the canvas.
@@ -1213,8 +1388,21 @@ func _draw_part(i: int, hovered: Dictionary) -> void:
 	if not chevron.is_empty():
 		_world.draw_polyline(chevron, UiThemeScript.INK, 7.0 / _zoom)
 		_world.draw_polyline(chevron, StageDefScript.CATALOGUE[part["type"]]["color"], 3.0 / _zoom)
-	if selected and _has_handles(i):
-		for h: Vector2 in _handles(_part_rect(part)):
+
+## The selected part's resize handles and, where it turns, the round turn handle
+## on a stalk from its top face.
+func _draw_handles() -> void:
+	if _sel_kind != "part":
+		return
+	if _is_rotatable(_sel_index):
+		var corners: PackedVector2Array = drawn_part(_sel_index)["corners"]
+		var knob: Vector2 = rotate_handle_point()
+		var radius: float = ROTATE_RADIUS_PX / _zoom
+		_world.draw_line((corners[0] + corners[1]) * 0.5, knob, SELECT_COLOR, 2.0 / _zoom)
+		_world.draw_circle(knob, radius, SELECT_COLOR)
+		_world.draw_arc(knob, radius, 0.0, TAU, 24, UiThemeScript.INK, 1.5 / _zoom)
+	if _has_handles(_sel_index):
+		for h: Vector2 in _handle_points(_parts()[_sel_index]):
 			var half: float = HANDLE_PX / _zoom
 			_world.draw_rect(Rect2(h - Vector2(half, half), Vector2(half, half) * 2.0), SELECT_COLOR)
 			_world.draw_rect(Rect2(h - Vector2(half, half), Vector2(half, half) * 2.0), UiThemeScript.INK, false, 1.5 / _zoom)
@@ -1345,6 +1533,10 @@ func _build_panel() -> void:
 	spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	column.add_child(spacer)
 	column.add_child(ScreenKitScript.themed_label(tr("STAGE_EDITOR_HELP"), 16, UiThemeScript.HINT_LABEL, HORIZONTAL_ALIGNMENT_LEFT, "Help", TextServer.AUTOWRAP_WORD_SMART))
+	var foot := Control.new() # keeps the help clear of the Settings button below it
+	foot.custom_minimum_size.y = HELP_FOOT_PX
+	foot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	column.add_child(foot)
 
 func _refresh() -> void:
 	if _status_label != null:
@@ -1478,11 +1670,12 @@ func _refresh_settings() -> void:
 	var wanted: String = ""
 	if _sel_kind == "part" and _sel_index < _parts().size():
 		var type: String = _parts()[_sel_index]["type"]
-		if not (StageDefScript.CATALOGUE[type]["params"] as Dictionary).is_empty():
+		if not (StageDefScript.CATALOGUE[type]["params"] as Dictionary).is_empty() or _is_rotatable(_sel_index):
 			wanted = "%d|%s" % [_sel_index, type]
 	if wanted != _settings_for:
 		end_param_run()
 		_settings_for = wanted
+		_angle_edit = null
 		for child: Node in _settings_rows.get_children():
 			_settings_rows.remove_child(child)
 			child.queue_free()
@@ -1492,6 +1685,8 @@ func _refresh_settings() -> void:
 			_settings_card.size = Vector2(SETTINGS_WIDTH_PX, 0.0) # as tall as its rows
 	if wanted == "":
 		return
+	if _angle_edit != null and not _angle_edit.has_focus(): # never over what is being typed
+		_angle_edit.text = _angle_text()
 	var params: Dictionary = _parts()[_sel_index].get("params", {})
 	var specs: Dictionary = StageDefScript.CATALOGUE[_parts()[_sel_index]["type"]]["params"]
 	for key: String in specs:
@@ -1556,6 +1751,48 @@ func _build_settings(entry: Dictionary) -> void:
 		if control != null:
 			control.name = "Param_" + key
 			_settings_rows.add_child(control)
+	if bool(entry["rotatable"]):
+		_build_angle_field()
+
+## The exact angle field (#1400), the card's one control that takes the
+## keyboard: Enter or leaving it commits, Esc cancels, and it lets go after.
+func _build_angle_field() -> void:
+	var row := HBoxContainer.new()
+	_settings_rows.add_child(row)
+	var label: Label = ScreenKitScript.themed_label(tr("STAGE_PARAM_ANGLE"), TEXT_PX, UiThemeScript.INK_BOLD_LABEL)
+	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(label)
+	var edit := LineEdit.new()
+	edit.name = "Angle"
+	edit.max_length = 8
+	edit.custom_minimum_size = Vector2(110, 0)
+	edit.alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	edit.add_theme_font_size_override("font_size", 20)
+	edit.text = _angle_text()
+	var built_for: String = _settings_for
+	edit.text_submitted.connect(func(_text: String) -> void: edit.release_focus())
+	edit.focus_exited.connect(func() -> void: _commit_angle(edit, built_for))
+	edit.gui_input.connect(func(event: InputEvent) -> void:
+		var key := event as InputEventKey
+		if key != null and key.pressed and key.keycode == KEY_ESCAPE:
+			edit.text = _angle_text()
+			edit.release_focus()
+			edit.accept_event())
+	_angle_edit = edit
+	row.add_child(edit)
+
+## The selected part's angle as the field shows it.
+func _angle_text() -> String:
+	return String.num(_degrees_of(_parts()[_sel_index]), 2).trim_suffix(".0")
+
+## The field was left: what was typed turns the part it was typed about.
+func _commit_angle(edit: LineEdit, built_for: String) -> void:
+	if built_for != _settings_for or _sel_kind != "part":
+		return
+	var typed: String = edit.text.strip_edges().trim_suffix("°").replace(",", ".")
+	if typed != _angle_text() and typed.is_valid_float():
+		set_angle(float(typed))
+	edit.text = _angle_text()
 
 ## The default slider all but vanishes on cream: an inked track and grabber.
 static func _style_slider(slider: HSlider) -> void:

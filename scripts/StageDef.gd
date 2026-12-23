@@ -21,7 +21,8 @@ extends RefCounted
 ## Every part type is one entry in CATALOGUE. A part's params are checked against
 ## its entry's param specs (see `check_param()`): a bool, a number with limits, one
 ## of a list of choices, a point, or a list of points. A part may carry a
-## "rotation" (degrees, -180..180) only when its entry is `rotatable`. Each entry
+## "rotation" (degrees, -180..180) only when its entry is `rotatable`; a part set
+## one-way may tilt no more than MAX_ONE_WAY_TILT (#1400). Each entry
 ## has a `cost`; a stage's parts together may not exceed MAX_CAPACITY.
 
 const GameModesScript := preload("res://scripts/GameModes.gd")
@@ -46,6 +47,10 @@ const MAX_PART_HEIGHT: float = 1000.0
 ## A "points" param holds between 1 and this many points.
 const MAX_POINTS: int = 8
 const MAX_ROTATION: float = 180.0
+## #1400: the furthest from level (degrees, either way) a one-way part may be
+## turned. Measured (ADR-0026): at this tilt a fighter still vaults up through it
+## and stays on top; much past it, it slides off.
+const MAX_ONE_WAY_TILT: float = 45.0
 ## The stage's capacity: the sum of its parts' costs may not exceed this. A stage
 ## of MAX_PARTS plain parts (cost 1 each) always fits; expensive parts run out.
 const MAX_CAPACITY: int = 100
@@ -69,7 +74,7 @@ const MAX_CAPACITY: int = 100
 ##                 the node property the value sets (default: the name).
 const CATALOGUE: Dictionary = {
 	"Platform": {"scene": "res://scenes/parts/Platform.tscn", "label": "STAGE_PART_PLATFORM", "category": "Terrain",
-		"placeable": true, "sized": true, "rotatable": false, "shows_direction": false, "cost": 1, "default_size": Vector2(240, 24),
+		"placeable": true, "sized": true, "rotatable": true, "shows_direction": false, "cost": 1, "default_size": Vector2(240, 24),
 		"color": Color("e8e2d0"), "icon": "res://art/stage_parts/platform.svg",
 		"params": {"one_way": {"type": "bool", "default": false, "label": "STAGE_PARAM_ONE_WAY"}}},
 	"KillFloor": {"scene": "res://scenes/parts/KillFloor.tscn", "label": "STAGE_EDITOR_KILL_FLOOR", "category": "Terrain",
@@ -99,6 +104,10 @@ static func geometry_corners(geometry: Dictionary) -> PackedVector2Array:
 	var at := Transform2D(float(geometry["angle"]), geometry["pos"] as Vector2)
 	var half: Vector2 = (geometry["size"] as Vector2) * 0.5
 	return PackedVector2Array([at * -half, at * Vector2(half.x, -half.y), at * half, at * Vector2(-half.x, half.y)])
+
+## Whether a part turned `rotation` degrees is too steep to be one-way (#1400).
+static func one_way_too_steep(rotation: float) -> bool:
+	return absf(rotation) > MAX_ONE_WAY_TILT + 0.001
 
 ## Half the width and height a `size` box covers once turned `angle` radians.
 static func half_extents(size: Vector2, angle: float) -> Vector2:
@@ -311,6 +320,8 @@ static func _check_part(raw: Variant, i: int, schema: int = SCHEMA_VERSION) -> D
 			return {"reason": "part %d (%s) param '%s' %s" % [i, type, str(k), checked["reason"]]}
 		clean_params[k] = checked["value"]
 	clean["params"] = clean_params
+	if bool(clean_params.get("one_way", false)) and one_way_too_steep(float(clean.get("rotation", 0.0))):
+		return {"reason": "part %d (%s) is too steep to be one-way (at most %d degrees)" % [i, type, int(MAX_ONE_WAY_TILT)]}
 	for k in p:
 		if not ["type", "pos", "size", "rotation", "params"].has(k):
 			return {"reason": "part %d (%s) has unknown field '%s'" % [i, type, str(k)]}

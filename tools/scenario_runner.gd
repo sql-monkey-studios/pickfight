@@ -1288,6 +1288,14 @@ const SCENARIO_NAMES: PackedStringArray = [
 	"stage_def_rotated_bounds_1398",
 	"stage_editor_pad_shows_direction_1398",
 	"stage_editor_delete_or_tool_ends_drag_1398",
+	"stage_def_turned_platform_and_one_way_limit_1400",
+	"stage_editor_turns_by_handle_and_keys_1400",
+	"stage_editor_angle_field_1400",
+	"stage_editor_resizes_a_turned_part_1400",
+	"stage_editor_turn_stays_in_bounds_and_picks_turned_1400",
+	"stage_editor_refuses_a_steep_one_way_1400",
+	"stage_turned_platform_round_trips_to_play_and_online_1400",
+	"stage_one_way_tilt_limit_is_vaulted_and_stood_on_1400",
 	"heckler_award_for_most_landed_boos_1085",
 	"crumbling_ledge_plays_crack_once_per_cycle_1083",
 	"fan_plays_whoosh_on_entry_once_per_second_1084",
@@ -4444,6 +4452,22 @@ func _run_scenario(name: String) -> Array[String]:
 			return await _scenario_stage_editor_pad_shows_direction_1398()
 		"stage_editor_delete_or_tool_ends_drag_1398":
 			return await _scenario_stage_editor_delete_or_tool_ends_drag_1398()
+		"stage_def_turned_platform_and_one_way_limit_1400":
+			return await _scenario_stage_def_turned_platform_and_one_way_limit_1400()
+		"stage_editor_turns_by_handle_and_keys_1400":
+			return await _scenario_stage_editor_turns_by_handle_and_keys_1400()
+		"stage_editor_angle_field_1400":
+			return await _scenario_stage_editor_angle_field_1400()
+		"stage_editor_resizes_a_turned_part_1400":
+			return await _scenario_stage_editor_resizes_a_turned_part_1400()
+		"stage_editor_turn_stays_in_bounds_and_picks_turned_1400":
+			return await _scenario_stage_editor_turn_stays_in_bounds_and_picks_turned_1400()
+		"stage_editor_refuses_a_steep_one_way_1400":
+			return await _scenario_stage_editor_refuses_a_steep_one_way_1400()
+		"stage_turned_platform_round_trips_to_play_and_online_1400":
+			return await _scenario_stage_turned_platform_round_trips_to_play_and_online_1400()
+		"stage_one_way_tilt_limit_is_vaulted_and_stood_on_1400":
+			return await _scenario_stage_one_way_tilt_limit_is_vaulted_and_stood_on_1400()
 
 		"heckler_award_for_most_landed_boos_1085":
 			return await _scenario_heckler_award_for_most_landed_boos_1085()
@@ -69150,7 +69174,7 @@ func _scenario_stage_def_schema_2_catalogue_and_capacity_1398() -> Array[String]
 	cases.append(["unknown bounce pad param", JSON.stringify(m), "unknown param 'bounce'"])
 	m["parts"] = [{"type": "BouncePad", "pos": [0, 300], "size": [120, 16], "rotation": 200}, kill]
 	cases.append(["rotation out of range", JSON.stringify(m), "rotation must be"])
-	m["parts"] = [{"type": "Platform", "pos": [0, 300], "size": [120, 16], "rotation": 45}, kill]
+	m["parts"] = [{"type": "KillFloor", "pos": [0, 900], "rotation": 45}]
 	cases.append(["rotation on a fixed part", JSON.stringify(m), "takes no rotation"])
 	m = v1.duplicate(true)
 	m["parts"] = [{"type": "Platform", "pos": [0, 0], "size": [800, 24], "rotation": 10}, kill]
@@ -69439,8 +69463,8 @@ func _scenario_stage_editor_every_placeable_part_1398() -> Array[String]:
 	return failures
 
 ## The canvas draws each part with the size, place and angle the builder gives
-## its node; a rotated part is picked along its angle, has no resize handles
-## and keeps its colour and angle in the drawn preview.
+## its node; a rotated part is picked along its angle, has its resize handles
+## turned with it (#1400) and keeps its colour and angle in the drawn preview.
 func _scenario_stage_editor_draws_what_the_round_builds_1398() -> Array[String]:
 	var failures: Array[String] = []
 	_stage_editor_reset_1047()
@@ -69466,9 +69490,12 @@ func _scenario_stage_editor_draws_what_the_round_builds_1398() -> Array[String]:
 	if not editor.item_at(Vector2(80, -400)).is_empty():
 		failures.append("the rotated pad was picked where only its unturned box is")
 	editor.select_at(Vector2(0, -400))
-	for h: Vector2 in [Vector2(-100, -412), Vector2(100, -400), Vector2(0, -500), Vector2(12, -300)]:
-		if editor.handle_at(h) != -1:
-			failures.append("a rotated pad has a resize handle at %s" % h)
+	# Turned 90 degrees, its right end points down and its top face right.
+	for pair: Array in [[Vector2(0, -300), 3], [Vector2(12, -400), 1], [Vector2(12, -500), 0], [Vector2(-12, -300), 4]]:
+		if editor.handle_at(pair[0]) != pair[1]:
+			failures.append("the turned pad's handle at %s is %d, wanted %d" % [pair[0], editor.handle_at(pair[0]), pair[1]])
+	if editor.handle_at(Vector2(-100, -412)) != -1:
+		failures.append("the turned pad has a handle where only its unturned box is")
 	var image: Image = (load("res://scripts/StagePreviews.gd") as GDScript).draw_preview(editor.working_def()).get_image()
 	var green: Rect2i = Rect2i()
 	var pad_color: Color = StageDef1049.CATALOGUE["BouncePad"]["color"]
@@ -69577,4 +69604,480 @@ func _scenario_online_remote_builds_custom_pad_stage_1398() -> Array[String]:
 			failures.append("the client's squash %s, host %s" % [copy_squash, squash])
 	holder.queue_free()
 	await _rc_close_241(rig)
+	return failures
+
+
+# --- Issue #1400: turned platforms and parts ----------------------------------
+
+## A stage with one turned platform (part 1), 400x24 at (0, -400).
+func _turned_stage_1400(stage_name: String, turn: float, one_way: bool = false, at: Array = [0.0, -400.0]) -> Dictionary:
+	var part: Dictionary = {"type": "Platform", "pos": at, "size": [400.0, 24.0], "params": {"one_way": one_way}}
+	if turn != 0.0:
+		part["rotation"] = turn
+	return _stage_with_part_1398(stage_name, part)
+
+## A fresh editor with `def` saved and opened, part 1 selected, framed.
+func _editor_on_1400(def: Dictionary) -> Node:
+	var stored: Dictionary = CustomStages1047.save(def, PackedStringArray(), true)
+	var editor: Node = await _stage_editor_1047()
+	editor.open_key(String(stored.get("key", "")))
+	await process_frame
+	var part: Dictionary = editor.working_def()["parts"][1]
+	editor.select_at(Vector2(part["pos"][0], part["pos"][1]))
+	return editor
+
+func _done_editor_1400(editor: Node) -> void:
+	editor.queue_free()
+	await process_frame
+
+## A platform takes a rotation; a one-way one may tilt MAX_ONE_WAY_TILT either
+## way and no more (upside down included), on the host and on a joiner alike.
+func _scenario_stage_def_turned_platform_and_one_way_limit_1400() -> Array[String]:
+	var failures: Array[String] = []
+	var limit: float = StageDef1049.MAX_ONE_WAY_TILT
+	if limit != 45.0:
+		failures.append("the one-way limit is %s, the measured one is 45" % limit)
+	# [turn, one-way, accepted]
+	for case: Array in [[30.0, false, true], [90.0, false, true], [180.0, false, true], [-135.0, false, true],
+			[30.0, true, true], [45.0, true, true], [-45.0, true, true], [46.0, true, false], [-60.0, true, false],
+			[90.0, true, false], [180.0, true, false], [-180.0, true, false]]:
+		var res: Dictionary = StageDef1049.validate(_turned_stage_1400("Tilt", case[0], case[1]))
+		if bool(res["ok"]) != case[2]:
+			failures.append("a platform turned %s (one-way %s): accepted %s (%s)" % [case[0], case[1], res["ok"], res["reason"]])
+		elif not case[2] and not String(res["reason"]).contains("too steep to be one-way"):
+			failures.append("turned %s one-way was refused for another reason: %s" % [case[0], res["reason"]])
+	var built: Dictionary = StageBuilder1049.build(_turned_stage_1400("Built", 30.0))
+	if not bool(built["ok"]):
+		failures.append("a platform turned 30 was not built: %s" % built["reason"])
+	else:
+		var node: Node2D = built["stage"].get_node("Part1") as Node2D
+		if not is_equal_approx(node.rotation, deg_to_rad(30.0)):
+			failures.append("the built platform is turned %s" % node.rotation)
+		built["stage"].free()
+	if ControllerServerScript.PROTOCOL_VERSION < 6:
+		failures.append("protocol %d: a joiner from before turned platforms would be let in" % ControllerServerScript.PROTOCOL_VERSION)
+	_scenario_completed = true
+	return failures
+
+## The round handle turns the selected part in 15 degree steps (whole degrees
+## with Shift), one drag being one undo step, computed from where the drag began;
+## Q and E turn by 15 and wrap; 0 degrees drops the "rotation" key.
+func _scenario_stage_editor_turns_by_handle_and_keys_1400() -> Array[String]:
+	var failures: Array[String] = []
+	_put_away_notice_1398()
+	_stage_editor_reset_1047()
+	_stages_dir_1047()
+	var editor: Node = await _editor_on_1400(_turned_stage_1400("Spin", 0.0))
+	var part := func() -> Dictionary: return editor.working_def()["parts"][1]
+	var turn := func() -> float: return float(part.call().get("rotation", 0.0))
+	var centre := Vector2(0, -400)
+	var knob: Vector2 = editor.rotate_handle_point()
+	if not (knob.x == 0.0 and knob.y < -412.0):
+		failures.append("the turn handle is at %s, not above the part" % knob)
+	var around := func(deg: float) -> Vector2: return centre + (knob - centre).rotated(deg_to_rad(deg))
+	var depth: int = editor.undo_depth()
+	_editor_drag_1398(editor, knob, around.call(33.0))
+	if turn.call() != 30.0 or editor.undo_depth() != depth + 1:
+		failures.append("a 33 degree drag turned to %s in %d undo steps, wanted 30 in 1" % [turn.call(), editor.undo_depth() - depth])
+	editor.undo()
+	if part.call().has("rotation"):
+		failures.append("undo left %s" % [part.call()])
+	editor.redo()
+	# Shift turns freely; out and back again changes nothing.
+	knob = editor.rotate_handle_point()
+	depth = editor.undo_depth()
+	editor.world_press(knob, MOUSE_BUTTON_LEFT, true)
+	editor.world_drag(centre + (knob - centre).rotated(deg_to_rad(7.0)), true)
+	if turn.call() != 37.0:
+		failures.append("a Shift drag turned to %s, wanted 37" % turn.call())
+	editor.world_drag(knob, true)
+	editor.world_release(knob, true)
+	if turn.call() != 30.0 or editor.undo_depth() != depth:
+		failures.append("out and back: turned %s, %d new undo steps" % [turn.call(), editor.undo_depth() - depth])
+	editor.world_press(knob, MOUSE_BUTTON_LEFT, true)
+	editor.world_drag(centre + (knob - centre).rotated(deg_to_rad(7.0)), true)
+	editor.world_release(centre + (knob - centre).rotated(deg_to_rad(7.0)), true)
+	# E and Q add and take 15 degrees from where the part is.
+	await _tap_key(KEY_E)
+	if turn.call() != 52.0:
+		failures.append("E turned 37 to %s" % turn.call())
+	await _tap_key(KEY_Q)
+	await _tap_key(KEY_Q)
+	if turn.call() != 22.0:
+		failures.append("Q Q turned 52 to %s" % turn.call())
+	depth = editor.undo_depth()
+	editor.set_angle(180.0)
+	await _tap_key(KEY_E)
+	if turn.call() != -165.0 or editor.undo_depth() != depth + 2:
+		failures.append("E at 180 gave %s" % turn.call())
+	await _tap_key(KEY_Q)
+	if turn.call() != 180.0:
+		failures.append("Q at -165 gave %s" % turn.call())
+	editor.set_angle(15.0)
+	await _tap_key(KEY_Q)
+	if part.call().has("rotation") or part.call()["pos"] != [0.0, -400.0]:
+		failures.append("turned back to level: %s" % [part.call()])
+	# The kill floor and a spawn do not turn.
+	editor.select_at(Vector2(0, 900))
+	if editor.rotate_selected(15.0) or editor.rotate_handle_point() != Vector2.ZERO:
+		failures.append("the kill floor turns")
+	await _done_editor_1400(editor)
+	CustomStages1047.dir_override = ""
+	_scenario_completed = true
+	return failures
+
+## Types `text` into the settings card's angle field with real key events.
+func _type_1400(edit: LineEdit, text: String) -> void:
+	edit.grab_focus()
+	edit.edit()
+	edit.select_all()
+	for ch: String in text:
+		var ev := InputEventKey.new()
+		ev.pressed = true
+		ev.unicode = ch.unicode_at(0)
+		ev.keycode = OS.find_keycode_from_string(ch)
+		Input.parse_input_event(ev)
+		Input.flush_buffered_events()
+		await process_frame
+
+## The exact angle field: Enter and focus loss commit, Esc cancels, the wheel
+## leaves it alone, focus is let go afterwards, and editor keys pressed while
+## typing never reach the canvas. The card shows for a part with no settings too.
+func _scenario_stage_editor_angle_field_1400() -> Array[String]:
+	var failures: Array[String] = []
+	_put_away_notice_1398()
+	_stage_editor_reset_1047()
+	_stages_dir_1047()
+	var editor: Node = await _editor_on_1400(_turned_stage_1400("Typed", 0.0))
+	for i in 3:
+		await process_frame
+	var turn := func() -> float: return float(editor.working_def()["parts"][1].get("rotation", 0.0))
+	var edit: LineEdit = editor.find_child("Angle", true, false) as LineEdit
+	if edit == null or editor.settings_panel() == null:
+		failures.append("the platform's card has no angle field")
+		return failures
+	if edit.text != "0":
+		failures.append("the field of a level part shows '%s'" % edit.text)
+	var depth: int = editor.undo_depth()
+	await _type_1400(edit, "37.5")
+	if turn.call() != 0.0:
+		failures.append("typing turned the part before Enter")
+	await _tap_key(KEY_ENTER)
+	if turn.call() != 37.5 or editor.undo_depth() != depth + 1 or edit.text != "37.5":
+		failures.append("Enter gave %s, field '%s', %d steps" % [turn.call(), edit.text, editor.undo_depth() - depth])
+	if edit.has_focus():
+		failures.append("the field kept the focus after Enter")
+	# Esc cancels and lets go.
+	await _type_1400(edit, "90")
+	await _tap_key(KEY_ESCAPE)
+	if turn.call() != 37.5 or edit.text != "37.5" or edit.has_focus():
+		failures.append("Esc: turned %s, field '%s', focus %s" % [turn.call(), edit.text, edit.has_focus()])
+	# Editor keys stay in the field: nothing is deleted, turned, switched or saved.
+	var before: Dictionary = editor.working_def()
+	var key: String = editor.saved_key()
+	await _type_1400(edit, "1")
+	for code: Key in [KEY_Q, KEY_E, KEY_O, KEY_V, KEY_P, KEY_S, KEY_DELETE, KEY_BACKSPACE, KEY_HOME]:
+		await _tap_key(code)
+	var save := InputEventKey.new()
+	save.pressed = true
+	save.keycode = KEY_S
+	save.ctrl_pressed = true
+	Input.parse_input_event(save)
+	Input.flush_buffered_events()
+	await process_frame
+	if editor.working_def() != before or editor.current_tool() != "select" or editor.saved_key() != key or editor.message_text().begins_with("Saved"):
+		failures.append("keys typed in the field reached the canvas: %s, tool %s, '%s'" % [editor.working_def()["parts"][1], editor.current_tool(), editor.message_text()])
+	await _tap_key(KEY_ESCAPE)
+	# Clicking the canvas (focus loss) commits, on the part that was typed about.
+	await _type_1400(edit, "-20")
+	var empty := Vector2(600, 300)
+	_editor_motion_1398(empty, false)
+	_editor_button_1398(empty, MOUSE_BUTTON_LEFT, true)
+	_editor_button_1398(empty, MOUSE_BUTTON_LEFT, false)
+	await process_frame
+	if turn.call() != -20.0:
+		failures.append("clicking away did not commit: %s" % turn.call())
+	editor.select_at(Vector2(0, -400))
+	await process_frame
+	edit = editor.find_child("Angle", true, false) as LineEdit
+	# The wheel over the field changes neither the angle nor the zoom.
+	var zoom: float = editor.view()["zoom"]
+	var at: Vector2 = edit.get_global_rect().get_center()
+	for wheel: MouseButton in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
+		_editor_motion_1398(at, false)
+		_editor_button_1398(at, wheel, true)
+		_editor_button_1398(at, wheel, false)
+		await process_frame
+	if turn.call() != -20.0 or editor.view()["zoom"] != zoom or edit.text != "-20":
+		failures.append("the wheel over the field: %s, zoom %s" % [turn.call(), editor.view()["zoom"]])
+	# Not a number: put back. Past a full turn: wrapped, and shown as wrapped.
+	await _type_1400(edit, "abc")
+	await _tap_key(KEY_ENTER)
+	if turn.call() != -20.0 or edit.text != "-20":
+		failures.append("'abc' gave %s, field '%s'" % [turn.call(), edit.text])
+	await _type_1400(edit, "270")
+	await _tap_key(KEY_ENTER)
+	if turn.call() != -90.0 or edit.text != "-90":
+		failures.append("270 gave %s, field '%s'" % [turn.call(), edit.text])
+	await _type_1400(edit, "0")
+	await _tap_key(KEY_ENTER)
+	if editor.working_def()["parts"][1].has("rotation"):
+		failures.append("0 kept the rotation key: %s" % [editor.working_def()["parts"][1]])
+	await _done_editor_1400(editor)
+	CustomStages1047.dir_override = ""
+	_scenario_completed = true
+	return failures
+
+## A turned part's handles work in its own frame: the opposite edge or corner
+## stays put, and a step that would leave the bounds is not applied.
+func _scenario_stage_editor_resizes_a_turned_part_1400() -> Array[String]:
+	var failures: Array[String] = []
+	_stage_editor_reset_1047()
+	_stages_dir_1047()
+	for turn: float in [30.0, 90.0, -135.0, 180.0]:
+		var editor: Node = await _editor_on_1400(_turned_stage_1400("Size", turn))
+		var centre := Vector2(0, -400)
+		var at := func(x: float, y: float) -> Vector2: return centre + Vector2(x, y).rotated(deg_to_rad(turn))
+		var box := func() -> Transform2D:
+			var part: Dictionary = editor.working_def()["parts"][1]
+			return Transform2D(deg_to_rad(float(part.get("rotation", 0.0))), Vector2(part["pos"][0], part["pos"][1]))
+		var size := func() -> Vector2: return Vector2(editor.working_def()["parts"][1]["size"][0], editor.working_def()["parts"][1]["size"][1])
+		var depth: int = editor.undo_depth()
+		# The right edge out by 80 (the pointer drifting across the part changes nothing).
+		editor.world_press(editor.handle_point(3))
+		editor.world_drag(at.call(281.0, 30.0))
+		editor.world_release(at.call(281.0, 30.0))
+		var left: Vector2 = box.call() * Vector2(-size.call().x * 0.5, 0)
+		if size.call() != Vector2(480, 24) or left.distance_to(at.call(-200.0, 0.0)) > 0.02 or editor.undo_depth() != depth + 1:
+			failures.append("turned %s, right edge: size %s, left edge at %s (wanted %s)" % [turn, size.call(), left, at.call(-200.0, 0.0)])
+		editor.undo()
+		# The top-left corner: the bottom-right one stays.
+		editor.world_press(editor.handle_point(0))
+		editor.world_drag(at.call(-240.0, -36.0))
+		editor.world_release(at.call(-240.0, -36.0))
+		var corner: Vector2 = box.call() * (size.call() * 0.5)
+		if size.call() != Vector2(440, 48) or corner.distance_to(at.call(200.0, 12.0)) > 0.02:
+			failures.append("turned %s, top left: size %s, bottom right at %s (wanted %s)" % [turn, size.call(), corner, at.call(200.0, 12.0)])
+		editor.undo()
+		# Crushed past the other edge: the minimum side.
+		editor.world_press(editor.handle_point(3))
+		editor.world_drag(at.call(-600.0, 0.0))
+		editor.world_release(at.call(-600.0, 0.0))
+		if size.call() != Vector2(8, 24):
+			failures.append("turned %s: crushed to %s" % [turn, size.call()])
+		await _done_editor_1400(editor)
+	# Near the right bound, a step past it is not applied; the fixed edge never moves.
+	var editor: Node = await _editor_on_1400(_turned_stage_1400("Edge", 180.0, false, [3700.0, -400.0]))
+	# Turned 180, its "left" handle (7) is the one on the right.
+	editor.world_press(editor.handle_point(7))
+	editor.world_drag(Vector2(3948, -400))
+	editor.world_drag(Vector2(4100, -400))
+	editor.world_release(Vector2(4100, -400))
+	var part: Dictionary = editor.working_def()["parts"][1]
+	if part["size"] != [448.0, 24.0] or absf(part["pos"][0] - 3724.0) > 0.02 or not bool(StageDef1049.validate(editor.working_def())["ok"]):
+		failures.append("a step past the bounds left %s" % [part])
+	await _done_editor_1400(editor)
+	CustomStages1047.dir_override = ""
+	_scenario_completed = true
+	return failures
+
+## Turning near the bounds moves the part in so its corners stay inside (and
+## turning back within the same drag puts it where it was); picking, the drawn
+## corners and the handles follow the angle.
+func _scenario_stage_editor_turn_stays_in_bounds_and_picks_turned_1400() -> Array[String]:
+	var failures: Array[String] = []
+	_stage_editor_reset_1047()
+	_stages_dir_1047()
+	var editor: Node = await _editor_on_1400(_turned_stage_1400("Corner", 0.0, false, [3800.0, 2988.0]))
+	var part := func() -> Dictionary: return editor.working_def()["parts"][1]
+	var centre := Vector2(3800, 2988)
+	var knob: Vector2 = editor.rotate_handle_point()
+	editor.world_press(knob)
+	editor.world_drag(centre + (knob - centre).rotated(deg_to_rad(90.0)))
+	var turned: Dictionary = part.call()
+	if turned["pos"] != [3800.0, 2800.0] or turned.get("rotation") != 90.0 or not bool(StageDef1049.validate(editor.working_def())["ok"]):
+		failures.append("turned on end by the bound: %s" % [turned])
+	editor.world_drag(knob)
+	editor.world_release(knob)
+	if part.call()["pos"] != [3800.0, 2988.0] or part.call().has("rotation"):
+		failures.append("turning back left %s" % [part.call()])
+	editor.set_angle(45.0)
+	var checked: Dictionary = StageDef1049.validate(editor.working_def())
+	if not bool(checked["ok"]) or part.call()["pos"][1] >= 2988.0:
+		failures.append("45 degrees by the bound: %s (%s)" % [part.call(), checked["reason"]])
+	await _done_editor_1400(editor)
+	editor = await _editor_on_1400(_turned_stage_1400("Picked", 45.0))
+	centre = Vector2(0, -400)
+	var along := Vector2.RIGHT.rotated(deg_to_rad(45.0))
+	if editor.item_at(centre + along * 180.0) != {"kind": "part", "index": 1} or editor.item_at(centre + Vector2(180, 0)) == {"kind": "part", "index": 1}:
+		failures.append("the turned platform is not picked along its angle")
+	var corners: PackedVector2Array = editor.drawn_part(1)["corners"]
+	if corners[1].distance_to(centre + Vector2(200, -12).rotated(deg_to_rad(45.0))) > 0.02:
+		failures.append("the outline's corner is at %s" % corners[1])
+	for h: int in 8:
+		var local: Vector2 = [Vector2(-200, -12), Vector2(0, -12), Vector2(200, -12), Vector2(200, 0), Vector2(200, 12), Vector2(0, 12), Vector2(-200, 12), Vector2(-200, 0)][h]
+		var want: Vector2 = centre + local.rotated(deg_to_rad(45.0))
+		if editor.handle_point(h).distance_to(want) > 0.02 or editor.handle_at(want) != h:
+			failures.append("handle %d is at %s (hit %d), wanted %s" % [h, editor.handle_point(h), editor.handle_at(want), want])
+	var above: Vector2 = editor.rotate_handle_point() - centre
+	if absf(rad_to_deg(Vector2.UP.angle_to(above)) - 45.0) > 0.01:
+		failures.append("the turn handle does not follow the angle: %s" % above)
+	await _done_editor_1400(editor)
+	CustomStages1047.dir_override = ""
+	_scenario_completed = true
+	return failures
+
+## A turn that would make a one-way platform too steep is refused with a message,
+## as is switching one-way on for a steep one; nothing else changes.
+func _scenario_stage_editor_refuses_a_steep_one_way_1400() -> Array[String]:
+	var failures: Array[String] = []
+	_put_away_notice_1398()
+	_stage_editor_reset_1047()
+	_stages_dir_1047()
+	var editor: Node = await _editor_on_1400(_turned_stage_1400("Ledge", 30.0, true))
+	await process_frame
+	var want: String = TranslationServer.translate("STAGE_EDITOR_ONE_WAY_TOO_STEEP")
+	if want == "STAGE_EDITOR_ONE_WAY_TOO_STEEP":
+		failures.append("the refusal has no translation")
+	else:
+		want = want % 45
+	var part := func() -> Dictionary: return editor.working_def()["parts"][1]
+	await _tap_key(KEY_E)
+	if part.call()["rotation"] != 45.0 or editor.message_text() == want:
+		failures.append("45 degrees was not allowed: %s '%s'" % [part.call(), editor.message_text()])
+	var before: Dictionary = editor.working_def()
+	var depth: int = editor.undo_depth()
+	await _tap_key(KEY_E)
+	if editor.working_def() != before or editor.undo_depth() != depth or editor.message_text() != want:
+		failures.append("E past the limit: %s, '%s'" % [part.call(), editor.message_text()])
+	if editor.set_angle(-90.0) or editor.working_def() != before:
+		failures.append("the angle field took -90: %s" % [part.call()])
+	# A drag stops at the last allowed step, and says why.
+	var centre := Vector2(0, -400)
+	var knob: Vector2 = editor.rotate_handle_point()
+	editor.world_press(knob)
+	editor.world_drag(centre + (knob - centre).rotated(deg_to_rad(60.0)))
+	editor.world_release(centre + (knob - centre).rotated(deg_to_rad(60.0)))
+	if editor.working_def() != before or editor.undo_depth() != depth or editor.message_text() != want:
+		failures.append("a drag past the limit: %s, '%s'" % [part.call(), editor.message_text()])
+	# A steep platform cannot be made one-way, by key or switch.
+	editor.toggle_one_way()
+	editor.set_angle(90.0)
+	before = editor.working_def()
+	depth = editor.undo_depth()
+	await _tap_key(KEY_O)
+	if editor.working_def() != before or editor.undo_depth() != depth or editor.message_text() != want:
+		failures.append("O on a steep platform: %s, '%s'" % [part.call(), editor.message_text()])
+	var check: CheckButton = editor.find_child("Param_one_way", true, false) as CheckButton
+	check.button_pressed = true
+	if editor.working_def() != before or check.button_pressed or editor.message_text() != want:
+		failures.append("the switch on a steep platform: %s, pressed %s" % [part.call(), check.button_pressed])
+	# A bounce pad has no such limit.
+	editor.pick_part("BouncePad")
+	_editor_click_1398(editor, Vector2(0, -800))
+	if not editor.set_angle(180.0):
+		failures.append("a bounce pad was refused 180 degrees")
+	await _done_editor_1400(editor)
+	CustomStages1047.dir_override = ""
+	_scenario_completed = true
+	return failures
+
+## A turned platform keeps its angle and corners through save, reopen, test play
+## (and back), and on an Online client.
+func _scenario_stage_turned_platform_round_trips_to_play_and_online_1400() -> Array[String]:
+	var failures: Array[String] = []
+	_stage_editor_reset_1047()
+	_stages_dir_1047()
+	var editor: Node = await _stage_editor_1047()
+	editor.set_stage_name("Slope")
+	editor.pick_part("Platform")
+	_editor_click_1398(editor, Vector2(0, -304))
+	editor.set_angle(37.0)
+	var index: int = 2
+	var corners: PackedVector2Array = editor.drawn_part(index)["corners"]
+	var saved: Dictionary = editor.save_stage()
+	if not bool(saved["ok"]):
+		failures.append("not saved: %s" % saved["reason"])
+		return failures
+	editor.new_stage()
+	editor.open_key(saved["key"])
+	editor.select_at(Vector2(0, -304))
+	if editor.working_def()["parts"][index].get("rotation") != 37.0 or editor.drawn_part(index)["corners"] != corners:
+		failures.append("reopened as %s" % [editor.working_def()["parts"][index]])
+	StageTestPlayEd1047.change_scene = func(_path: String) -> void: pass
+	var reason: String = editor.test_play()
+	var played: Dictionary = StageTestPlayEd1047.def.duplicate(true)
+	await _done_editor_1400(editor)
+	editor = await _stage_editor_1047() # takes back the state test play kept
+	if reason != "" or editor.selection() != {"kind": "part", "index": index} or editor.drawn_part(index)["corners"] != corners:
+		failures.append("after the test round: '%s', %s" % [reason, editor.selection()])
+	await _done_editor_1400(editor)
+	_stage_editor_reset_1047()
+	CustomStages1047.dir_override = ""
+	var rig: Dictionary = {"nodes": [], "relay": null}
+	var custom_id: int = RemoteClientScript241.stage_paths().size()
+	var client: Node = await _rc_client_241(rig, "ws://127.0.0.1:1")
+	client._on_host_text(JSON.stringify({"t": "stage_def", "id": custom_id, "def": played}))
+	_pf_feed_976(client, _rc_world_241(custom_id, 1))
+	await process_frame
+	var found: bool = false
+	for node: Node in client.find_children("Part%d" % index, "StaticBody2D", true, false):
+		var copy := node as Node2D
+		var half: Vector2 = (copy.get("size") as Vector2) * 0.5
+		found = true
+		if not is_equal_approx(copy.rotation, deg_to_rad(37.0)) or (copy.transform * half).distance_to(corners[2]) > 0.02:
+			failures.append("the client's platform is turned %s, corner %s, wanted %s" % [rad_to_deg(copy.rotation), copy.transform * half, corners[2]])
+	if not found:
+		failures.append("the client built no turned platform")
+	await _rc_close_241(rig)
+	_scenario_completed = true
+	return failures
+
+## At the one-way limit, either way, a fighter standing under the platform vaults
+## up through it and is still on top two seconds later.
+func _scenario_stage_one_way_tilt_limit_is_vaulted_and_stood_on_1400() -> Array[String]:
+	var failures: Array[String] = []
+	for turn: float in [StageDef1049.MAX_ONE_WAY_TILT, -StageDef1049.MAX_ONE_WAY_TILT]:
+		var stage := Node2D.new()
+		get_root().add_child(stage)
+		var floor_part: Node2D = (load("res://scenes/parts/Platform.tscn") as PackedScene).instantiate() as Node2D
+		floor_part.set("size", Vector2(1600, 40))
+		floor_part.position = Vector2(0, 170)
+		stage.add_child(floor_part)
+		var ledge: Node2D = (load("res://scenes/parts/Platform.tscn") as PackedScene).instantiate() as Node2D
+		ledge.set("size", Vector2(320, 16))
+		ledge.set("one_way", true)
+		ledge.rotation = deg_to_rad(turn)
+		stage.add_child(ledge)
+		var normal: Vector2 = Vector2.UP.rotated(ledge.rotation)
+		var player: RigidBody2D = _spawn_player(stage, Vector2(0, 120))
+		player.set_input_vector(Vector2(0.0, 0.2))
+		await _await_ticks(60)
+		# How far above the ledge's top face the body rests (negative: under it).
+		var over := func() -> float: return player.global_position.dot(normal) - 8.0 - PLAYER_RADIUS
+		if over.call() > -40.0:
+			failures.append("turned %s: the fighter did not start under the ledge (%.0f)" % [turn, over.call()])
+		player.set_input_vector(Vector2.DOWN)
+		var landed: int = -1
+		var lowest: float = INF
+		var crossed: float = INF # where along the ledge the body went through it
+		for tick in 360:
+			await physics_frame
+			if is_inf(crossed) and over.call() > -8.0 - PLAYER_RADIUS:
+				crossed = player.global_position.dot(normal.orthogonal())
+			if landed < 0 and absf(over.call()) < 6.0 and absf(player.linear_velocity.dot(normal)) < 60.0:
+				landed = tick
+			elif landed >= 0:
+				lowest = minf(lowest, over.call())
+				if tick - landed >= 120:
+					break
+		if not absf(crossed) < 160.0 - PLAYER_RADIUS:
+			failures.append("turned %s: the fighter went round the ledge, not through it (%.0f along)" % [turn, crossed])
+		if landed < 0:
+			failures.append("turned %s: the fighter never got on top (at %s)" % [turn, player.global_position])
+		elif lowest < -8.0 or absf(over.call()) > 12.0 or absf(player.global_position.x) > 100.0:
+			failures.append("turned %s: not still on top after 2 s: %.0f px over it at %s (lowest %.0f)" % [turn, over.call(), player.global_position, lowest])
+		print("      turned %s: on top at tick %d, at %s after 2 s" % [turn, landed, player.global_position])
+		await _teardown(stage, false)
+	_scenario_completed = true
 	return failures
