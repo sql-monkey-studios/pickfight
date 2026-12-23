@@ -1,15 +1,13 @@
-utc: 2026-12-23T18:18:03Z
+utc: 2026-12-23T20:05:45Z
 machine: Intel(R) Core(TM) i7-9750H CPU @ 2.60GHz, 12 logical CPUs, macOS 15.8.3
 engine: 4.6.2.stable.official.71f334935
-load_average: (4.60595703125, 3.36328125, 3.28271484375)
-commit: a41a1370d4f6a9b0fe5845dd05d32b2b207bf190
-spike_files_dirty: ?? tools/dedicated_spike.Dockerfile
-?? tools/dedicated_spike.gd
-?? tools/dedicated_spike.py
+load_average: (4.12548828125, 3.87646484375, 3.85009765625)
+commit: bd66fa611f0f1bd92786656b49d0fea7e0eb3a81
+spike_files_dirty: 
 command: python3 -I tools/dedicated_spike.py smoke
-PASS a round starts server fps=59.8 snap_hz=59.6
-PASS client A gets snapshots and felt samples snap_hz=59.7 felt_n=12 felt_p50=99
-PASS client B gets snapshots and felt samples snap_hz=59.7 felt_n=12 felt_p50=98
+PASS a round starts server fps=60.0 snap_hz=60.0
+PASS client A gets snapshots and felt samples snap_hz=60.0 felt_n=11 felt_p50=99
+PASS client B gets snapshots and felt samples snap_hz=60.1 felt_n=11 felt_p50=99
 PASS no SCRIPT ERROR 
 PASS host role without --relay= quits before connecting exit=2 ['REFUSED relay url is not ws://127.0.0.1:<port>: ']
 PASS host role with a non-loopback --relay= quits before connecting exit=2 ['REFUSED relay url is not ws://127.0.0.1:<port>: ws://192.0.2.1:9080']

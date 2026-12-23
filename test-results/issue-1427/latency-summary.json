@@ -1,35 +1,249 @@
 {
  "meta": {
-  "utc": "2026-12-23T18:19:21Z",
+  "utc": "2026-12-23T20:35:22Z",
   "machine": "Intel(R) Core(TM) i7-9750H CPU @ 2.60GHz, 12 logical CPUs, macOS 15.8.3",
   "engine": "4.6.2.stable.official.71f334935",
   "load_average": [
-   5.6123046875,
-   3.865234375,
-   3.470703125
+   7.02197265625,
+   12.19140625,
+   10.982421875
   ],
-  "commit": "0e96d1106e93ecdf598c091d21535f144dd6d7fd",
+  "commit": "bd66fa611f0f1bd92786656b49d0fea7e0eb3a81",
   "spike_files_dirty": "",
-  "command": "python3 -I tools/dedicated_spike.py latency --secs=40"
+  "command": "python3 -I tools/dedicated_spike.py latency --secs=40, plus two repeats"
  },
  "sample_sec": 40,
+ "note": "Runs in latency/excluded-loaded/ met a load burst (1-min load up to 73) and are left out: M1/A run 4, M1/B run 4 and its retry.",
  "cells": [
   {
    "case": "check",
    "topology": "B",
-   "runs": 1,
+   "runs": 2,
    "discarded": 0,
    "unreliable": false,
    "joiners": {
     "p50": 199,
     "per_run_p50": [
+     199,
      199
     ],
-    "n": 98,
-    "over700_pct": 10.2,
+    "n": 194,
+    "over700_pct": 8.2,
     "gap_p95": 17.0
    },
-   "lag": "lag: host_fps=60 host_frame_max=17 host_leg=52 relay_stall=6 | slot 0 ping=117 felt=282 fps=60 snapshot_gap=18 quiet=483 | slot 1 ping=117 felt=306 fps=60 snapshot_gap=17 quiet=483"
+   "lag": "lag: host_fps=60 host_frame_max=19 host_leg=53 relay_stall=5 | slot 0 ping=117 felt=320 fps=60 snapshot_gap=33 quiet=500 | slot 1 ping=117 felt=287 fps=60 snapshot_gap=33 quiet=500"
+  },
+  {
+   "case": "M1",
+   "topology": "A",
+   "runs": 4,
+   "discarded": 0,
+   "unreliable": false,
+   "creator": {
+    "p50": 33,
+    "per_run_p50": [
+     34,
+     33,
+     33,
+     33
+    ],
+    "n": 163,
+    "over700_pct": 12.3,
+    "gap_p95": null
+   },
+   "joiners": {
+    "p50": 198,
+    "per_run_p50": [
+     199,
+     198,
+     198,
+     198
+    ],
+    "n": 364,
+    "over700_pct": 8.5,
+    "gap_p95": 17.0
+   },
+   "lag": "lag: host_fps=60 host_frame_max=98 host_leg=67 relay_stall=26 | slot 1 ping=120 felt=252 fps=60 snapshot_gap=83 quiet=447 | slot 2 ping=117 felt=304 fps=60 snapshot_gap=87 quiet=450"
+  },
+  {
+   "case": "M1",
+   "topology": "B",
+   "runs": 4,
+   "discarded": 0,
+   "unreliable": false,
+   "creator": {
+    "p50": 148,
+    "per_run_p50": [
+     148,
+     148,
+     148,
+     132
+    ],
+    "n": 154,
+    "over700_pct": 5.2,
+    "gap_p95": 17.0
+   },
+   "joiners": {
+    "p50": 149,
+    "per_run_p50": [
+     164,
+     149,
+     148,
+     148
+    ],
+    "n": 360,
+    "over700_pct": 5.3,
+    "gap_p95": 17.0
+   },
+   "lag": "lag: host_fps=60 host_frame_max=18 host_leg=4 relay_stall=5 | slot 0 ping=66 felt=211 fps=60 snapshot_gap=17 quiet=667 | slot 1 ping=66 felt=201 fps=60 snapshot_gap=17 quiet=667 | slot 2 ping=66 felt=199 fps=59 snapshot_gap=17 quiet=667"
+  },
+  {
+   "case": "M1",
+   "topology": "C",
+   "runs": 2,
+   "discarded": 0,
+   "unreliable": false,
+   "creator": {
+    "p50": 182,
+    "per_run_p50": [
+     182,
+     182
+    ],
+    "n": 91,
+    "over700_pct": 4.4,
+    "gap_p95": 17.0
+   },
+   "joiners": {
+    "p50": 165,
+    "per_run_p50": [
+     165,
+     165
+    ],
+    "n": 156,
+    "over700_pct": 8.3,
+    "gap_p95": 17.0
+   },
+   "lag": "lag: host_fps=60 host_frame_max=25 host_leg=17 relay_stall=23 | slot 0 ping=83 felt=237 fps=60 snapshot_gap=31 quiet=750 | slot 1 ping=83 felt=249 fps=60 snapshot_gap=19 quiet=750 | slot 2 ping=83 felt=293 fps=60 snapshot_gap=27 quiet=617"
+  },
+  {
+   "case": "M2",
+   "topology": "A",
+   "runs": 4,
+   "discarded": 0,
+   "unreliable": false,
+   "creator": {
+    "p50": 50,
+    "per_run_p50": [
+     50,
+     50,
+     50,
+     50
+    ],
+    "n": 160,
+    "over700_pct": 8.8,
+    "gap_p95": null
+   },
+   "joiners": {
+    "p50": 265,
+    "per_run_p50": [
+     265,
+     265,
+     248,
+     264
+    ],
+    "n": 359,
+    "over700_pct": 4.7,
+    "gap_p95": 50.0
+   },
+   "lag": "lag: host_fps=20 host_frame_max=50 host_leg=54 relay_stall=5 | slot 1 ping=106 felt=319 fps=60 snapshot_gap=67 quiet=444 | slot 2 ping=150 felt=326 fps=60 snapshot_gap=67 quiet=400"
+  },
+  {
+   "case": "M2",
+   "topology": "B",
+   "runs": 4,
+   "discarded": 0,
+   "unreliable": false,
+   "creator": {
+    "p50": 198,
+    "per_run_p50": [
+     199,
+     198,
+     181,
+     198
+    ],
+    "n": 203,
+    "over700_pct": 6.9,
+    "gap_p95": 50.0
+   },
+   "joiners": {
+    "p50": 149,
+    "per_run_p50": [
+     149,
+     148,
+     149,
+     148
+    ],
+    "n": 338,
+    "over700_pct": 8.6,
+    "gap_p95": 17.0
+   },
+   "lag": "lag: host_fps=60 host_frame_max=22 host_leg=4 relay_stall=5 | slot 0 ping=66 felt=233 fps=61 snapshot_gap=17 quiet=634 | slot 1 ping=66 felt=248 fps=60 snapshot_gap=33 quiet=634 | slot 2 ping=83 felt=240 fps=20 snapshot_gap=50 quiet=584"
+  },
+  {
+   "case": "M3",
+   "topology": "A",
+   "runs": 2,
+   "discarded": 0,
+   "unreliable": false,
+   "creator": {
+    "p50": 33,
+    "per_run_p50": [
+     33,
+     33
+    ],
+    "n": 83,
+    "over700_pct": 9.6,
+    "gap_p95": null
+   },
+   "joiners": {
+    "p50": 199,
+    "per_run_p50": [
+     199,
+     199
+    ],
+    "n": 189,
+    "over700_pct": 9.0,
+    "gap_p95": 17.0
+   },
+   "lag": "lag: host_fps=60 host_frame_max=24 host_leg=54 relay_stall=7 | slot 1 ping=233 felt=305 fps=60 snapshot_gap=167 quiet=384 | slot 2 ping=224 felt=269 fps=60 snapshot_gap=167 quiet=393"
+  },
+  {
+   "case": "M3",
+   "topology": "B",
+   "runs": 2,
+   "discarded": 0,
+   "unreliable": false,
+   "creator": {
+    "p50": 149,
+    "per_run_p50": [
+     149,
+     149
+    ],
+    "n": 72,
+    "over700_pct": 5.6,
+    "gap_p95": 17.0
+   },
+   "joiners": {
+    "p50": 149,
+    "per_run_p50": [
+     149,
+     148
+    ],
+    "n": 198,
+    "over700_pct": 3.0,
+    "gap_p95": 17.0
+   },
+   "lag": "lag: host_fps=60 host_frame_max=18 host_leg=17 relay_stall=5 | slot 0 ping=66 felt=207 fps=60 snapshot_gap=33 quiet=716 | slot 1 ping=67 felt=264 fps=60 snapshot_gap=167 quiet=716 | slot 2 ping=67 felt=189 fps=60 snapshot_gap=18 quiet=716"
   }
  ]
 }
