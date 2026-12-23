@@ -4,7 +4,7 @@ app = "pickfight-relay"
 primary_region = "iad"
 
 [build]
-  # Deploy from the repository root: the Dockerfile copies the whole repo (docs/deploy.md).
+  # Deploy from the repository root: the Dockerfile copies files from relay/ (docs/deploy.md).
   dockerfile = "Dockerfile"
 
 [http_service]
@@ -26,6 +26,10 @@ primary_region = "iad"
 
 [env]
   PICKFIGHT_STATS_PATH = "/data/match_stats.jsonl"
+
+# No Fly health check: the relay speaks only WebSocket, so an HTTP check cannot
+# pass, and a TCP check passes even when the relay is stuck, because the kernel
+# accepts the connection. relay-deploy.yml asks for real room codes instead (#1428).
 
 [[vm]]
   size = "shared-cpu-1x"
