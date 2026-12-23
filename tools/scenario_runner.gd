@@ -33847,6 +33847,8 @@ func _scenario_night_roll_respects_forced_and_disabled() -> Array[String]:
 	var failures: Array[String] = []
 	var rm := Node.new()
 	rm.set_script(RoundManagerType)
+	if not is_equal_approx(rm.night_chance, 0.18):
+		failures.append("the night chance is %s, wanted 0.18" % rm.night_chance)
 	rm.forced_night = 1
 	if not rm._roll_night():
 		failures.append("forced_night 1 did not give night")

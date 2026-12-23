@@ -46,7 +46,7 @@ Everyone starts with the pickaxe. Everything else is picked up on the stage:
 Each weapon moves differently, not just hits differently. The stage decides which weapons turn up most often.
 
 [h2]27 stages that fight back[/h2]
-Moving and rotating platforms, crumbling ledges, bounce pads, wind zones and fans, falling rocks, breakable walls, spikes, saws, and rising lava that ends stalling. Every stage supports 8 players, and about one round in five plays at night.
+Moving and rotating platforms, crumbling ledges, bounce pads, wind zones and fans, falling rocks, breakable walls, spikes, saws, and rising lava that ends stalling. Every stage supports 8 players, and about 18% of rounds play at night.
 
 [h2]Modes and mayhem[/h2]
 [list]

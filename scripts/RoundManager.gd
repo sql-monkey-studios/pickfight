@@ -694,7 +694,7 @@ func change_stage_mid_round() -> void:
 # `forced_night` (-1 roll, 0 never, 1 always) overrides it.
 
 ## Chance, 0..1, that a round's stage is the night variant.
-@export_range(0.0, 1.0) var night_chance: float = 0.2
+@export_range(0.0, 1.0) var night_chance: float = 0.18
 ## -1 roll as usual, 0 never night, 1 always night.
 @export var forced_night: int = -1
 var _night_rng: RandomNumberGenerator
