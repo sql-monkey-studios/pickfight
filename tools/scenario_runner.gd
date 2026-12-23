@@ -32240,16 +32240,21 @@ func _scenario_online_lag_split_names_host_relay_network_1396() -> Array[String]
 	# The time a player spent away is not a gap in their link.
 	client.leave()
 	await _wait_for_239(func() -> bool: return false, 1500)
+	# The new seat's first pong carries no gap yet, so the number comes with a
+	# later one. Wait for it, not a fixed time: CI once had none after 800 ms. A
+	# ping a second makes it late on every machine.
+	server.ping_interval_msec = 1000
 	if not await _rc_joined_241(rig, client, failures):
 		await _rc_close_241(rig)
 		return failures
-	await _wait_for_239(func() -> bool: return false, 800) # a few pongs
+	await _wait_for_239(func() -> bool: return int(server.slot_client_lag(client.slot)["gap"]) >= 0, 8000)
 	var back: String = server.lag_log_line() # the worst gap the new seat ever reported
 	var after: RegExMatch = RegEx.create_from_string("snapshot_gap=(-?\\d+)").search(back)
 	if after == null or int(after.get_string(1)) < 0:
 		failures.append("no snapshot gap arrived after a rejoin ('%s')" % back)
 	elif int(after.get_string(1)) >= 1000:
 		failures.append("1.5 s away and back reported as a %s ms hole in the snapshots" % after.get_string(1))
+	server.ping_interval_msec = 200
 	# An older client sends neither number, and junk is never believed.
 	var remote: WebSocketPeer = await _online_remote_239(rig, "old-build-1396")
 	var seat: Dictionary = await _online_wait_239(rig, remote, "slot")
