@@ -1429,6 +1429,8 @@ const SCENARIO_NAMES: PackedStringArray = [
 	"exit_tree_flushes_telemetry_1271",
 	"kind_switch_flushes_joins_1271",
 	"relay_lobby_records_have_their_own_rate_limit_1271",
+	"relay_text_frames_have_their_own_limit_1419",
+	"remote_seat_full_of_input_still_takes_a_press_1419",
 	"umbrella_canopy_is_larger_and_tuned_the_same_1276",
 	"grapple_lethal_hit_does_not_latch_1277",
 	"ground_push_launches_higher_for_every_weapon_1278",
@@ -4771,6 +4773,10 @@ func _run_scenario(name: String) -> Array[String]:
 			return await _scenario_kind_switch_flushes_joins_1271()
 		"relay_lobby_records_have_their_own_rate_limit_1271":
 			return await _scenario_relay_lobby_records_have_their_own_rate_limit_1271()
+		"relay_text_frames_have_their_own_limit_1419":
+			return await _scenario_relay_text_frames_have_their_own_limit_1419()
+		"remote_seat_full_of_input_still_takes_a_press_1419":
+			return _scenario_remote_seat_full_of_input_still_takes_a_press_1419()
 		"umbrella_canopy_is_larger_and_tuned_the_same_1276":
 			return await _scenario_umbrella_canopy_is_larger_and_tuned_the_same_1276()
 		"grapple_lethal_hit_does_not_latch_1277":
@@ -72462,4 +72468,85 @@ func _scenario_dev_call_record_without_the_addon_1412() -> Array[String]:
 	dev.queue_free()
 	stub.queue_free()
 	await _teardown(built["main"])
+	return failures
+## Issue #1419: a client's button presses (KIND_TEXT) have their own relay
+## limit, so a burst of queued movement input cannot use it up. A text flood is
+## still cut to its own bucket and does not take from the movement one.
+func _scenario_relay_text_frames_have_their_own_limit_1419() -> Array[String]:
+	var failures: Array[String] = []
+	var relay_script: GDScript = load("res://relay/Relay.gd")
+	var consts: Dictionary = relay_script.get_script_constant_map()
+	var kind_input: int = preload("res://scripts/RelayLink.gd").KIND_INPUT
+	var kind_text: int = preload("res://scripts/RelayLink.gd").KIND_TEXT
+	if consts.get("KIND_TEXT") != kind_text:
+		failures.append("the relay's KIND_TEXT is %s, RelayLink's is %d" % [consts.get("KIND_TEXT"), kind_text])
+	var room: Dictionary = await _relay_room(1, failures)
+	if room.is_empty():
+		return failures
+	var clients: Array = room["clients"]
+	var host: WebSocketPeer = room["host"]
+	var client: WebSocketPeer = room["peers"][0]
+	# Back to back, the press last: nothing refills the movement bucket between.
+	for i in 300:
+		client.send(PackedByteArray([kind_input, i % 256]))
+	client.send(PackedByteArray([kind_text, 7]))
+	var got: Array = await _relay1419_collect(host, clients)
+	if not got.has(PackedByteArray([1, kind_text, 7])):
+		failures.append("a press behind 300 movement frames never reached the host")
+	# A flood of presses is cut to its own ceiling.
+	var burst: float = float(consts.get("CLIENT_TEXT_FRAME_BURST", 0.0))
+	var rate: float = float(consts.get("CLIENT_TEXT_FRAMES_PER_SEC", 0.0))
+	await _relay1419_collect(host, clients, 1100)
+	var started: int = Time.get_ticks_msec()
+	for i in 300:
+		client.send(PackedByteArray([kind_text, i % 256]))
+	var texts: int = 0
+	for frame: PackedByteArray in await _relay1419_collect(host, clients):
+		if frame.size() >= 2 and frame[1] == kind_text:
+			texts += 1
+	var ceiling: int = int(burst + rate * float(Time.get_ticks_msec() - started) / 1000.0) + 2
+	if burst < 1.0 or texts < int(burst) or texts > ceiling:
+		failures.append("the host got %d of 300 flooded presses, wanted %d to %d" % [texts, int(burst), ceiling])
+	# The press flood left movement alone.
+	client.send(PackedByteArray([kind_input, 9]))
+	if not (await _relay1419_collect(host, clients)).has(PackedByteArray([1, kind_input, 9])):
+		failures.append("movement was refused after a flood of presses")
+	if client.get_ready_state() != WebSocketPeer.STATE_OPEN:
+		failures.append("the flooding client lost its seat")
+	_relay_stop(room["relay"], clients)
+	_scenario_completed = true
+	return failures
+## The binary frames `host` receives over the next `msec`.
+func _relay1419_collect(host: WebSocketPeer, clients: Array, msec: int = 600) -> Array:
+	var frames: Array = []
+	var deadline: int = Time.get_ticks_msec() + msec
+	while Time.get_ticks_msec() < deadline:
+		for c: WebSocketPeer in clients:
+			c.poll()
+		while host.get_available_packet_count() > 0:
+			var pkt: PackedByteArray = host.get_packet()
+			if not host.was_string_packet():
+				frames.append(pkt)
+		await process_frame
+	return frames
+## Issue #1419: the host's seat queue keeps room for a press when it is already
+## full of queued movement, and both stay bounded.
+func _scenario_remote_seat_full_of_input_still_takes_a_press_1419() -> Array[String]:
+	var failures: Array[String] = []
+	var relay_link: GDScript = preload("res://scripts/RelayLink.gd")
+	var seat: Variant = ControllerServerScript.RemoteSeat.new()
+	for i in 200:
+		seat.push(relay_link.KIND_INPUT, PackedByteArray([i % 256]))
+	var held: int = seat.get_available_packet_count()
+	if held != 64:
+		failures.append("the seat holds %d movement frames, wanted 64" % held)
+	seat.push(relay_link.KIND_TEXT, PackedByteArray([7]))
+	if seat.get_available_packet_count() != held + 1:
+		failures.append("a press behind a full queue of movement was dropped")
+	for i in 200:
+		seat.push(relay_link.KIND_TEXT, PackedByteArray([i % 256]))
+	var total: int = seat.get_available_packet_count()
+	if total != 64 + ControllerServerScript.TEXT_FRAMES_PER_SEC:
+		failures.append("a flood of presses left %d frames queued, wanted %d" % [total, 64 + ControllerServerScript.TEXT_FRAMES_PER_SEC])
+	_scenario_completed = true
 	return failures
