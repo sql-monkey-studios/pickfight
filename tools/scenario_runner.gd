@@ -40678,6 +40678,12 @@ func _scenario_hud_score_line_names_players_1397() -> Array[String]:
 		failures.append("the score line reads '%s', expected '%s'" % [line, want])
 	if rect.position.x > 20.0 or rect.end.x > 640.0 or rect.end.y > 300.0:
 		failures.append("eight long names spread the score line out of the top left: %s" % rect)
+	# A name that arrives after its seat was claimed (a late joiner, a rename)
+	# shows without waiting for a score to change.
+	phones[1].send_text(JSON.stringify({"t": "name", "v": "Bea"}))
+	await _poll_phones(phones, 5)
+	if not score.text.replace("\n", "  ").begins_with("Alice: 0  Bea: 0  "):
+		failures.append("a name sent mid-round never reached the score line: '%s'" % score.text)
 	await _close_phones(phones)
 	await _teardown(main)
 	return failures

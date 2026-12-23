@@ -316,6 +316,7 @@ func _process(_delta: float) -> void:
 	_tick_name_tags()
 	_tick_damage_bars()
 	_ping_readout_tick() # #1195
+	_tick_score_names() # #1397
 	match _state:
 		State.LOBBY, State.COUNTDOWN, State.VICTORY:
 			_tick_lobby()
@@ -1072,6 +1073,21 @@ func _slot_in_play(slot: int) -> bool:
 const SCORE_NAME_MAX_CHARS: int = 10
 const SCORE_ROW_MAX_PX: float = 608.0
 
+## The names the score line was last written with.
+var _score_names_shown: String = ""
+
+func _score_names() -> String:
+	var names: PackedStringArray = PackedStringArray()
+	for slot in _scores.size():
+		names.append(_slot_name(slot))
+	return "\n".join(names)
+
+## A name can arrive after its seat is claimed (a phone's name frame, a gamepad
+## or the host PC seat), so the line is rewritten when one changes.
+func _tick_score_names() -> void:
+	if _score_names() != _score_names_shown:
+		_update_score_label()
+
 ## One player's part of the score line: "Name: 2", or "P3: 2" with no name.
 func _score_entry(slot: int) -> String:
 	var shown: String = _slot_name(slot)
@@ -1082,6 +1098,7 @@ func _score_entry(slot: int) -> String:
 	return tr("SCORE_TEAM") % [shown, _scores[slot]] # "%s: %d"
 
 func _update_score_label() -> void:
+	_score_names_shown = _score_names()
 	var label: Label = get_node_or_null(score_label_path) as Label
 	if label == null:
 		return
