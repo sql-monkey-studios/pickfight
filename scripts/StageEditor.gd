@@ -19,6 +19,11 @@ extends Node2D
 ## spawn point), with a capacity meter; the card beside a selected part holds
 ## its settings, built from the catalogue's param specs.
 ##
+## Weapon spawns (#1402), drawn as crates, are the palette's other marker: picked,
+## placed, moved and deleted like a spawn. A line in the side panel warns of one
+## inside terrain or with no ground below it, without blocking a save; the
+## panel's help is hidden while it shows.
+##
 ## Shapes (#1401): the sized presets are placed like a platform. The Terrain tab
 ## also holds two drawing tools that make a "Polygon": Polygon (G) takes a click
 ## per corner, closed by a click on the first one or Enter (Backspace or a
@@ -50,6 +55,8 @@ const UiThemeScript := preload("res://scripts/UiTheme.gd")
 const TOOL_SELECT: String = "select"
 const TOOL_PLATFORM: String = "platform"
 const TOOL_SPAWN: String = "spawn"
+## Placing weapon spawns (#1402), picked from the Markers tab.
+const TOOL_WEAPON_SPAWN: String = "weapon_spawn"
 ## Placing any picked part but a platform (`picked_part()` says which).
 const TOOL_PART: String = "part"
 ## The drawing tools (#1401), picked from the Terrain tab or by key.
@@ -61,6 +68,17 @@ const TOOLS: Array[String] = [TOOL_SELECT, TOOL_PLATFORM, TOOL_SPAWN]
 ## The palette's items that are not catalogue parts.
 const SPAWN_ITEM: String = "Spawn"
 const SPAWN_ICON: String = "res://art/stage_parts/spawn.svg"
+const WEAPON_SPAWN_ITEM: String = "WeaponSpawn"
+const WEAPON_SPAWN_ICON: String = "res://art/stage_parts/weapon_spawn.svg"
+## A weapon spawn's crate on the canvas: half its side in screen px, and its wood.
+const CRATE_HALF_PX: float = 13.0
+const CRATE_COLOR: Color = Color("c8894a")
+## Half the height of KillFloor.tscn's box: its surface is this far above its "pos".
+const KILL_SURFACE_RISE: float = 20.0
+## A weapon spawn is buried when the points this far off it on all four
+## diagonals are each inside some part: a shared edge is, a top face is not.
+const BURIED_PROBE_PX: float = 1.0
+const DIAGONALS: Array[Vector2] = [Vector2(-1, -1), Vector2(1, -1), Vector2(1, 1), Vector2(-1, 1)]
 const POLYGON_ITEM: String = "PolygonTool"
 const FREEHAND_ITEM: String = "FreehandTool"
 const FREEHAND_ICON: String = "res://art/stage_parts/freehand.svg"
@@ -135,7 +153,7 @@ var _def: Dictionary = {}
 var _key: String = ""
 var _dirty: bool = false
 var _tool: String = TOOL_SELECT
-## The selected item: "" (none), "part" or "spawn", and its index.
+## The selected item: "" (none), "part", "spawn" or "weapon_spawn", and its index.
 var _sel_kind: String = ""
 var _sel_index: int = -1
 var _undo: Array[Dictionary] = []
@@ -181,7 +199,11 @@ var _ui_root: Control
 var _name_edit: LineEdit
 var _status_label: Label
 var _counts_label: Label
+var _warning_label: Label
+## `_weapon_warnings()` of the definition as `_refresh()` last saw it.
+var _warnings: Array[String] = []
 var _message_label: Label
+var _help_label: Label
 var _tool_buttons: Dictionary = {}
 var _overlay: Control
 var _confirm_action: Callable = Callable()
@@ -237,9 +259,13 @@ func new_stage() -> void:
 	frame_stage()
 
 ## The definition's status: StageDef's reason, the name's problem, or "Ready
-## to save"; then the part and spawn counts on a second line.
+## to save"; then the part, spawn and weapon spawn counts, and any warning.
 func status_text() -> String:
-	return "%s\n%s" % [_status_line(), _counts_line()]
+	var lines := PackedStringArray([_status_line(), _counts_line()])
+	var warning: String = weapon_warning_text()
+	if warning != "":
+		lines.append(warning)
+	return "\n".join(lines)
 
 func _status_line() -> String:
 	var checked: Dictionary = StageDefScript.validate(_def)
@@ -249,8 +275,54 @@ func _status_line() -> String:
 	return problem if problem != "" else tr("STAGE_EDITOR_READY")
 
 func _counts_line() -> String:
-	return _trf("STAGE_EDITOR_COUNTS", [_parts().size(), StageDefScript.MAX_PARTS, _spawns().size(),
+	var counts: String = _trf("STAGE_EDITOR_COUNTS", [_parts().size(), StageDefScript.MAX_PARTS, _spawns().size(),
 		StageDefScript.MIN_SPAWNS, StageDefScript.MAX_SPAWNS])
+	var weapons: int = _weapon_spawns().size()
+	return "%s\n%s" % [counts, tr("STAGE_EDITOR_WEAPONS_MIDDLE") if weapons == 0 \
+			else _trf("STAGE_EDITOR_WEAPON_COUNT", [weapons, StageDefScript.MAX_WEAPON_SPAWNS])]
+
+## Why each weapon spawn deserves a warning (#1402): "inside" terrain,
+## "no_ground" (nothing solid below it above the kill floor's surface), or "".
+## Every part with an outline is terrain, one-way platforms and pads included.
+## Costly: `_refresh()` runs it once and everything else reads `_warnings`.
+func _weapon_warnings() -> Array[String]:
+	var out: Array[String] = []
+	var outlines: Array[PackedVector2Array] = []
+	var surface: float = INF
+	for part: Dictionary in _parts():
+		if part.get("type") == StageDefScript.KILL_FLOOR:
+			surface = _vec(part["pos"]).y - KILL_SURFACE_RISE
+		elif not _weapon_spawns().is_empty():
+			outlines.append(StageDefScript.world_outline(part))
+	for raw: Variant in _weapon_spawns():
+		var p: Vector2 = _vec(raw)
+		var buried: Array[bool] = [false, false, false, false]
+		var ground: bool = false
+		for outline: PackedVector2Array in outlines:
+			for c in DIAGONALS.size():
+				buried[c] = buried[c] or Geometry2D.is_point_in_polygon(p + DIAGONALS[c] * BURIED_PROBE_PX, outline)
+			for k in outline.size():
+				var a: Vector2 = outline[k]
+				var b: Vector2 = outline[(k + 1) % outline.size()]
+				if p.x >= minf(a.x, b.x) and p.x <= maxf(a.x, b.x):
+					var y: float = minf(a.y, b.y) if is_equal_approx(a.x, b.x) \
+							else lerpf(a.y, b.y, (p.x - a.x) / (b.x - a.x))
+					ground = ground or (y >= p.y - 0.5 and y < surface)
+		out.append("inside" if not buried.has(false) else ("" if ground else "no_ground"))
+	return out
+
+## The warning of weapon spawn `i`, as `_weapon_warnings()` names it.
+func weapon_spawn_warning(i: int) -> String:
+	return _warnings[i] if i >= 0 and i < _warnings.size() else ""
+
+## The side panel's warning lines, one per kind of trouble, "" without any.
+func weapon_warning_text() -> String:
+	var lines := PackedStringArray()
+	if _warnings.has("inside"):
+		lines.append(tr("STAGE_EDITOR_WEAPON_IN_TERRAIN"))
+	if _warnings.has("no_ground"):
+		lines.append(tr("STAGE_EDITOR_WEAPON_NO_GROUND"))
+	return "\n".join(lines)
 
 ## `tr(key) % args`; when the translation row is missing (a fresh CSV row not
 ## yet imported) the key and its arguments plainly, never a format error.
@@ -273,7 +345,8 @@ func saved_key() -> String:
 func current_tool() -> String:
 	return _tool
 
-## The selection as {"kind": "part"/"spawn", "index": i}, or {} when none.
+## The selection as {"kind": "part"/"spawn"/"weapon_spawn", "index": i}, or {}
+## when none.
 func selection() -> Dictionary:
 	if _sel_kind == "":
 		return {}
@@ -292,7 +365,7 @@ func set_tool(tool_name: String) -> void:
 	if tool_name == TOOL_PLATFORM:
 		pick_part("Platform")
 		return
-	if not TOOLS.has(tool_name) and not SHAPE_TOOLS.has(tool_name):
+	if not TOOLS.has(tool_name) and not SHAPE_TOOLS.has(tool_name) and tool_name != TOOL_WEAPON_SPAWN:
 		return
 	_apply_pending_angle()
 	_end_drag()
@@ -300,7 +373,7 @@ func set_tool(tool_name: String) -> void:
 		cancel_draft()
 	_tool = tool_name
 	_picked = ""
-	if tool_name == TOOL_SPAWN:
+	if tool_name == TOOL_SPAWN or tool_name == TOOL_WEAPON_SPAWN:
 		_tab = "Markers"
 	elif SHAPE_TOOLS.has(tool_name):
 		_tab = "Terrain"
@@ -330,7 +403,7 @@ static func _is_placeable(type: String) -> bool:
 # --- Palette --------------------------------------------------------------------
 
 ## The items under a palette tab: the catalogue's placeable parts, then the two
-## drawing tools under Terrain and the spawn point under Markers.
+## drawing tools under Terrain and the two spawn markers under Markers.
 func palette_items(category: String) -> Array[String]:
 	var out: Array[String] = []
 	for type: String in StageDefScript.CATALOGUE:
@@ -339,7 +412,7 @@ func palette_items(category: String) -> Array[String]:
 	if category == "Terrain":
 		out.append_array([POLYGON_ITEM, FREEHAND_ITEM])
 	if category == "Markers":
-		out.append(SPAWN_ITEM)
+		out.append_array([SPAWN_ITEM, WEAPON_SPAWN_ITEM])
 	return out
 
 ## The tabs shown: those with something in them.
@@ -355,11 +428,13 @@ func show_tab(category: String) -> void:
 		_tab = category
 		_refresh()
 
-## Picks a palette item: a part, a drawing tool or the spawn point.
+## Picks a palette item: a part, a drawing tool or a spawn marker.
 func pick_item(item: String) -> void:
 	match item:
 		SPAWN_ITEM:
 			set_tool(TOOL_SPAWN)
+		WEAPON_SPAWN_ITEM:
+			set_tool(TOOL_WEAPON_SPAWN)
 		POLYGON_ITEM:
 			set_tool(TOOL_POLYGON)
 		FREEHAND_ITEM:
@@ -395,6 +470,17 @@ func _parts() -> Array:
 
 func _spawns() -> Array:
 	return _def.get("spawns", []) as Array
+
+## The list in the definition itself: `_load_def()` puts one there.
+func _weapon_spawns() -> Array:
+	return _def.get("weapon_spawns", []) as Array
+
+## The marker list the selection `kind` ("spawn" or "weapon_spawn") indexes.
+func _markers(kind: String) -> Array:
+	return _weapon_spawns() if kind == TOOL_WEAPON_SPAWN else _spawns()
+
+static func _is_marker(kind: String) -> bool:
+	return kind == TOOL_SPAWN or kind == TOOL_WEAPON_SPAWN
 
 func _kill_floor_index() -> int:
 	var parts: Array = _parts()
@@ -497,6 +583,8 @@ static func snap(p: Vector2, free: bool = false) -> Vector2:
 
 func _load_def(data: Dictionary, key: String) -> void:
 	_def = _as_floats(data.duplicate(true))
+	if not _def.has("weapon_spawns"): # a stage without any has no key (#1402)
+		_def["weapon_spawns"] = []
 	for part: Dictionary in _parts():
 		var params: Dictionary = _default_params(String(part.get("type", "")))
 		params.merge(part.get("params", {}), true)
@@ -586,16 +674,23 @@ func _clear_selection() -> void:
 	_sel_index = -1
 
 func _fix_selection() -> void:
-	if (_sel_kind == "part" and _sel_index >= _parts().size()) or (_sel_kind == "spawn" and _sel_index >= _spawns().size()):
+	if (_sel_kind == "part" and _sel_index >= _parts().size()) or (_is_marker(_sel_kind) and _sel_index >= _markers(_sel_kind).size()):
 		_clear_selection()
 
-## The item at world point `p`: {"kind": "part"/"spawn", "index": i}, or {}.
-## Spawns are on top, then platforms (the last drawn first), then the kill floor.
+## The item at world point `p`: {"kind": "part"/"spawn"/"weapon_spawn",
+## "index": i}, or {}. Spawns are on top, then weapon spawns, then platforms
+## (the last drawn first), then the kill floor.
 func item_at(p: Vector2) -> Dictionary:
 	var spawns: Array = _spawns()
 	for i in range(spawns.size() - 1, -1, -1):
 		if _vec(spawns[i]).distance_to(p) <= SPAWN_RADIUS_PX / _zoom:
 			return {"kind": "spawn", "index": i}
+	var crates: Array = _weapon_spawns()
+	var reach := Vector2.ONE * (CRATE_HALF_PX / _zoom)
+	for i in range(crates.size() - 1, -1, -1):
+		var off: Vector2 = (p - _vec(crates[i])).abs()
+		if off.x <= reach.x and off.y <= reach.y:
+			return {"kind": "weapon_spawn", "index": i}
 	var parts: Array = _parts()
 	var tolerance: float = PICK_PX / _zoom
 	for i in range(parts.size() - 1, -1, -1):
@@ -1185,8 +1280,9 @@ func _end_drag() -> void:
 ## drawing a polygon, its last corner; on the edited polygon's corner, that
 ## corner); the left button on the selected part's turn handle turns it, in any
 ## tool, and else acts by tool: Select grabs a handle or item to drag (or clears
-## the selection), a picked part starts drawing one, Spawn adds a spawn, and
-## Polygon and Freehand draw unless the press is on the edited polygon's corner.
+## the selection), a picked part starts drawing one, Spawn and Weapon spawn
+## add one, and Polygon and Freehand draw unless the press is on the edited
+## polygon's corner.
 func world_press(p: Vector2, button: MouseButton = MOUSE_BUTTON_LEFT, shift: bool = false) -> void:
 	_apply_pending_angle()
 	_hover = p
@@ -1215,6 +1311,8 @@ func world_press(p: Vector2, button: MouseButton = MOUSE_BUTTON_LEFT, shift: boo
 			_drag = {"mode": "draw", "press": p, "start": snap(p, shift)}
 		TOOL_SPAWN:
 			add_spawn(p, shift)
+		TOOL_WEAPON_SPAWN:
+			add_weapon_spawn(p, shift)
 		TOOL_POLYGON:
 			if not _press_corner(p):
 				_click_corner(p, shift)
@@ -1237,8 +1335,8 @@ func _press_select(p: Vector2) -> void:
 	if not select_at(p):
 		return
 	var origin: Vector2
-	if _sel_kind == "spawn":
-		origin = _vec(_spawns()[_sel_index])
+	if _is_marker(_sel_kind):
+		origin = _vec(_markers(_sel_kind)[_sel_index])
 	elif _is_box(_sel_index):
 		origin = _part_rect(_parts()[_sel_index]).position
 	else:
@@ -1273,8 +1371,8 @@ func _drag_move(p: Vector2, shift: bool) -> void:
 	if _drag["kind"] == "part" and _parts()[i]["type"] == DRAWN_PART:
 		# Moved by whole grid steps, so corners drawn on the grid stay on it.
 		to = _drag["origin"] + snap(p - _drag["press"], shift)
-	if _drag["kind"] == "spawn":
-		_spawns()[i] = _arr(_clamp_point(to))
+	if _is_marker(_drag["kind"]):
+		_markers(_drag["kind"])[i] = _arr(_clamp_point(to))
 	elif _is_box(i):
 		_set_box(i, Rect2(to, _part_rect(_parts()[i]).size))
 	else: # the kill floor moves only up and down
@@ -1392,8 +1490,9 @@ func ghost() -> Dictionary:
 		return {}
 	if _drag.is_empty() and _on_rotate_handle(_hover): # a press there turns
 		return {}
-	if _tool == TOOL_SPAWN:
-		return {"type": SPAWN_ITEM, "pos": _clamp_point(snap(_hover, _hover_free)), "size": Vector2.ZERO, "angle": 0.0}
+	if _is_marker(_tool):
+		return {"type": WEAPON_SPAWN_ITEM if _tool == TOOL_WEAPON_SPAWN else SPAWN_ITEM,
+			"pos": _clamp_point(snap(_hover, _hover_free)), "size": Vector2.ZERO, "angle": 0.0}
 	if _picked == "":
 		return {}
 	var rect: Rect2 = _placing_rect(_drag, _hover, _hover_free)
@@ -1448,6 +1547,22 @@ func add_spawn(p: Vector2, shift: bool = false) -> bool:
 	_refresh()
 	return true
 
+## Adds a weapon spawn at world point `p` (snapped unless `shift`); refused past
+## StageDef.MAX_WEAPON_SPAWNS. True when added.
+func add_weapon_spawn(p: Vector2, shift: bool = false) -> bool:
+	if _weapon_spawns().size() >= StageDefScript.MAX_WEAPON_SPAWNS:
+		_message = _trf("STAGE_EDITOR_TOO_MANY_WEAPON_SPAWNS", StageDefScript.MAX_WEAPON_SPAWNS)
+		_refresh()
+		return false
+	var before: Dictionary = working_def()
+	_weapon_spawns().append(_arr(_clamp_point(snap(p, shift))))
+	_push_undo(before)
+	_message = ""
+	_sel_kind = "weapon_spawn"
+	_sel_index = _weapon_spawns().size() - 1
+	_refresh()
+	return true
+
 ## Deletes the selected item. The kill floor stays: every stage needs exactly
 ## one. True when something was deleted.
 func delete_selected() -> bool:
@@ -1459,8 +1574,8 @@ func delete_selected() -> bool:
 		_refresh()
 		return false
 	var before: Dictionary = working_def()
-	if _sel_kind == "spawn":
-		_spawns().remove_at(_sel_index)
+	if _is_marker(_sel_kind):
+		_markers(_sel_kind).remove_at(_sel_index)
 	else:
 		_parts().remove_at(_sel_index)
 	_push_undo(before)
@@ -1683,7 +1798,7 @@ func zoom_at(at: Vector2, factor: float) -> void:
 	_view_center += before - screen_to_world(at)
 	_apply_view()
 
-## Frames the whole stage (Home): its parts, spawns and kill floor.
+## Frames the whole stage (Home): its parts, spawns, weapon spawns and kill floor.
 func frame_stage() -> void:
 	var box := Rect2()
 	var first: bool = true
@@ -1693,7 +1808,7 @@ func frame_stage() -> void:
 			points.append(_vec(part["pos"]))
 		else:
 			points.append_array(StageDefScript.world_outline(part))
-	for s: Variant in _spawns():
+	for s: Variant in _spawns() + _weapon_spawns():
 		points.append(_vec(s))
 	for p: Vector2 in points:
 		if first:
@@ -1879,6 +1994,7 @@ func _draw_world() -> void:
 	var kill: int = _kill_floor_index()
 	if kill >= 0:
 		_draw_kill_floor(kill, hovered)
+	_draw_weapon_spawns(hovered)
 	var spawns: Array = _spawns()
 	for i in spawns.size():
 		_draw_spawn(i, hovered)
@@ -1915,6 +2031,9 @@ func _draw_ghost() -> void:
 		return
 	if shown["type"] == SPAWN_ITEM:
 		_world.draw_circle(shown["pos"], SPAWN_RADIUS_PX / _zoom, Color(StagePreviewsScript.SPAWN, 0.45))
+		return
+	if shown["type"] == WEAPON_SPAWN_ITEM:
+		_draw_crate(shown["pos"], 0.45, Color(SELECT_COLOR, 0.8), 2.0)
 		return
 	var corners: PackedVector2Array = StageDefScript.world_outline({"type": shown["type"],
 		"pos": shown["pos"], "size": shown["size"]})
@@ -2014,6 +2133,34 @@ func _draw_spawn(i: int, hovered: Dictionary) -> void:
 	_world.draw_string(font, Vector2(-size.x * 0.5, font.get_ascent(16) * 0.5 - 1.0), label, HORIZONTAL_ALIGNMENT_LEFT, -1, 16, UiThemeScript.INK)
 	_world.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
+## The weapon spawns: a crate each, never a numbered disc, with a red "!" on one
+## that is warned of.
+func _draw_weapon_spawns(hovered: Dictionary) -> void:
+	var crates: Array = _weapon_spawns()
+	for i in crates.size():
+		var p: Vector2 = _vec(crates[i])
+		var selected: bool = _sel_kind == "weapon_spawn" and _sel_index == i
+		var lit: bool = selected or (hovered.get("kind") == "weapon_spawn" and hovered.get("index") == i)
+		var rim: Color = SELECT_COLOR if selected else (Color.WHITE if lit else UiThemeScript.INK)
+		_draw_crate(p, 1.0, rim, 3.0 if lit else 2.0)
+		if weapon_spawn_warning(i) != "":
+			var corner: Vector2 = p + Vector2(CRATE_HALF_PX, -CRATE_HALF_PX) / _zoom
+			_world.draw_circle(corner, 8.0 / _zoom, StagePreviewsScript.KILL)
+			_draw_text(corner + Vector2(-2.5, 5.0) / _zoom, "!", 14, Color.WHITE)
+
+## A crate centred on world point `at`, the same screen size at every zoom.
+func _draw_crate(at: Vector2, alpha: float, rim: Color, rim_px: float) -> void:
+	_world.draw_set_transform(at, 0.0, Vector2.ONE / _zoom)
+	var box := Rect2(-Vector2.ONE * CRATE_HALF_PX, Vector2.ONE * CRATE_HALF_PX * 2.0)
+	var inner: Rect2 = box.grow(-4.0)
+	var line := Color(UiThemeScript.INK, alpha)
+	_world.draw_rect(box, Color(CRATE_COLOR, alpha))
+	_world.draw_line(inner.position, inner.end, line, 2.0)
+	_world.draw_line(Vector2(inner.end.x, inner.position.y), Vector2(inner.position.x, inner.end.y), line, 2.0)
+	_world.draw_rect(inner, line, false, 1.5)
+	_world.draw_rect(box, rim, false, rim_px)
+	_world.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
 ## Text at world point `at`, `px` screen px tall whatever the zoom.
 func _draw_text(at: Vector2, text: String, px: int, color: Color) -> void:
 	_world.draw_set_transform(at, 0.0, Vector2.ONE / _zoom)
@@ -2083,8 +2230,12 @@ func _build_panel() -> void:
 	column.add_child(_name_edit)
 	_status_label = ScreenKitScript.themed_label("", 20, UiThemeScript.INK_BOLD_LABEL, HORIZONTAL_ALIGNMENT_LEFT, "Status", TextServer.AUTOWRAP_WORD_SMART)
 	column.add_child(_status_label)
-	_counts_label = ScreenKitScript.themed_label("", TEXT_PX, UiThemeScript.HINT_LABEL, HORIZONTAL_ALIGNMENT_LEFT, "Counts")
+	_counts_label = ScreenKitScript.themed_label("", TEXT_PX, UiThemeScript.HINT_LABEL, HORIZONTAL_ALIGNMENT_LEFT, "Counts", TextServer.AUTOWRAP_WORD_SMART)
 	column.add_child(_counts_label)
+	_warning_label = ScreenKitScript.themed_label("", TEXT_PX, UiThemeScript.INK_BOLD_LABEL, HORIZONTAL_ALIGNMENT_LEFT, "Warning", TextServer.AUTOWRAP_WORD_SMART)
+	_warning_label.add_theme_color_override("font_color", StagePreviewsScript.KILL)
+	_warning_label.visible = false
+	column.add_child(_warning_label)
 	_message_label = ScreenKitScript.themed_label("", TEXT_PX, UiThemeScript.INK_LABEL, HORIZONTAL_ALIGNMENT_LEFT, "Message", TextServer.AUTOWRAP_WORD_SMART)
 	column.add_child(_message_label)
 	var grid := GridContainer.new()
@@ -2116,16 +2267,23 @@ func _build_panel() -> void:
 	spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	column.add_child(spacer)
-	column.add_child(ScreenKitScript.themed_label(tr("STAGE_EDITOR_HELP"), 16, UiThemeScript.HINT_LABEL, HORIZONTAL_ALIGNMENT_LEFT, "Help", TextServer.AUTOWRAP_WORD_SMART))
+	_help_label = ScreenKitScript.themed_label(tr("STAGE_EDITOR_HELP"), 16, UiThemeScript.HINT_LABEL,
+		HORIZONTAL_ALIGNMENT_LEFT, "Help", TextServer.AUTOWRAP_WORD_SMART)
+	column.add_child(_help_label)
 	var foot := Control.new() # keeps the help clear of the Settings button below it
 	foot.custom_minimum_size.y = HELP_FOOT_PX
 	foot.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	column.add_child(foot)
 
 func _refresh() -> void:
+	_warnings = _weapon_warnings()
 	if _status_label != null:
 		_status_label.text = _status_line()
 		_counts_label.text = _counts_line()
+		_warning_label.text = weapon_warning_text()
+		_warning_label.visible = _warning_label.text != ""
+		# The panel has no room for both in every language (#1402).
+		_help_label.visible = not _warning_label.visible
 		_message_label.text = _message
 	for tool_name: String in _tool_buttons:
 		(_tool_buttons[tool_name] as Button).theme_type_variation = UiThemeScript.SEG_BUTTON_ON if tool_name == _tool else UiThemeScript.SEG_BUTTON
@@ -2186,7 +2344,8 @@ func _build_palette() -> void:
 			items.add_child(_palette_button(item))
 
 func _palette_button(item: String) -> Button:
-	var drawn: Dictionary = {POLYGON_ITEM: "STAGE_PART_POLYGON", FREEHAND_ITEM: "STAGE_EDITOR_TOOL_FREEHAND"}
+	var drawn: Dictionary = {POLYGON_ITEM: "STAGE_PART_POLYGON", FREEHAND_ITEM: "STAGE_EDITOR_TOOL_FREEHAND",
+		WEAPON_SPAWN_ITEM: "STAGE_PART_WEAPON_SPAWN"}
 	var entry: Dictionary = StageDefScript.CATALOGUE.get(item, {})
 	var label: String = tr(String(entry.get("label", drawn.get(item, "STAGE_PART_SPAWN"))))
 	var button: Button = ScreenKitScript.themed_button(label, UiThemeScript.PICK_BUTTON, "Item_" + item)
@@ -2204,7 +2363,8 @@ func _palette_button(item: String) -> Button:
 
 ## A palette item's icon, null when it has none that loads.
 static func item_icon(item: String) -> Texture2D:
-	var drawn: Dictionary = {POLYGON_ITEM: StageDefScript.CATALOGUE[DRAWN_PART]["icon"], FREEHAND_ITEM: FREEHAND_ICON}
+	var drawn: Dictionary = {POLYGON_ITEM: StageDefScript.CATALOGUE[DRAWN_PART]["icon"], FREEHAND_ITEM: FREEHAND_ICON,
+		WEAPON_SPAWN_ITEM: WEAPON_SPAWN_ICON}
 	var path: String = String((StageDefScript.CATALOGUE.get(item, {}) as Dictionary).get("icon", drawn.get(item, SPAWN_ICON)))
 	return load(path) as Texture2D if ResourceLoader.exists(path) else null
 
@@ -2217,7 +2377,7 @@ func _refresh_palette() -> void:
 		for item: String in palette_items(category):
 			var button: Button = _item_buttons[item]
 			button.visible = category == _tab
-			var by_tool: String = {TOOL_SPAWN: SPAWN_ITEM, TOOL_POLYGON: POLYGON_ITEM, TOOL_FREEHAND: FREEHAND_ITEM}.get(_tool, "")
+			var by_tool: String = {TOOL_SPAWN: SPAWN_ITEM, TOOL_WEAPON_SPAWN: WEAPON_SPAWN_ITEM, TOOL_POLYGON: POLYGON_ITEM, TOOL_FREEHAND: FREEHAND_ITEM}.get(_tool, "")
 			button.set_pressed_no_signal(item == _picked or item == by_tool)
 	var used: int = capacity_used()
 	_capacity_label.text = _trf("STAGE_EDITOR_CAPACITY", [used, StageDefScript.MAX_CAPACITY])

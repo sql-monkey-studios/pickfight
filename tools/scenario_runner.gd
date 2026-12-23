@@ -1481,6 +1481,10 @@ const SCENARIO_NAMES: PackedStringArray = [
 	"dev_call_joiner_drops_unknown_strings_1411",
 	"dev_call_scene_change_is_reported_1411",
 	"dev_call_leave_while_joining_1411",
+	"stage_def_weapon_spawns_1402",
+	"weapon_spawns_round_offline_1402",
+	"weapon_spawns_online_1402",
+	"stage_editor_weapon_spawns_1402",
 	"dev_call_record_unticked_by_default_1412",
 	"dev_call_record_stop_and_pointer_ring_1412",
 	"dev_call_record_ends_with_the_call_1412",
@@ -4878,6 +4882,14 @@ func _run_scenario(name: String) -> Array[String]:
 			return await _scenario_dev_call_scene_change_is_reported_1411()
 		"dev_call_leave_while_joining_1411":
 			return await _scenario_dev_call_leave_while_joining_1411()
+		"stage_def_weapon_spawns_1402":
+			return await _scenario_stage_def_weapon_spawns_1402()
+		"weapon_spawns_round_offline_1402":
+			return await _scenario_weapon_spawns_round_offline_1402()
+		"weapon_spawns_online_1402":
+			return await _scenario_weapon_spawns_online_1402()
+		"stage_editor_weapon_spawns_1402":
+			return await _scenario_stage_editor_weapon_spawns_1402()
 		"dev_call_record_unticked_by_default_1412":
 			return await _scenario_dev_call_record_unticked_by_default_1412()
 		"dev_call_record_stop_and_pointer_ring_1412":
@@ -69396,7 +69408,7 @@ func _scenario_stage_editor_palette_place_tune_undo_1398() -> Array[String]:
 	var failures: Array[String] = []
 	_stage_editor_reset_1047()
 	var editor: Node = await _stage_editor_1047()
-	if editor.palette_tabs() != ["Terrain", "Launch", "Markers"] or editor.palette_items("Markers") != ["Spawn"] or editor.palette_items("Terrain") != ["Platform", "Ramp", "Triangle", "Circle", "HalfCircle", "RoundedSlab", "PolygonTool", "FreehandTool"]:
+	if editor.palette_tabs() != ["Terrain", "Launch", "Markers"] or editor.palette_items("Markers") != ["Spawn", "WeaponSpawn"] or editor.palette_items("Terrain") != ["Platform", "Ramp", "Triangle", "Circle", "HalfCircle", "RoundedSlab", "PolygonTool", "FreehandTool"]:
 		failures.append("tabs %s, terrain %s, markers %s" % [editor.palette_tabs(), editor.palette_items("Terrain"), editor.palette_items("Markers")])
 	(editor.find_child("Tab_Launch", true, false) as Button).pressed.emit()
 	var item: Button = editor.find_child("Item_BouncePad", true, false) as Button
@@ -72465,3 +72477,429 @@ func _scenario_dev_call_record_without_the_addon_1412() -> Array[String]:
 	stub.queue_free()
 	await _teardown(built["main"])
 	return failures
+
+# --- Issue #1402: weapon spawn points -------------------------------------------
+
+## Three weapon points, each at least 120 px from every player spawn of
+## `_weapon_stage_1402()` and none where a stage without points drops them.
+const DROPS_1402: Array = [[-400.0, 0.0], [0.0, -40.0], [400.0, 0.0]]
+const FALLBACK_1402: Vector2 = Vector2(0, -200)
+
+## One platform, the kill floor and eight spawns, with `points` as its weapon
+## spawns; none at all leaves the key out.
+func _weapon_stage_1402(stage_name: String, points: Array = [], schema: int = 2) -> Dictionary:
+	var spawns: Array = []
+	for i in 8:
+		spawns.append([-525.0 + 150.0 * i, 160.0])
+	var def: Dictionary = {"schema": schema, "name": stage_name, "spawns": spawns, "parts": [
+		{"type": "Platform", "pos": [0.0, 200.0], "size": [1200.0, 24.0]},
+		{"type": "KillFloor", "pos": [0.0, 900.0]}]}
+	if not points.is_empty():
+		def["weapon_spawns"] = points.duplicate(true)
+	return def
+
+func _vectors_1402(points: Array) -> Array[Vector2]:
+	var out: Array[Vector2] = []
+	for p: Array in points:
+		out.append(Vector2(p[0], p[1]))
+	return out
+
+## Hostile `weapon_spawns` values: [what, the whole definition as text, a
+## fragment of the reason]. Text, since 1e999 has no other way in.
+func _hostile_weapon_spawns_1402() -> Array:
+	var many: Array = []
+	for i in 17:
+		many.append([-640.0 + 80.0 * i, 0.0])
+	var out: Array = []
+	for case: Array in [["not an array", "{}", "weapon_spawns must be an array"],
+			["null", "null", "weapon_spawns must be an array"],
+			["not a pair", "[[1]]", "weapon spawn 0 must be [x, y] numbers"],
+			["not numbers", "[[\"a\", 0]]", "weapon spawn 0 must be [x, y] numbers"],
+			["infinite", "[[1e999, 0]]", "weapon spawn 0 must be [x, y] numbers"],
+			["not a number", "[[0, 0e999]]", "weapon spawn 0 must be [x, y] numbers"],
+			["out of bounds", "[[0, 0], [4001, 0]]", "weapon spawn 1 is out of bounds"],
+			["seventeen", JSON.stringify(many), "too many weapon spawns"]]:
+		var text: String = JSON.stringify(_weapon_stage_1402("Hostile", [[11.0, 22.0]]))
+		var split: String = "\"weapon_spawns\":" + JSON.stringify([[11.0, 22.0]])
+		out.append([case[0], text.replace(split, "\"weapon_spawns\":" + case[1]), case[2]])
+	return out
+
+## The field: optional, capped, checked, written only when not empty, built into
+## `PickupSpawn*` markers, and nothing new for a stage without it.
+func _scenario_stage_def_weapon_spawns_1402() -> Array[String]:
+	var failures: Array[String] = []
+	for schema: int in [1, 2]:
+		var old: Dictionary = StageDef1049.validate(_weapon_stage_1402("Old", [], schema))
+		if not old["ok"] or StageDef1049.to_json_data(old["def"]).has("weapon_spawns"):
+			failures.append("a schema %d file without the key came back as %s (%s)" % [schema, old["def"], old["reason"]])
+	var v1: Dictionary = StageDef1049.validate(_weapon_stage_1402("V1", [[0.0, 0.0]], 1))
+	if not v1["ok"] or StageDef1049.to_json_data(v1["def"]).has("weapon_spawns"):
+		failures.append("a schema 1 file's weapon_spawns was not ignored: %s %s" % [v1["def"], v1["reason"]])
+	var many: Array = []
+	for i in 16:
+		many.append([-600.0 + 80.0 * i, 0.0])
+	for points: Array in [[], [[0.0, 0.0]], DROPS_1402, many]:
+		var res: Dictionary = StageDef1049.validate(_weapon_stage_1402("Points", points))
+		if not res["ok"]:
+			failures.append("%d points were refused: %s" % [points.size(), res["reason"]])
+			continue
+		var data: Dictionary = StageDef1049.to_json_data(res["def"])
+		if data.has("weapon_spawns") != (not points.is_empty()) or data.get("weapon_spawns", []) != points:
+			failures.append("%d points came back as %s" % [points.size(), data.get("weapon_spawns")])
+		if StageDef1049.validate_text(JSON.stringify(data))["def"] != res["def"]:
+			failures.append("%d points did not round-trip" % points.size())
+		var built: Node2D = StageBuilder1049.build(data)["stage"]
+		if built.get_pickup_spawn_points() != _vectors_1402(points) or built.get_spawn_points().size() != 8:
+			failures.append("%d points built markers %s and %d spawns" % [points.size(), built.get_pickup_spawn_points(), built.get_spawn_points().size()])
+		built.free()
+	for case: Array in _hostile_weapon_spawns_1402():
+		var res: Dictionary = StageDef1049.validate_text(case[1])
+		if res["ok"] or not String(res["reason"]).contains(case[2]):
+			failures.append("%s: ok %s, reason '%s', wanted '%s'" % [case[0], res["ok"], res["reason"], case[2]])
+	_scenario_completed = true
+	return failures
+
+## A round-to-be on the built and packed `def`, pickups every 0.05 s.
+func _weapon_rig_1402(def: Dictionary) -> Dictionary:
+	var built: Dictionary = StageBuilder1049.build(def)
+	var packed: PackedScene = StageBuilder1049.pack(built["stage"])
+	built["stage"].free()
+	var rig: Dictionary = _koth_stage_rig(STAGE_PATHS[0])
+	var rm: Node = rig["rm"]
+	var only: Array[PackedScene] = [packed]
+	rm.stage_scenes = only
+	rm.game_mode = GameModesType.CLASSIC
+	rm.pickup_spawn_interval_sec = 0.05
+	return rig
+
+## The rig's next weapon pickup, or null when none came in time.
+func _next_pickup_1402(rig: Dictionary) -> Node2D:
+	var stage: Node = rig["stage"]
+	for tick in 240:
+		await physics_frame
+		for node: Node in get_nodes_in_group("pickups"):
+			if stage.is_ancestor_of(node) and not node.is_queued_for_deletion():
+				return node as Node2D
+	return null
+
+## Where the first `count` pickups of a round on `def` appear, each read as it
+## appears (a ghost can carry one later) and then taken off the stage.
+func _weapon_drops_1402(def: Dictionary, count: int) -> Array[Vector2]:
+	var rig: Dictionary = _weapon_rig_1402(def)
+	var drops: Array[Vector2] = []
+	while drops.size() < count:
+		var pickup: Node2D = await _next_pickup_1402(rig)
+		if pickup == null:
+			break
+		drops.append(pickup.global_position)
+		pickup.queue_free()
+	await _teardown(rig["stage"], false)
+	return drops
+
+## Offline: weapons appear at the placed points and nowhere else, and every
+## point gets its share.
+func _scenario_weapon_spawns_round_offline_1402() -> Array[String]:
+	var failures: Array[String] = []
+	var points: Array[Vector2] = _vectors_1402(DROPS_1402)
+	var drops: Array[Vector2] = await _weapon_drops_1402(_weapon_stage_1402("Drops", DROPS_1402), 40)
+	if drops.size() != 40:
+		failures.append("%d pickups appeared, wanted 40" % drops.size())
+	var counts: Array[int] = [0, 0, 0]
+	for drop: Vector2 in drops:
+		var at: int = -1
+		for i in points.size():
+			if drop.distance_to(points[i]) < 0.5:
+				at = i
+		if at < 0:
+			failures.append("a pickup appeared at %s, not a placed point" % drop)
+			break
+		counts[at] += 1
+	print("      %d pickups, by point %s" % [drops.size(), counts])
+	if counts.has(0):
+		failures.append("a point was never used: %s" % [counts])
+	_scenario_completed = true
+	return failures
+
+## Online: the host's `stage_def` message rebuilds the same markers, a host
+## pickup through a real snapshot is drawn on its point, and hostile lists are
+## dropped with the stage on screen kept.
+func _scenario_weapon_spawns_online_1402() -> Array[String]:
+	var failures: Array[String] = []
+	var custom_id: int = RemoteClientScript241.stage_paths().size()
+	var def: Dictionary = StageDef1049.to_json_data(StageDef1049.validate(_weapon_stage_1402("Online drops", DROPS_1402))["def"])
+	var fx: Array = await _damage_bar_fixture()
+	var server: Node = fx[1]
+	var link := _Link689.new()
+	fx[0].add_child(link)
+	server._slot_peers[0 if fx[3] != 0 else 1] = _remote_seat_review_net(link, 7, false)
+	server.share_stage_def(custom_id, def)
+	var message: String = link.texts[0] if link.texts.size() == 1 else ""
+	fx[0].queue_free()
+	await _await_ticks(2)
+	if message.is_empty():
+		failures.append("the host sent %s, wanted one stage_def" % [link.texts])
+	var rig: Dictionary = _weapon_rig_1402(def)
+	var pickup: Node2D = await _next_pickup_1402(rig)
+	if pickup == null:
+		failures.append("no pickup appeared on the host")
+		await _teardown(rig["stage"], false)
+		return failures
+	var at: Vector2 = pickup.global_position
+	var pickup_id: int = pickup.get_instance_id() & 0xFFFF
+	var world: Dictionary = SnapshotCaptureScript251.capture(rig["rm"])
+	world["stage_id"] = custom_id
+	await _teardown(rig["stage"], false)
+	var net: Dictionary = {"nodes": [], "relay": null}
+	var client: Node = await _rc_client_241(net, "ws://127.0.0.1:1")
+	client._on_host_text(message)
+	_pf_feed_976(client, world)
+	await process_frame
+	var shown: Node = client._stage
+	if shown == null or shown.get_pickup_spawn_points() != _vectors_1402(DROPS_1402):
+		failures.append("the client's stage has weapon points %s" % [shown.get_pickup_spawn_points() if shown != null else []])
+	var puppet: Node2D = client._puppets.get("pick%d" % pickup_id)
+	if puppet == null or puppet.pickup_node() == null:
+		failures.append("the client drew no pickup puppet")
+	elif puppet.position.distance_to(at) > 1.0 or not _vectors_1402(DROPS_1402).has(at):
+		failures.append("the puppet is at %s, the host's pickup was at %s" % [puppet.position, at])
+	print("      host pickup at %s, puppet at %s" % [at, puppet.position if puppet != null else null])
+	for case: Array in _hostile_weapon_spawns_1402():
+		client._on_host_text("{\"t\":\"stage_def\",\"id\":%d,\"def\":%s}" % [custom_id, case[1]])
+		client._render()
+		await process_frame
+		if client._stage != shown or (client._custom_stages.get(custom_id, {}) as Dictionary).get("name") != "Online drops":
+			failures.append("%s: the client took the hostile definition" % case[0])
+			break
+	await _rc_close_241(net)
+	return failures
+
+func _points_1402(editor: Node) -> Array:
+	return editor.working_def().get("weapon_spawns", [])
+
+## Undo takes `editor` to `before` and redo back again, one step each.
+func _one_step_1402(editor: Node, what: String, before: Dictionary, depth: int, failures: Array[String]) -> void:
+	var after: Dictionary = editor.working_def()
+	if editor.undo_depth() != depth + 1:
+		failures.append("%s made %d undo steps" % [what, editor.undo_depth() - depth])
+	if not editor.undo() or editor.working_def() != before:
+		failures.append("undoing %s gave %s" % [what, _points_1402(editor)])
+	if not editor.redo() or editor.working_def() != after:
+		failures.append("redoing %s gave %s" % [what, _points_1402(editor)])
+
+## The editor's weapon spawns: zero (the fallback, said so), one and several,
+## each edit one undo step, the cap, Test and back, save, open, import, export,
+## what is built, and the warning that blocks nothing.
+func _scenario_stage_editor_weapon_spawns_1402() -> Array[String]:
+	var failures: Array[String] = []
+	_stage_editor_reset_1047()
+	_stages_dir_1047()
+	var editor: Node = await _stage_editor_1047()
+	var middle: String = TranslationServer.translate("STAGE_EDITOR_WEAPONS_MIDDLE")
+	var zero: Dictionary = editor.working_def()
+	if middle != "Weapons will drop in the middle" or not String(editor.status_text()).contains(middle):
+		failures.append("with no weapon spawns the status is '%s'" % editor.status_text())
+	if _stage_editor_norm_1047(zero).has("weapon_spawns"):
+		failures.append("a new stage writes a weapon_spawns key")
+	var fallen: Array[Vector2] = await _weapon_drops_1402(zero, 3)
+	if fallen.size() != 3 or fallen[0] != FALLBACK_1402 or fallen[1] != FALLBACK_1402 or fallen[2] != FALLBACK_1402:
+		failures.append("with no weapon spawns the pickups appeared at %s" % [fallen])
+	# The palette's item: place one.
+	(editor.find_child("Tab_Markers", true, false) as Button).pressed.emit()
+	var item: Button = editor.find_child("Item_WeaponSpawn", true, false) as Button
+	if editor.palette_items("Markers") != ["Spawn", "WeaponSpawn"] or item == null or not item.visible or item.icon == null \
+			or item.icon == editor.item_icon("Spawn"):
+		failures.append("the Markers tab has %s" % [editor.palette_items("Markers")])
+		editor.queue_free()
+		return failures
+	item.pressed.emit()
+	editor.world_drag(Vector2(-397, 3))
+	var ghost: Dictionary = editor.ghost()
+	if editor.current_tool() != "weapon_spawn" or ghost.get("type") != "WeaponSpawn" or ghost.get("pos") != Vector2(-400, 0) or editor.undo_depth() != 0:
+		failures.append("tool %s, ghost %s, %d undo steps" % [editor.current_tool(), ghost, editor.undo_depth()])
+	_editor_click_1398(editor, Vector2(-397, 3))
+	if _points_1402(editor) != [[-400.0, 0.0]] or editor.selection() != {"kind": "weapon_spawn", "index": 0} \
+			or editor.working_def()["spawns"] != zero["spawns"] or editor.working_def()["parts"] != zero["parts"]:
+		failures.append("one click gave points %s, selection %s" % [_points_1402(editor), editor.selection()])
+	if String(editor.status_text()).contains(middle) or not String(editor.status_text()).contains(TranslationServer.translate("STAGE_EDITOR_WEAPON_COUNT") % [1, 16]):
+		failures.append("with one weapon spawn the status is '%s'" % editor.status_text())
+	_one_step_1402(editor, "placing", zero, 0, failures)
+	# Several; then move and delete, one step each.
+	_editor_click_1398(editor, Vector2(0, -40))
+	_editor_click_1398(editor, Vector2(400, 0))
+	if _points_1402(editor) != DROPS_1402:
+		failures.append("three clicks gave %s" % [_points_1402(editor)])
+	var before: Dictionary = editor.working_def()
+	var depth: int = editor.undo_depth()
+	editor.set_tool("select")
+	editor.world_press(Vector2(4, -36))
+	editor.world_drag(Vector2(84, -116))
+	editor.world_release(Vector2(84, -116))
+	if _points_1402(editor) != [[-400.0, 0.0], [80.0, -120.0], [400.0, 0.0]] or editor.working_def()["spawns"] != zero["spawns"]:
+		failures.append("the move gave %s" % [_points_1402(editor)])
+	_one_step_1402(editor, "moving", before, depth, failures)
+	before = editor.working_def()
+	depth = editor.undo_depth()
+	editor.select_at(Vector2(80, -120))
+	if not editor.delete_selected() or _points_1402(editor) != [[-400.0, 0.0], [400.0, 0.0]]:
+		failures.append("deleting the selected point gave %s" % [_points_1402(editor)])
+	_one_step_1402(editor, "deleting", before, depth, failures)
+	before = editor.working_def()
+	depth = editor.undo_depth()
+	editor.world_press(Vector2(400, 0), MOUSE_BUTTON_RIGHT)
+	if _points_1402(editor) != [[-400.0, 0.0]]:
+		failures.append("right-clicking a point gave %s" % [_points_1402(editor)])
+	_one_step_1402(editor, "right-click deleting", before, depth, failures)
+	editor.undo()
+	# What is built is what is drawn.
+	var kept: Array = _points_1402(editor).duplicate(true)
+	var built: Node2D = StageBuilder1049.build(editor.working_def())["stage"]
+	if built == null or built.get_pickup_spawn_points() != _vectors_1402(kept):
+		failures.append("the round would build %s, the editor holds %s" % [built.get_pickup_spawn_points() if built != null else [], kept])
+	if built != null:
+		built.free()
+	# Test and back.
+	StageTestPlayEd1047.change_scene = func(_path: String) -> void: pass
+	before = editor.working_def()
+	depth = editor.undo_depth()
+	var reason: String = editor.test_play()
+	if reason != "" or StageTestPlayEd1047.def.get("weapon_spawns") != kept:
+		failures.append("Test: '%s', playing %s" % [reason, StageTestPlayEd1047.def.get("weapon_spawns")])
+	editor.queue_free()
+	await process_frame
+	StageTestPlayEd1047.return_to_editor(null)
+	editor = await _stage_editor_1047()
+	if editor.working_def() != before or editor.undo_depth() != depth or not editor.undo() or not editor.redo() or editor.working_def() != before:
+		failures.append("back from Test with %s and %d undo steps" % [_points_1402(editor), editor.undo_depth()])
+	_stage_editor_reset_1047()
+	# Save, open, export, import.
+	var path: String = OS.get_temp_dir().path_join("pf_editor_export_1402_%d.json" % OS.get_process_id())
+	editor.set_stage_name("Drops")
+	var saved: Dictionary = editor.save_stage()
+	editor.new_stage()
+	editor.open_key("Drops")
+	if not bool(saved["ok"]) or _points_1402(editor) != kept:
+		failures.append("saved %s, reopened with %s" % [saved, _points_1402(editor)])
+	var exported: Dictionary = editor.export_path(path)
+	var file: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
+	if not bool(exported["ok"]) or not file is Dictionary or file.get("weapon_spawns") != kept:
+		failures.append("exported %s: %s" % [exported, file])
+	else:
+		file["name"] = "Imported Drops"
+		var out := FileAccess.open(path, FileAccess.WRITE)
+		out.store_string(JSON.stringify(file))
+		out.close()
+		editor.new_stage()
+		var imported: Dictionary = editor.import_path(path)
+		if not bool(imported["ok"]) or editor.saved_key() != "Imported Drops" or _points_1402(editor) != kept:
+			failures.append("imported %s with %s" % [imported, _points_1402(editor)])
+	DirAccess.remove_absolute(path)
+	# The first point of a reopened stage that had none.
+	editor.new_stage()
+	editor.set_stage_name("Bare")
+	editor.save_stage()
+	editor.open_key("Bare")
+	editor.pick_item("WeaponSpawn")
+	before = editor.working_def()
+	_editor_click_1398(editor, Vector2(0, -40))
+	if _points_1402(editor) != [[0.0, -40.0]]:
+		failures.append("the first point of a reopened stage gave %s" % [_points_1402(editor)])
+	_one_step_1402(editor, "the first point of a reopened stage", before, 0, failures)
+	# The cap.
+	editor.new_stage()
+	editor.pick_item("WeaponSpawn")
+	for i in 17:
+		_editor_click_1398(editor, Vector2(-640 + 80 * i, -200))
+	if _points_1402(editor).size() != 16 or editor.undo_depth() != 16 \
+			or editor.message_text() != TranslationServer.translate("STAGE_EDITOR_TOO_MANY_WEAPON_SPAWNS") % 16:
+		failures.append("17 clicks: %d points, %d steps, '%s'" % [_points_1402(editor).size(), editor.undo_depth(), editor.message_text()])
+	# The warning: platform 1200x24 at (0, 200), the kill floor's surface at 880.
+	editor.new_stage()
+	editor.pick_part("BouncePad")
+	_editor_click_1398(editor, Vector2(-1000, 400))
+	editor.pick_part("Platform")
+	_editor_click_1398(editor, Vector2(1600, 904)) # its top, 892, is under the lava's surface
+	var label: Label = editor.find_child("Warning", true, false) as Label
+	var inside: String = TranslationServer.translate("STAGE_EDITOR_WEAPON_IN_TERRAIN")
+	var gap: String = TranslationServer.translate("STAGE_EDITOR_WEAPON_NO_GROUND")
+	var cases: Array = [["above the platform", Vector2(0, 80), ""], ["above a bounce pad", Vector2(-1000, 320), ""],
+		["inside the platform", Vector2(0, 200), "inside"], ["over a gap", Vector2(1000, 0), "no_ground"],
+		["at the kill floor's surface", Vector2(1000, 880), "no_ground"], ["under it", Vector2(1000, 896), "no_ground"],
+		["over ground that is under the lava", Vector2(1600, 832), "no_ground"]]
+	for case: Array in cases:
+		editor.pick_item("WeaponSpawn")
+		_editor_click_1398(editor, case[1])
+		var want: String = {"": "", "inside": inside, "no_ground": gap}[case[2]]
+		if editor.weapon_spawn_warning(0) != case[2] or label == null or label.text != want or label.visible != (want != "") \
+				or (want != "" and not String(editor.status_text()).contains(want)):
+			failures.append("%s: warning '%s', label '%s'" % [case[0], editor.weapon_spawn_warning(0), label.text if label != null else "<none>"])
+		if not String(editor.status_text()).begins_with(TranslationServer.translate("STAGE_EDITOR_READY")):
+			failures.append("%s: the status is '%s'" % [case[0], editor.status_text()])
+		if case[2] != "":
+			editor.set_stage_name("Warned")
+			if not bool(editor.save_stage(true)["ok"]):
+				failures.append("%s: the warning blocked the save: %s" % [case[0], editor.message_text()])
+			editor.set_stage_name("New stage")
+		editor.select_at(case[1])
+		editor.delete_selected()
+	# Two abutting platforms, loaded: a point on their shared edge is buried, one
+	# resting on their top faces is not. The warning follows a drag and its undo.
+	var seam: Dictionary = _weapon_stage_1402("Seam", [[0.0, 188.0], [0.0, 200.0]])
+	seam["parts"] = [{"type": "Platform", "pos": [-120.0, 200.0], "size": [240.0, 24.0]},
+		{"type": "Platform", "pos": [120.0, 200.0], "size": [240.0, 24.0]},
+		{"type": "KillFloor", "pos": [0.0, 900.0]}]
+	editor.restore({"def": seam})
+	if editor.weapon_spawn_warning(1) != "inside" or editor.weapon_spawn_warning(0) != "":
+		failures.append("at the seam: '%s', on the top faces: '%s'" % [editor.weapon_spawn_warning(1), editor.weapon_spawn_warning(0)])
+	editor.set_tool("select")
+	editor.world_press(Vector2(0, 200))
+	editor.world_drag(Vector2(0, 80))
+	var dragged: String = editor.weapon_spawn_warning(1)
+	editor.world_release(Vector2(0, 80))
+	editor.undo()
+	if dragged != "" or editor.weapon_spawn_warning(1) != "inside":
+		failures.append("dragged off the seam: '%s', undone: '%s'" % [dragged, editor.weapon_spawn_warning(1)])
+	editor.queue_free()
+	await process_frame
+	await _side_panel_fits_1402(failures)
+	CustomStages1047.dir_override = ""
+	_stage_editor_reset_1047()
+	_scenario_completed = true
+	return failures
+
+## With both weapon warnings and a "Saved as" line up, the side panel fits the
+## 876 px a 900 px tall screen leaves it, in every language; the help makes way
+## for the warnings and comes back without them.
+func _side_panel_fits_1402(failures: Array[String]) -> void:
+	var was_locale: String = TranslationServer.get_locale()
+	var heights := PackedStringArray()
+	for locale: String in ["en", "de", "fr", "es", "pt_BR", "zh_CN", "ja", "ko", "ru"]:
+		TranslationServer.set_locale(locale)
+		_stage_editor_reset_1047()
+		var editor: Node = await _stage_editor_1047()
+		editor.pick_item("WeaponSpawn")
+		_editor_click_1398(editor, Vector2(0, 200))
+		_editor_click_1398(editor, Vector2(1000, 0))
+		editor.set_stage_name("A stage with a rather long name of forty")
+		var saved: Dictionary = editor.save_stage(true)
+		await process_frame
+		await process_frame
+		var warning: Label = editor.find_child("Warning", true, false) as Label
+		if not bool(saved["ok"]) or editor.message_text() == "" or not warning.text.contains("\n"):
+			failures.append("%s: saved %s, message '%s', warning '%s'" % [locale, saved, editor.message_text(), warning.text])
+		var panel: Control = editor.find_child("Panel", true, false) as Control
+		var help: Label = editor.find_child("Help", true, false) as Label
+		var height: float = panel.get_combined_minimum_size().y
+		var help_hidden: bool = not help.visible
+		for at: Vector2 in [Vector2(0, 200), Vector2(1000, 0)]:
+			editor.select_at(at)
+			editor.delete_selected()
+		await process_frame
+		var bare: float = panel.get_combined_minimum_size().y
+		heights.append("%s %d/%d" % [locale, int(height), int(bare)])
+		if height > 876.0 or bare > 876.0 or not help_hidden or not help.visible:
+			failures.append("%s: the side panel is at least %d px tall warned, %d without; help hidden %s then shown %s"
+				% [locale, int(height), int(bare), help_hidden, help.visible])
+		editor.queue_free()
+		await process_frame
+	TranslationServer.set_locale(was_locale)
+	print("      side panel min height, warned/not: %s" % ", ".join(heights))
