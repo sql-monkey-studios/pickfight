@@ -1297,6 +1297,14 @@ func _key_pressed(key: InputEventKey) -> bool:
 			_:
 				return false
 		return true
+	# The turn keys go by place, as panning does: AZERTY labels pan-left Q.
+	match key.physical_keycode:
+		KEY_Q:
+			rotate_selected(-TURN_STEP)
+			return true
+		KEY_E:
+			rotate_selected(TURN_STEP)
+			return true
 	match key.keycode:
 		KEY_V:
 			set_tool(TOOL_SELECT)
@@ -1306,10 +1314,6 @@ func _key_pressed(key: InputEventKey) -> bool:
 			set_tool(TOOL_SPAWN)
 		KEY_O:
 			toggle_one_way()
-		KEY_Q:
-			rotate_selected(-TURN_STEP)
-		KEY_E:
-			rotate_selected(TURN_STEP)
 		KEY_HOME:
 			frame_stage()
 		KEY_DELETE, KEY_BACKSPACE:

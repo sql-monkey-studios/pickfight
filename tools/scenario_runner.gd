@@ -1290,6 +1290,7 @@ const SCENARIO_NAMES: PackedStringArray = [
 	"stage_editor_delete_or_tool_ends_drag_1398",
 	"stage_def_turned_platform_and_one_way_limit_1400",
 	"stage_editor_turns_by_handle_and_keys_1400",
+	"stage_editor_turn_keys_go_by_place_1400",
 	"stage_editor_angle_field_1400",
 	"stage_editor_resizes_a_turned_part_1400",
 	"stage_editor_turn_stays_in_bounds_and_picks_turned_1400",
@@ -4461,6 +4462,8 @@ func _run_scenario(name: String) -> Array[String]:
 			return await _scenario_stage_def_turned_platform_and_one_way_limit_1400()
 		"stage_editor_turns_by_handle_and_keys_1400":
 			return await _scenario_stage_editor_turns_by_handle_and_keys_1400()
+		"stage_editor_turn_keys_go_by_place_1400":
+			return await _scenario_stage_editor_turn_keys_go_by_place_1400()
 		"stage_editor_angle_field_1400":
 			return await _scenario_stage_editor_angle_field_1400()
 		"stage_editor_resizes_a_turned_part_1400":
@@ -69768,6 +69771,35 @@ func _scenario_stage_editor_turns_by_handle_and_keys_1400() -> Array[String]:
 			failures.append("%s tool, turn handle: %d parts from %d, %s" % [tool_name, after["parts"].size(), before["parts"].size(), after["parts"][placed]])
 		editor.undo()
 		editor.undo()
+	await _done_editor_1400(editor)
+	CustomStages1047.dir_override = ""
+	_scenario_completed = true
+	return failures
+
+## The turn keys go by their place, as panning does: AZERTY labels the pan-left
+## key Q, and pressing it must not also turn the selected part.
+func _scenario_stage_editor_turn_keys_go_by_place_1400() -> Array[String]:
+	var failures: Array[String] = []
+	_put_away_notice_1398()
+	_stage_editor_reset_1047()
+	_stages_dir_1047()
+	var editor: Node = await _editor_on_1400(_turned_stage_1400("Azerty", 30.0))
+	var turn := func() -> float: return float(editor.working_def()["parts"][1].get("rotation", 0.0))
+	var depth: int = editor.undo_depth()
+	# [label on AZERTY, place, turn afterwards]
+	for case: Array in [[KEY_Q, KEY_A, 30.0], [KEY_A, KEY_Q, 15.0], [KEY_E, KEY_E, 30.0]]:
+		for pressed: bool in [true, false]:
+			var ev := InputEventKey.new()
+			ev.keycode = case[0]
+			ev.physical_keycode = case[1]
+			ev.pressed = pressed
+			Input.parse_input_event(ev)
+			Input.flush_buffered_events()
+			await process_frame
+		if turn.call() != case[2]:
+			failures.append("the key labelled %s at the %s place left the part at %s, wanted %s" % [OS.get_keycode_string(case[0]), OS.get_keycode_string(case[1]), turn.call(), case[2]])
+	if editor.undo_depth() != depth + 2:
+		failures.append("%d new undo steps for two turns" % (editor.undo_depth() - depth))
 	await _done_editor_1400(editor)
 	CustomStages1047.dir_override = ""
 	_scenario_completed = true
