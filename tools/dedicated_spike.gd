@@ -84,6 +84,21 @@ func _write(path: String, text: String) -> void:
 	f.close()
 	DirAccess.rename_absolute(path + ".tmp", path)
 
+## The container's own cgroup counters (Linux, S4). Empty anywhere else.
+func _cgroup() -> Dictionary:
+	var out := {}
+	for file_name: String in ["cpu.stat", "memory.peak"]:
+		var f := FileAccess.open("/sys/fs/cgroup/" + file_name, FileAccess.READ)
+		if f == null:
+			continue
+		while not f.eof_reached():
+			var p := f.get_line().split(" ", false)
+			if p.size() == 2:
+				out[p[0]] = int(p[1])
+			elif p.size() == 1:
+				out[file_name] = int(p[0])
+	return out
+
 func _finish(data: Dictionary) -> void:
 	_write(opts.out, JSON.stringify(data))
 	print("DONE %s" % opts.role)
@@ -167,6 +182,8 @@ func _run_match(is_host: bool) -> void:
 	var phys0 := 0
 	var phys1 := 0
 	var stages := {}
+	var cgroup_open := {}
+	var cgroup_close := {}
 	var window_msec := int(float(opts.secs) * 1000.0)
 	while not FileAccess.file_exists(str(opts.codefile) + ".stop"):
 		await _frame()
@@ -182,6 +199,7 @@ func _run_match(is_host: bool) -> void:
 				open_unix = Time.get_unix_time_from_system()
 				sent0 = server.snapshot_frames_sent
 				phys0 = Engine.get_physics_frames()
+				cgroup_open = _cgroup()
 				_write(str(opts.codefile) + ".window", "open")
 			elif last_usec > 0:
 				frames_ms.append((usec - last_usec) / 1000.0)
@@ -191,8 +209,11 @@ func _run_match(is_host: bool) -> void:
 			var stage: Variant = rm.get("_current_stage")
 			if stage != null and is_instance_valid(stage):
 				stages[str(stage.scene_file_path).get_file()] = true
-		elif idle and open_unix > 0.0:
-			break
+		elif open_unix > 0.0:
+			if cgroup_close.is_empty():
+				cgroup_close = _cgroup()
+			if idle:
+				break
 		last_usec = usec
 		if is_host and server.host_pc_slot() != -1:
 			var player: Variant = rm.get("_players")[server.host_pc_slot()]
@@ -208,12 +229,15 @@ func _run_match(is_host: bool) -> void:
 				motion = DIRS[di] * 100000.0 # far past the drag radius: the vector becomes DIRS[di]
 			server.host_pc_mouse_motion(motion)
 			probe._felt_note_sent(DIRS[di])
+	if cgroup_close.is_empty():
+		cgroup_close = _cgroup()
 	var span: float = maxf(close_unix - open_unix, 0.001)
 	_finish({"role": opts.role, "fps": frames_ms.size() / span, "snap_hz": (sent1 - sent0) / span,
 			"phys_hz": (phys1 - phys0) / span, "frame_ms_p50": _pct(frames_ms, 0.5),
 			"frame_ms_p95": _pct(frames_ms, 0.95), "frame_ms_max": _pct(frames_ms, 1.0),
 			"open_unix": open_unix, "close_unix": close_unix, "span_sec": span, "felts": felts,
-			"stages": stages.keys(), "bots": int(opts.bots)})
+			"stages": stages.keys(), "bots": int(opts.bots),
+			"cgroup_open": cgroup_open, "cgroup_close": cgroup_close})
 
 # --- client (the real RemoteClient) -------------------------------------------
 
