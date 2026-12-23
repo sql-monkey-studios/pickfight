@@ -75,7 +75,7 @@ static func _wrap(checked: Dictionary) -> Dictionary:
 	return {"ok": true, "reason": "", "stage": _build_valid(checked["def"])}
 
 ## One part node from its catalogue entry (StageDef.CATALOGUE): the entry's scene,
-## its size if sized, its rotation if given, and each param set on the node by
+## a shape's outline (#1401), else its size if sized, its rotation if given, and each param set on the node by
 ## its spec's "prop" (default: the param's name). A param left out takes its
 ## spec's default. The kill floor is named `KillZone`, which RoundManager rises.
 static func _build_part(i: int, part: Dictionary) -> Node2D:
@@ -84,7 +84,9 @@ static func _build_part(i: int, part: Dictionary) -> Node2D:
 	var node: Node2D = (load(entry["scene"]) as PackedScene).instantiate() as Node2D
 	node.name = "KillZone" if type == StageDefScript.KILL_FLOOR else "Part%d" % i
 	var geometry: Dictionary = StageDefScript.part_geometry(part)
-	if entry["sized"]:
+	if entry.has("shape"):
+		node.set("outline", StageDefScript.local_outline(part))
+	elif entry["sized"]:
 		node.set("size", geometry["size"])
 	var given: Dictionary = part.get("params", {})
 	var specs: Dictionary = entry["params"]

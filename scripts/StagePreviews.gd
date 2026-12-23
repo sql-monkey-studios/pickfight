@@ -28,7 +28,7 @@ const SPAWN: Color = Color("ffd23f")
 static func draw_preview(def: Dictionary) -> Texture2D:
 	if not def.get("parts") is Array or not def.get("spawns") is Array:
 		return null
-	var shapes: Array[Dictionary] = []
+	var shapes: Array[PackedVector2Array] = []
 	var kinds: Array[Color] = []
 	var kill_y: float = NAN
 	var bounds := Rect2()
@@ -39,13 +39,11 @@ static func draw_preview(def: Dictionary) -> Texture2D:
 		if part.get("type") == StageDefScript.KILL_FLOOR:
 			kill_y = float(part["pos"][1])
 			continue
-		var geometry: Dictionary = StageDefScript.part_geometry(part)
-		if geometry["size"] == Vector2.ZERO:
-			geometry["size"] = Vector2(8, 8)
-		var box := Rect2(geometry["pos"], Vector2.ZERO)
-		for corner: Vector2 in StageDefScript.geometry_corners(geometry):
-			box = box.expand(corner)
-		shapes.append(geometry)
+		var corners: PackedVector2Array = StageDefScript.world_outline(part)
+		if corners.is_empty():
+			continue
+		var box: Rect2 = StageDefScript.outline_box(corners)
+		shapes.append(corners)
 		var one_way: bool = part.get("params") is Dictionary and bool((part["params"] as Dictionary).get("one_way", false))
 		var entry: Dictionary = StageDefScript.CATALOGUE.get(part.get("type"), {})
 		kinds.append(ONE_WAY if one_way else entry.get("color", PLATFORM) as Color)
@@ -79,18 +77,26 @@ static func draw_preview(def: Dictionary) -> Texture2D:
 		image.fill_rect(Rect2i(c - Vector2i(3, 3), Vector2i(6, 6)), SPAWN)
 	return ImageTexture.create_from_image(image)
 
-## One part's box on the preview `image`, at least 2 px on a side.
-static func _fill_shape(image: Image, geometry: Dictionary, scale: float, offset: Vector2, color: Color) -> void:
-	var pos: Vector2 = (geometry["pos"] as Vector2) * scale + offset
-	var size: Vector2 = (geometry["size"] as Vector2) * scale
-	if is_zero_approx(float(geometry["angle"])):
-		image.fill_rect(Rect2i((pos - size * 0.5).round(), Vector2i(maxi(2, roundi(size.x)), maxi(2, roundi(size.y)))), color)
-		return
-	var corners: PackedVector2Array = StageDefScript.geometry_corners({"pos": pos, "size": size.max(Vector2(2, 2)), "angle": geometry["angle"]})
-	var box := Rect2(corners[0], Vector2.ZERO)
+## One part's outline on the preview `image`, at least a pixel thick: each row
+## is filled between the edges it crosses.
+static func _fill_shape(image: Image, corners: PackedVector2Array, scale: float, offset: Vector2, color: Color) -> void:
+	var points := PackedVector2Array()
 	for corner: Vector2 in corners:
-		box = box.expand(corner)
-	for y in range(maxi(0, floori(box.position.y)), mini(SIZE.y, ceili(box.end.y))):
-		for x in range(maxi(0, floori(box.position.x)), mini(SIZE.x, ceili(box.end.x))):
-			if Geometry2D.is_point_in_polygon(Vector2(x + 0.5, y + 0.5), corners):
-				image.set_pixel(x, y, color)
+		points.append(corner * scale + offset)
+	var box: Rect2 = StageDefScript.outline_box(points)
+	var first: int = clampi(floori(box.position.y), 0, SIZE.y - 1)
+	var last: int = clampi(ceili(box.end.y), first + 1, SIZE.y)
+	for y in range(first, last):
+		# A shape thinner than a pixel is read along its own middle.
+		var inset: float = minf(box.size.y * 0.25, 0.5)
+		var row: float = clampf(y + 0.5, box.position.y + inset, box.end.y - inset)
+		var crossings: Array[float] = []
+		for i in points.size():
+			var a: Vector2 = points[i]
+			var b: Vector2 = points[(i + 1) % points.size()]
+			if (a.y <= row) != (b.y <= row):
+				crossings.append(lerpf(a.x, b.x, (row - a.y) / (b.y - a.y)))
+		crossings.sort()
+		for k in range(0, crossings.size() - 1, 2):
+			var from: int = roundi(crossings[k])
+			image.fill_rect(Rect2i(from, y, maxi(1, roundi(crossings[k + 1]) - from), 1), color)

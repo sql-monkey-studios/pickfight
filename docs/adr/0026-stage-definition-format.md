@@ -160,3 +160,34 @@ Solo Classic round on that stage alone and swaps back to the editor afterwards.
   polygons on built-in stages, are played as before.
 - **Online protocol 6.** A protocol 5 joiner refuses a turned platform and would
   draw no stage, so the host refuses it when it joins.
+
+## Amendment: platform shapes (#1401)
+
+- **Format.** Six new part types, the schema still 2. `Ramp`, `Triangle`,
+  `Circle`, `HalfCircle` and `RoundedSlab` are sized parts: their outline comes
+  from `size` (`Ramp` has a `flipped` switch so it rises either way). `Polygon`
+  has no size; its `corners` setting is a list of `[x, y]` points about `pos`.
+  All are solid and rotatable.
+- **One outline.** `StageDef.local_outline()` / `world_outline()` give a part's
+  outline. The validator, the builder, the editor canvas and its picking, and
+  the drawn previews all read it, so none of them keeps a second copy.
+- **Limits**, all enforced by `validate()` before any work that grows with the
+  square of the corners: 3 to 32 corners a polygon; 256 corners over all the
+  shapes of a stage; an area of at least 256 px²; edges of at least 4 px; no
+  outline that crosses or touches itself; the outline's box within the largest
+  part size; every turned corner within bounds; the outline must split into
+  convex pieces.
+- **Building.** One script (`ShapePart.gd`): a `StaticBody2D` with a
+  `ConvexPolygonShape2D` for each convex piece and one `Polygon2D` with the
+  outline, coloured, tinted and rimmed as `Platform` is.
+- **Convex pieces.** A convex outline is one piece. A concave one is cut along
+  lines that stand upright in the stage as the part is turned, and neighbouring
+  trapezoids are joined while they stay convex. Godot's own decomposition was
+  tried first: it left long thin wedges under flat tops, and a swung fighter
+  sank up to 27 px into them and sometimes could not cross. With upright seams
+  it goes no deeper than into a plain platform.
+  `fighter_stands_and_walks_across_each_shape_1401` holds this.
+- **Bots.** `BotRoutes` takes the runs of an outline's edges that face up within
+  `MAX_WALK_SLOPE` as surfaces; a run rising under 4 px is level.
+- **Online protocol 7.** A protocol 6 joiner refuses the new types, so the host
+  refuses it when it joins.

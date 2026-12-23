@@ -24,6 +24,12 @@ extends RefCounted
 ## "rotation" (degrees, -180..180) only when its entry is `rotatable`; a part set
 ## one-way may tilt no more than MAX_ONE_WAY_TILT (#1400). Each entry
 ## has a `cost`; a stage's parts together may not exceed MAX_CAPACITY.
+##
+## Shapes (#1401) are the entries with a "shape": five sized presets and the
+## unsized "Polygon", whose "corners" setting lists local [x, y] points about
+## "pos". `local_outline()` is the one outline the validator, the builder, the
+## editor and the previews read; `outline_problem()` says why an outline is
+## refused; `convex_pieces()` splits one for collision.
 
 const GameModesScript := preload("res://scripts/GameModes.gd")
 
@@ -51,6 +57,25 @@ const MAX_ROTATION: float = 180.0
 ## turned. Measured (ADR-0026): at this tilt a fighter still vaults up through it
 ## and stays on top; much past it, it slides off.
 const MAX_ONE_WAY_TILT: float = 45.0
+## #1401: a shape's corners (MIN_CORNERS to MAX_CORNERS a polygon), and the most
+## all the shapes of one stage may have between them.
+const MIN_CORNERS: int = 3
+const MAX_CORNERS: int = 32
+const MAX_STAGE_CORNERS: int = 256
+## The least area (px²) a shape covers and the shortest edge it has (px).
+const MIN_SHAPE_AREA: float = 256.0
+const MIN_EDGE: float = 4.0
+## Corners this close in x (px) share one cut when an outline is split.
+const STRIP_SLACK: float = 0.01
+## The most (sine of the angle) a joined piece may bend the wrong way.
+const JOIN_SLACK: float = 0.0001
+## Edges closer than this (px) where they should not meet count as touching.
+const TOUCH_SLACK: float = 1.0
+## The preset outlines: how many sides a circle and a half circle have, and a
+## rounded slab's corner (a third of its shorter side, up to SLAB_RADIUS).
+const CIRCLE_SIDES: int = 24
+const SLAB_RADIUS: float = 24.0
+const SLAB_STEPS: int = 3
 ## The stage's capacity: the sum of its parts' costs may not exceed this. A stage
 ## of MAX_PARTS plain parts (cost 1 each) always fits; expensive parts run out.
 const MAX_CAPACITY: int = 100
@@ -65,13 +90,17 @@ const MAX_CAPACITY: int = 100
 ##   shows_direction  whether the editor marks its local up with a chevron
 ##   cost          its share of MAX_CAPACITY
 ##   default_size  the size the editor places it at
+##   min_size      the smallest "size" it takes (default: MIN_PART_SIDE square)
+##   shape         set for a shape part (#1401): which outline it has
 ##   color         its colour in the editor and the drawn preview
 ##   icon          its palette icon
 ##   params        name -> spec. A spec's "type" is one of:
 ##                 bool (default), number (min, max, step, default), choice
 ##                 (options, default), point (default), points (default: a list of
-##                 points). "label" is the setting's translation key. "prop" names
-##                 the node property the value sets (default: the name).
+##                 points), corners (a shape's outline, MIN_CORNERS to MAX_CORNERS
+##                 local points). "required" refuses a part without it. "label"
+##                 is the setting's translation key. "prop" names the node
+##                 property the value sets (default: the name).
 const CATALOGUE: Dictionary = {
 	"Platform": {"scene": "res://scenes/parts/Platform.tscn", "label": "STAGE_PART_PLATFORM", "category": "Terrain",
 		"placeable": true, "sized": true, "rotatable": true, "shows_direction": false, "cost": 1, "default_size": Vector2(240, 24),
@@ -85,7 +114,34 @@ const CATALOGUE: Dictionary = {
 		"color": Color(0.25, 0.85, 0.35), "icon": "res://art/stage_parts/bounce_pad.svg",
 		"params": {"launch_speed": {"type": "number", "min": 200.0, "max": 4000.0, "step": 50.0, "default": 2000.0,
 			"prop": "launch_speed", "label": "STAGE_PARAM_LAUNCH_SPEED"}}},
+	"Ramp": {"scene": SHAPE_SCENE, "shape": "ramp", "label": "STAGE_PART_RAMP", "category": "Terrain",
+		"placeable": true, "sized": true, "rotatable": true, "shows_direction": false, "cost": 1,
+		"default_size": Vector2(240, 80), "min_size": Vector2(32, 16),
+		"color": Color("e8e2d0"), "icon": "res://art/stage_parts/ramp.svg",
+		"params": {"flipped": {"type": "bool", "default": false, "label": "STAGE_PARAM_FLIPPED"}}},
+	"Triangle": {"scene": SHAPE_SCENE, "shape": "triangle", "label": "STAGE_PART_TRIANGLE", "category": "Terrain",
+		"placeable": true, "sized": true, "rotatable": true, "shows_direction": false, "cost": 1,
+		"default_size": Vector2(240, 80), "min_size": Vector2(32, 16),
+		"color": Color("e8e2d0"), "icon": "res://art/stage_parts/triangle.svg", "params": {}},
+	"Circle": {"scene": SHAPE_SCENE, "shape": "circle", "label": "STAGE_PART_CIRCLE", "category": "Terrain",
+		"placeable": true, "sized": true, "rotatable": true, "shows_direction": false, "cost": 2,
+		"default_size": Vector2(128, 128), "min_size": Vector2(32, 32),
+		"color": Color("e8e2d0"), "icon": "res://art/stage_parts/circle.svg", "params": {}},
+	"HalfCircle": {"scene": SHAPE_SCENE, "shape": "half_circle", "label": "STAGE_PART_HALF_CIRCLE", "category": "Terrain",
+		"placeable": true, "sized": true, "rotatable": true, "shows_direction": false, "cost": 2,
+		"default_size": Vector2(240, 80), "min_size": Vector2(32, 16),
+		"color": Color("e8e2d0"), "icon": "res://art/stage_parts/half_circle.svg", "params": {}},
+	"RoundedSlab": {"scene": SHAPE_SCENE, "shape": "rounded_slab", "label": "STAGE_PART_ROUNDED_SLAB", "category": "Terrain",
+		"placeable": true, "sized": true, "rotatable": true, "shows_direction": false, "cost": 2,
+		"default_size": Vector2(240, 48), "min_size": Vector2(32, 24),
+		"color": Color("e8e2d0"), "icon": "res://art/stage_parts/rounded_slab.svg", "params": {}},
+	# Drawn by the editor's polygon and freehand tools, not placed from the palette.
+	"Polygon": {"scene": SHAPE_SCENE, "shape": "polygon", "label": "STAGE_PART_POLYGON", "category": "Terrain",
+		"placeable": false, "sized": false, "rotatable": true, "shows_direction": false, "cost": 2, "default_size": Vector2.ZERO,
+		"color": Color("e8e2d0"), "icon": "res://art/stage_parts/polygon.svg",
+		"params": {"corners": {"type": "corners", "required": true, "label": "STAGE_PARAM_CORNERS"}}},
 }
+const SHAPE_SCENE: String = "res://scenes/parts/ShapePart.tscn"
 ## The palette's tabs, in order; one with nothing in it is not shown.
 const CATEGORIES: Array[String] = ["Terrain", "Movers", "Launch", "Surfaces", "Hazards", "Markers"]
 const KILL_FLOOR: String = "KillFloor"
@@ -116,6 +172,278 @@ static func half_extents(size: Vector2, angle: float) -> Vector2:
 		reach = reach.max(corner.abs())
 	return reach
 
+## Whether `type` is a shape part (#1401).
+static func is_shape(type: Variant) -> bool:
+	return (CATALOGUE.get(type, {}) as Dictionary).has("shape")
+
+## The smallest "size" a sized part of `type` takes.
+static func min_size(type: Variant) -> Vector2:
+	return (CATALOGUE.get(type, {}) as Dictionary).get("min_size", Vector2(MIN_PART_SIDE, MIN_PART_SIDE))
+
+## A part's outline about its "pos", before its turn: a shape's own, a box's
+## four corners (clockwise from its top left), nothing for the kill floor or a
+## polygon without corners. Takes a part in JSON or normalised shape.
+static func local_outline(part: Dictionary) -> PackedVector2Array:
+	var entry: Dictionary = CATALOGUE.get(part.get("type"), {})
+	var shape: String = String(entry.get("shape", ""))
+	var params: Dictionary = part.get("params", {})
+	var out := PackedVector2Array()
+	if shape == "polygon":
+		var corners: Variant = params.get("corners")
+		if corners is Array or corners is PackedVector2Array:
+			for corner: Variant in corners:
+				out.append(_point(corner))
+		return out
+	if not bool(entry.get("sized", false)):
+		return out
+	var size: Vector2 = _point(part.get("size", entry["default_size"]))
+	var half: Vector2 = size * 0.5
+	match shape:
+		"ramp":
+			if bool(params.get("flipped", false)): # rises to the left
+				return PackedVector2Array([-half, half, Vector2(-half.x, half.y)])
+			return PackedVector2Array([Vector2(-half.x, half.y), Vector2(half.x, -half.y), half])
+		"triangle":
+			return PackedVector2Array([Vector2(0, -half.y), half, Vector2(-half.x, half.y)])
+		"circle":
+			for i in CIRCLE_SIDES:
+				out.append(Vector2.from_angle(TAU * i / CIRCLE_SIDES - PI * 0.5) * half)
+			return out
+		"half_circle": # the dome up, its flat side the bottom of the box
+			@warning_ignore("integer_division")
+			var sides: int = CIRCLE_SIDES / 2
+			for i in sides + 1:
+				var at: Vector2 = Vector2.from_angle(PI + PI * i / sides)
+				out.append(Vector2(at.x * half.x, half.y + at.y * size.y))
+			return out
+		"rounded_slab":
+			var radius: float = minf(minf(size.x, size.y) / 3.0, SLAB_RADIUS)
+			var inner: Vector2 = half - Vector2(radius, radius)
+			var centres: Array[Vector2] = [-inner, Vector2(inner.x, -inner.y), inner, Vector2(-inner.x, inner.y)]
+			for k in 4:
+				for i in SLAB_STEPS + 1:
+					out.append(centres[k] + Vector2.from_angle(PI + PI * 0.5 * (k + float(i) / SLAB_STEPS)) * radius)
+			return out
+	return PackedVector2Array([-half, Vector2(half.x, -half.y), half, Vector2(-half.x, half.y)])
+
+## A part's `local_outline()` turned and put at its "pos".
+static func world_outline(part: Dictionary) -> PackedVector2Array:
+	var at := Transform2D(deg_to_rad(float(part.get("rotation", 0.0))), _point(part["pos"]))
+	return at * local_outline(part)
+
+## The box round `points` (empty without any).
+static func outline_box(points: PackedVector2Array) -> Rect2:
+	if points.is_empty():
+		return Rect2()
+	var box := Rect2(points[0], Vector2.ZERO)
+	for p: Vector2 in points:
+		box = box.expand(p)
+	return box
+
+## The corners a part counts against MAX_STAGE_CORNERS: a shape's, else none.
+static func corner_count(part: Dictionary) -> int:
+	return local_outline(part).size() if is_shape(part.get("type")) else 0
+
+## Why a shape cannot have this outline, or "" when it can. Where it may stand
+## is checked with the whole part, by `validate()`.
+static func outline_problem(outline: PackedVector2Array, turn: float = 0.0, at: Vector2 = Vector2.ZERO) -> String:
+	match outline_fault(outline, turn, at):
+		"corners":
+			return "needs %d to %d corners" % [MIN_CORNERS, MAX_CORNERS]
+		"number":
+			return "has a corner that is not a number"
+		"oversize":
+			return "is oversize (max %dx%d)" % [int(MAX_PART_WIDTH), int(MAX_PART_HEIGHT)]
+		"edge":
+			return "has an edge shorter than %d px" % int(MIN_EDGE)
+		"crosses":
+			return "crosses or touches itself"
+		"area":
+			return "covers less than %d px²" % int(MIN_SHAPE_AREA)
+		"pieces":
+			return "cannot be split into convex pieces"
+	return ""
+
+## Which rule `outline_problem()` would give, as a word the editor translates
+## ("corners", "number", "oversize", "edge", "crosses", "area", "pieces"), or "".
+static func outline_fault(outline: PackedVector2Array, turn: float = 0.0, at: Vector2 = Vector2.ZERO) -> String:
+	var n: int = outline.size()
+	if n < MIN_CORNERS or n > MAX_CORNERS: # before anything that grows with them
+		return "corners"
+	for p: Vector2 in outline:
+		if not p.is_finite():
+			return "number"
+	var box: Rect2 = outline_box(outline)
+	if box.size.x > MAX_PART_WIDTH + BOUNDS_SLACK or box.size.y > MAX_PART_HEIGHT + BOUNDS_SLACK:
+		return "oversize"
+	for i in n:
+		if outline[i].distance_to(outline[(i + 1) % n]) < MIN_EDGE - BOUNDS_SLACK:
+			return "edge"
+	if _touches_itself(outline):
+		return "crosses"
+	if _area(outline) < MIN_SHAPE_AREA - BOUNDS_SLACK:
+		return "area"
+	# As the part ends up (turned by `turn` radians, at `at`): it must split there
+	# and the engine must be able to fill it.
+	for points: PackedVector2Array in [outline, Transform2D(turn, at) * outline]:
+		if Geometry2D.triangulate_polygon(points).is_empty():
+			return "pieces"
+	if convex_pieces(outline, turn).is_empty():
+		return "pieces"
+	return ""
+
+## `outline` as convex polygons that cover it, for a part turned `turn` radians,
+## or none when it cannot be split. A convex outline is one piece, so it has no
+## seams. A concave one is cut along lines that stand upright in the stage, so no
+## seam runs along the ground and no thin wedge lies under it: a fighter walks
+## over the joints as over one platform (Godot's own decomposition leaves wedges
+## that a body sinks into).
+static func convex_pieces(outline: PackedVector2Array, turn: float = 0.0) -> Array[PackedVector2Array]:
+	var pieces: Array[PackedVector2Array] = []
+	var clean: PackedVector2Array = _without_straight_corners(outline)
+	if clean.size() < 3:
+		return pieces
+	var turns: int = 0
+	for i in clean.size():
+		var cross: float = (clean[(i + 1) % clean.size()] - clean[i]).cross(clean[(i + 2) % clean.size()] - clean[(i + 1) % clean.size()])
+		turns |= 1 if cross > 0.0 else 2
+	if turns != 3:
+		pieces.append(clean)
+		return pieces
+	var back := Transform2D(-turn, Vector2.ZERO)
+	var covered: float = 0.0
+	for piece: PackedVector2Array in _upright_pieces(Transform2D(turn, Vector2.ZERO) * clean):
+		if _area(piece) > 0.5:
+			pieces.append(back * piece)
+			covered += _area(piece)
+	# Snapping to the cuts moves an edge a hair at most, so the slack is by length.
+	var length: float = 0.0
+	for i in outline.size():
+		length += outline[i].distance_to(outline[(i + 1) % outline.size()])
+	if absf(covered - _area(outline)) > 1.0 + 0.02 * length:
+		pieces.clear()
+	return pieces
+
+## A simple polygon cut at each corner's x into trapezoids, neighbours joined
+## while the two stay convex.
+static func _upright_pieces(corners: PackedVector2Array) -> Array[PackedVector2Array]:
+	# Corners all but above one another share an x, so no strip is a hair wide.
+	var xs: Array[float] = []
+	var sorted: Array = Array(corners)
+	sorted.sort_custom(func(a: Vector2, b: Vector2) -> bool: return a.x < b.x)
+	for p: Vector2 in sorted:
+		if xs.is_empty() or p.x - xs[xs.size() - 1] > STRIP_SLACK:
+			xs.append(p.x)
+	var points: PackedVector2Array = corners.duplicate()
+	for i in points.size():
+		var near: int = clampi(xs.bsearch(points[i].x, false) - 1, 0, xs.size() - 1)
+		points[i].x = xs[near]
+	# Each piece: {"top", "bottom"}, its two chains from left to right.
+	var made: Array[Dictionary] = []
+	var open: Array[Dictionary] = []
+	for s in xs.size() - 1:
+		var left: float = xs[s]
+		var right: float = xs[s + 1]
+		var spans: Array[PackedVector2Array] = []
+		for i in points.size():
+			var a: Vector2 = points[i]
+			var b: Vector2 = points[(i + 1) % points.size()]
+			if minf(a.x, b.x) <= left and maxf(a.x, b.x) >= right:
+				spans.append(PackedVector2Array([Vector2(left, lerpf(a.y, b.y, (left - a.x) / (b.x - a.x))),
+						Vector2(right, lerpf(a.y, b.y, (right - a.x) / (b.x - a.x)))]))
+		spans.sort_custom(func(a: PackedVector2Array, b: PackedVector2Array) -> bool: return a[0].y + a[1].y < b[0].y + b[1].y)
+		var next: Array[Dictionary] = []
+		for k in range(0, spans.size() - 1, 2): # inside, from each edge to the next
+			var top: PackedVector2Array = spans[k]
+			var bottom: PackedVector2Array = spans[k + 1]
+			var joined: Dictionary = {}
+			for piece: Dictionary in open:
+				if _joins(piece, top, bottom):
+					joined = piece
+					break
+			if joined.is_empty():
+				joined = {"top": top, "bottom": bottom}
+				made.append(joined)
+			else:
+				joined["top"] = (joined["top"] as PackedVector2Array) + top.slice(1)
+				joined["bottom"] = (joined["bottom"] as PackedVector2Array) + bottom.slice(1)
+			next.append(joined)
+		open = next
+	var out: Array[PackedVector2Array] = []
+	for piece: Dictionary in made:
+		var round_it: PackedVector2Array = (piece["bottom"] as PackedVector2Array).duplicate()
+		round_it.reverse()
+		var clean: PackedVector2Array = _without_straight_corners((piece["top"] as PackedVector2Array) + round_it)
+		if clean.size() >= 3:
+			out.append(clean)
+	return out
+
+## Whether the strip from `top` to `bottom` carries `piece` on and stays convex:
+## the same side between them, the top bending no way but down and the bottom up.
+static func _joins(piece: Dictionary, top: PackedVector2Array, bottom: PackedVector2Array) -> bool:
+	var above: PackedVector2Array = piece["top"]
+	var below: PackedVector2Array = piece["bottom"]
+	if above[above.size() - 1].distance_to(top[0]) > 0.01 or below[below.size() - 1].distance_to(bottom[0]) > 0.01:
+		return false
+	var was_above: Vector2 = above[above.size() - 1] - above[above.size() - 2]
+	var was_below: Vector2 = below[below.size() - 1] - below[below.size() - 2]
+	# Unit edges, so the slack is an angle however long they are.
+	return was_above.normalized().cross((top[1] - top[0]).normalized()) >= -JOIN_SLACK \
+			and was_below.normalized().cross((bottom[1] - bottom[0]).normalized()) <= JOIN_SLACK
+
+## `points` without the corners that lie on the line from one neighbour to the
+## next (or on a neighbour), which add nothing to collide with.
+static func _without_straight_corners(points: PackedVector2Array) -> PackedVector2Array:
+	var apart := PackedVector2Array()
+	for p: Vector2 in points:
+		if apart.is_empty() or apart[apart.size() - 1].distance_to(p) > 0.05:
+			apart.append(p)
+	if apart.size() > 1 and apart[0].distance_to(apart[apart.size() - 1]) <= 0.05:
+		apart.remove_at(apart.size() - 1)
+	# One at a time, each judged against the neighbours still there: of two all
+	# but on top of one another, only one goes.
+	var k: int = 0
+	var kept_run: int = 0
+	while apart.size() >= 3 and kept_run < apart.size():
+		k %= apart.size()
+		if _off_segment(apart[k], apart[k - 1], apart[(k + 1) % apart.size()]) > 0.05:
+			k += 1
+			kept_run += 1
+		else:
+			apart.remove_at(k)
+			kept_run = 0
+	return apart
+
+static func _area(points: PackedVector2Array) -> float:
+	var twice: float = 0.0
+	for i in points.size():
+		twice += points[i].cross(points[(i + 1) % points.size()])
+	return absf(twice) * 0.5
+
+## Whether two edges cross or touch anywhere but at the corner neighbours share.
+static func _touches_itself(outline: PackedVector2Array) -> bool:
+	var n: int = outline.size()
+	for i in n:
+		var a: Vector2 = outline[i]
+		var b: Vector2 = outline[(i + 1) % n]
+		# Folded back along itself at corner b.
+		var c: Vector2 = outline[(i + 2) % n]
+		if _off_segment(c, a, b) < TOUCH_SLACK or _off_segment(a, b, c) < TOUCH_SLACK:
+			return true
+		for j in range(i + 2, n):
+			if i == 0 and j == n - 1:
+				continue
+			var d: Vector2 = outline[j]
+			var e: Vector2 = outline[(j + 1) % n]
+			var across: bool = (b - a).cross(d - a) * (b - a).cross(e - a) < 0.0 and (e - d).cross(a - d) * (e - d).cross(b - d) < 0.0
+			if across or minf(minf(_off_segment(d, a, b), _off_segment(e, a, b)),
+					minf(_off_segment(a, d, e), _off_segment(b, d, e))) < TOUCH_SLACK:
+				return true
+	return false
+
+static func _off_segment(p: Vector2, a: Vector2, b: Vector2) -> float:
+	return p.distance_to(Geometry2D.get_closest_point_to_segment(p, a, b))
+
 static func _point(v: Variant) -> Vector2:
 	return v if v is Vector2 else Vector2(float(v[0]), float(v[1]))
 
@@ -144,6 +472,7 @@ static func validate(data: Variant) -> Dictionary:
 	var kill_floors: int = 0
 	var clean_parts: Array = []
 	var capacity: int = 0
+	var corners: int = 0
 	for i in parts.size():
 		var res: Dictionary = _check_part(parts[i], i, schema)
 		if res.has("reason"):
@@ -151,6 +480,9 @@ static func validate(data: Variant) -> Dictionary:
 		if res["part"]["type"] == KILL_FLOOR:
 			kill_floors += 1
 		capacity += int(CATALOGUE[res["part"]["type"]]["cost"])
+		corners += corner_count(res["part"])
+		if corners > MAX_STAGE_CORNERS:
+			return _reject("too many corners in the stage's shapes (the cap is %d)" % MAX_STAGE_CORNERS)
 		clean_parts.append(res["part"])
 	if kill_floors == 0:
 		return _reject("no KillFloor part (every stage needs one)")
@@ -248,6 +580,18 @@ static func check_param(spec: Dictionary, value: Variant) -> Dictionary:
 					return {"ok": false, "reason": "has a point out of bounds"}
 				out.append(q)
 			return {"ok": true, "value": out}
+		"corners":
+			if typeof(value) != TYPE_ARRAY or (value as Array).size() < MIN_CORNERS or (value as Array).size() > MAX_CORNERS:
+				return {"ok": false, "reason": "must be a list of %d to %d corners" % [MIN_CORNERS, MAX_CORNERS]}
+			var list: Array = []
+			for raw in value:
+				var at: Variant = _vec(raw)
+				if at == null:
+					return {"ok": false, "reason": "must be a list of [x, y] corners"}
+				if absf(at.x) > MAX_PART_WIDTH or absf(at.y) > MAX_PART_HEIGHT:
+					return {"ok": false, "reason": "has a corner too far from its centre"}
+				list.append(at)
+			return {"ok": true, "value": list}
 	return {"ok": false, "reason": "has an unknown setting type"}
 
 static func _json_params(params: Dictionary) -> Dictionary:
@@ -286,7 +630,10 @@ static func _check_part(raw: Variant, i: int, schema: int = SCHEMA_VERSION) -> D
 		var size: Variant = _vec(p.get("size"))
 		if size == null:
 			return {"reason": "part %d (%s) needs size [w, h] numbers" % [i, type]}
-		if size.x < MIN_PART_SIDE or size.y < MIN_PART_SIDE:
+		var least: Vector2 = min_size(type)
+		if size.x < least.x or size.y < least.y:
+			if spec.has("min_size"):
+				return {"reason": "part %d (%s) is smaller than %dx%d px" % [i, type, int(least.x), int(least.y)]}
 			return {"reason": "part %d (%s) is smaller than %d px on a side" % [i, type, int(MIN_PART_SIDE)]}
 		if size.x > MAX_PART_WIDTH or size.y > MAX_PART_HEIGHT:
 			return {"reason": "part %d (%s) is oversize (max %dx%d)" % [i, type, int(MAX_PART_WIDTH), int(MAX_PART_HEIGHT)]}
@@ -321,6 +668,18 @@ static func _check_part(raw: Variant, i: int, schema: int = SCHEMA_VERSION) -> D
 			return {"reason": "part %d (%s) param '%s' %s" % [i, type, str(k), checked["reason"]]}
 		clean_params[k] = checked["value"]
 	clean["params"] = clean_params
+	for k: String in allowed:
+		if bool((allowed[k] as Dictionary).get("required", false)) and not clean_params.has(k):
+			return {"reason": "part %d (%s) needs '%s'" % [i, type, k]}
+	if spec.has("shape"):
+		var outline: PackedVector2Array = local_outline(clean)
+		var problem: String = outline_problem(outline, deg_to_rad(float(clean.get("rotation", 0.0))), pos)
+		if problem != "":
+			return {"reason": "part %d (%s) %s" % [i, type, problem]}
+		if not spec["sized"]: # a sized one's box is checked above
+			for corner: Vector2 in world_outline(clean):
+				if absf(corner.x) > BOUNDS_X + BOUNDS_SLACK or absf(corner.y) > BOUNDS_Y + BOUNDS_SLACK:
+					return {"reason": "part %d (%s) reaches out of bounds" % [i, type]}
 	if bool(clean_params.get("one_way", false)) and one_way_too_steep(float(clean.get("rotation", 0.0))):
 		return {"reason": "part %d (%s) is too steep to be one-way (at most %d degrees)" % [i, type, int(MAX_ONE_WAY_TILT)]}
 	for k in p:
