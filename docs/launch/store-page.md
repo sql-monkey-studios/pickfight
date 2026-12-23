@@ -13,15 +13,15 @@
 
 ## Short description
 
-PickFight is a same-room party brawler for up to 8 players. No controllers needed: everyone scans a QR code and fights with their phone, swinging a pickaxe, sword or grappling hook across 47 stages. Play on the couch, online by room code, or solo against bots.
+Inspired by Getting Over It and Stick Fight, PickFight is a party brawler where your weapon is your arm: swing, climb and fling yourself across dozens of stages. Play online, each on your own computer, or in one room with phones as controllers. Both are the full game, and bots cover solo play.
 
-(260 characters; Steam's limit is 300.)
+(294 characters; Steam's limit is 300.)
 
 ## Long description
 
-**8 players. No controllers. Just scan the QR.**
+PickFight is a physics platform fighter for up to eight players, and you can play it two ways. Online, everyone plays on their own computer with a mouse or gamepad and joins the room with a code. In one room, a computer (or a Steam Deck) runs the shared screen and everyone else scans a QR code to use the phone already in their pocket as a controller, with no app to install and no account to make.
 
-PickFight is a same-room platform fighter for up to eight players. One computer (or a Steam Deck) runs the shared screen. Everybody else joins by scanning a QR code with the phone already in their pocket. No app to install, no pads to hunt for, no account to make. Your thumb drags the weapon, and the weapon is your arm: swing it, plant it in a wall, haul yourself up a cliff, knock your friends into the lava.
+You drag your weapon with your thumb, mouse or stick, and that weapon is your arm: swing it, plant it in a wall, haul yourself up a cliff, knock your friends into the lava.
 
 Movement is physics, not buttons. Your weapon is a jointed arm that bites into the ground, so climbing, swinging and throwing yourself across gaps are all the same drag. It is scrappy, a bit clumsy on purpose, and funny to watch.
 
@@ -106,15 +106,17 @@ Translations are machine-made (Claude) with volunteer proofreading credited in-g
 
 Phones need a modern browser and the same Wi-Fi as the host (Couch), or any internet connection (relay fallback and Online). The host needs a network that lets devices talk to each other; guest Wi-Fi often blocks this.
 
+A dash under Recommended means leave that field blank in Steamworks: it would only repeat the minimum.
+
 ### Windows
 
 | | Minimum | Recommended |
 | --- | --- | --- |
 | OS | Windows 10 64-bit | Windows 10 or 11 64-bit |
 | Processor | Dual-core, about 2.0 GHz | Quad-core, about 3.0 GHz |
-| Memory | 2 GB RAM | 4 GB RAM |
+| Memory | 4 GB RAM | — |
 | Graphics | OpenGL 3.3 capable (Intel HD 4000 class) | Any dedicated or recent integrated GPU |
-| Storage | 500 MB | 500 MB |
+| Storage | 500 MB | — |
 | Network | Wi-Fi or LAN for phones | Broadband for Online |
 
 ### macOS
@@ -123,9 +125,9 @@ Phones need a modern browser and the same Wi-Fi as the host (Couch), or any inte
 | --- | --- | --- |
 | OS | macOS 10.13 or later (verify against the 4.6 export) | macOS 12 or later |
 | Processor | Intel dual-core or Apple Silicon | Apple Silicon or Intel quad-core |
-| Memory | 2 GB RAM | 4 GB RAM |
+| Memory | 4 GB RAM | — |
 | Graphics | OpenGL 3.3 capable (Intel HD 4000 class) | Apple Silicon integrated |
-| Storage | 500 MB | 500 MB |
+| Storage | 500 MB | — |
 
 The build is a universal app; notarization is planned for Steam launch.
 
@@ -133,10 +135,10 @@ The build is a universal app; notarization is planned for Steam launch.
 
 | | Minimum | Recommended |
 | --- | --- | --- |
-| OS | 64-bit (x86_64) distribution with glibc, SteamOS 3 / Steam Deck | Same |
+| OS | 64-bit (x86_64) distribution with glibc, SteamOS 3 / Steam Deck | — |
 | Processor | Dual-core, about 2.0 GHz | Quad-core, about 3.0 GHz |
-| Memory | 2 GB RAM | 4 GB RAM |
+| Memory | 4 GB RAM | — |
 | Graphics | OpenGL 3.3 capable (Mesa or proprietary) | Any recent GPU |
-| Storage | 500 MB | 500 MB |
+| Storage | 500 MB | — |
 
 Storage is a guess (the GodotSteam libraries alone add about 30 MB to each export); replace it with the real depot size.

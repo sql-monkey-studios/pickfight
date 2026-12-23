@@ -1,6 +1,6 @@
 # Content survey and age rating: suggested answers
 
-**DRAFT — needs owner approval.** These are suggested answers for Steam's content survey (the mature-content questionnaire in Steamworks) and the IARC age-rating questionnaire Steam shows during store setup. Form names and wording change: **verify** each question against the live form. Answer honestly from the shipped build; if a later update changes a row, redo the survey.
+**Approved by the owner on Dec 23, 2026** (#1390). Not yet entered in Steamworks. These are the answers for Steam's content survey (the mature-content questionnaire in Steamworks) and the IARC age-rating questionnaire Steam shows during store setup. Form names and wording change: **verify** each question against the live form. Answer honestly from the shipped build; if a later update changes a row, redo the survey.
 
 Basis: `docs/FEATURES.md`, `docs/steam-readiness.md` (item 3.1), `docs/launch/owner-decisions.md`. The game has square cartoon characters with eyes and hats, jointed weapons, and hazards; characters are knocked out and burst into shapes, with no blood or gore.
 
@@ -19,7 +19,7 @@ Basis: `docs/FEATURES.md`, `docs/steam-readiness.md` (item 3.1), `docs/launch/ow
 | Online interaction with strangers? | No public matchmaking | Online play is by private room code or Steam friend invite; no public lobbies at launch (owner decision). |
 | In-game chat? | No | There is no chat. |
 | Flashing lights or photosensitivity concerns? | Mention it | Hit effects and bounce pads flash; the game has a Reduce flashes option and a Screen shake off option. |
-| Uses generative AI? | Disclose translations only | Translations are AI-assisted (owner decision Oct 18: disclose the AI-assisted translations only). The owner leans toward disclosing nothing; the agent advises disclosing. Owner's call. |
+| Uses generative AI? | Disclose translations only | Translations are AI-assisted; disclose those only (owner decision, Oct 18). |
 
 ## IARC age rating questionnaire
 

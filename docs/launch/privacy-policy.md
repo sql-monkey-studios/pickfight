@@ -1,6 +1,6 @@
 # PickFight privacy policy
 
-**DRAFT — needs owner approval.** Not legal advice; have it read before it goes on the store page. Facts come from `docs/FEATURES.md`, `docs/steam-readiness.md` (telemetry paragraph), `docs/crash-reporting.md`, the in-game notice text and the sender scripts. Re-check each statement against the code before publishing.
+**Text approved by the owner on Dec 23, 2026** (#1389). Not yet published: fill in the effective date when it goes up. Not legal advice; have it read before it goes on the store page. Facts come from `docs/FEATURES.md`, `docs/steam-readiness.md` (telemetry paragraph), `docs/crash-reporting.md`, the in-game notice text and the sender scripts. Re-check each statement against the code before publishing.
 
 Effective date: [effective date]
 Contact: tommy@sqlmonkeystudios.com

@@ -27,13 +27,13 @@ Eight players, one screen, no controllers: scan a QR code and fight with your ph
 
 ## Short description
 
-PickFight is a same-room party brawler for up to 8 players. No controllers needed: everyone scans a QR code and fights with their phone, swinging a pickaxe, sword or grappling hook across 43 stages. Play on the couch, online by room code, or solo against bots.
+Inspired by Getting Over It and Stick Fight, PickFight is a party brawler where your weapon is your arm: swing, climb and fling yourself across dozens of stages. Play online, each on your own computer, or in one room with phones as controllers. Both are the full game, and bots cover solo play.
 
 ## About
 
-PickFight is a same-room platform fighter for up to eight players. One computer (or a Steam Deck) runs the shared screen. Everybody else joins by scanning a QR code with the phone in their pocket. There is no app to install and no account to make.
+PickFight is a physics platform fighter for up to eight players, and you can play it two ways. Online, everyone plays on their own computer with a mouse or gamepad and joins the room with a code. In one room, a computer (or a Steam Deck) runs the shared screen and everyone else scans a QR code to use the phone already in their pocket as a controller, with no app to install and no account to make.
 
-Your thumb drags the weapon, and the weapon is your arm. Swing it, plant it in a wall, haul yourself up a cliff, and knock your friends into the lava. Movement is physics, not buttons. It is scrappy and a bit clumsy on purpose, and it is funny to watch.
+You drag your weapon with your thumb, mouse or stick, and that weapon is your arm: swing it, plant it in a wall, haul yourself up a cliff, knock your friends into the lava. Movement is physics, not buttons. It is scrappy and a bit clumsy on purpose, and it is funny to watch.
 
 ## Features
 
