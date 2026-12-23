@@ -21,6 +21,11 @@ jobs:
       - name: Deploy
         if: env.FLY_API_TOKEN != ''
         run: flyctl deploy --remote-only --config relay/fly.toml --dockerfile relay/Dockerfile
+      # A relay that does not hand out room codes fails the deploy (#1428). Fly
+      # calls the machine healthy as soon as it starts, so ask for real rooms.
+      - name: The live relay hands out room codes
+        if: env.FLY_API_TOKEN != ''
+        run: python3 tools/relay_smoke.py wss://pickfight-relay.fly.dev --rooms 10 --max-seconds 3 --wait 60
       - name: Skipped
         if: env.FLY_API_TOKEN == ''
         run: echo "FLY_API_TOKEN is not set; relay not deployed."

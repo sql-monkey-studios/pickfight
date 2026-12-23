@@ -1,0 +1,24 @@
+# Builds the relay's image and asks it for room codes under a memory limit (#1428).
+# The live relay has 256 MB for the whole machine, and it stopped answering when
+# the image loaded the game's autoloads (about 160 MB). 96 MB with no swap leaves
+# room for the relay alone; the image that failed is killed at this limit.
+name: relay-image
+on:
+  pull_request:
+    paths: [relay/**, tools/relay_smoke.py, .github/workflows/relay-image.yml]
+jobs:
+  smoke:
+    name: relay image hands out room codes
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: docker build -f relay/Dockerfile -t relay .
+      - name: Run with 96 MB
+        run: docker run -d --name relay --memory 96m --memory-swap 96m -p 127.0.0.1:9080:9080 relay
+      - name: Ask for room codes
+        run: python3 tools/relay_smoke.py ws://127.0.0.1:9080 --rooms 10 --max-seconds 3 --wait 30
+      - name: Relay log
+        if: always()
+        run: docker logs relay; docker inspect relay --format 'oom={{.State.OOMKilled}} status={{.State.Status}}'
