@@ -24,7 +24,7 @@ Do in order. Tick each when done.
 
 - [ ] Settle the signup entity with Austin (#685) and sign up in Nov 2026. (owner and Austin)
 - [ ] Create the main app and note the app ID and depot IDs, one depot per OS (Windows, macOS, Linux). See `docs/steam-upload.md` and #540.
-- [ ] Coming Soon page live mid-Dec 2026. Draft text: [store-page.md](store-page.md).
+- [ ] Coming Soon page live mid-Dec 2026. Approved text: [store-page.md](store-page.md).
 - [ ] Create the Playtest as a separate free app linked to the main game. Its sign-up button sits on the main store page, and Steam's review checks only its images (playbook). Playtest app ID: TODO.
 - [ ] Choose sign-up mode. The playbook suggests Limited (admit in batches) with Friend Invites (experimental, 1 to 3 invites per tester) because it is a party game. Decision: TODO, owner and Austin.
 - [ ] Register by about Dec 28 2026. Review lead time on Valve's side: TODO, check in Steamworks.

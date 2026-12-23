@@ -182,7 +182,7 @@ Existing online work this builds on: relay with room codes (#238, ADR-0019), hos
 | 7.5 | Deck Verified submission | owner | 7.2, 7.3, store page live | todo |
 
 ### 8. Localization
-All in-game text is translatable (#367) and ships in English plus the 8 languages in the decisions table (#688). The translations are machine-made and not yet proofread: volunteer proofreaders get credited in-game, and every language in the `CREDITS.md` Translations table is still open. Store page text in all 8 languages is drafted in `docs/launch/store-page-l10n.md` (#740), needing owner approval and proofreading. AI disclosure on Steam: the AI-assisted translations only (owner, `docs/launch/owner-decisions.md`). Status: partial.
+All in-game text is translatable (#367) and ships in English plus the 8 languages in the decisions table (#688). The translations are machine-made and not yet proofread: volunteer proofreaders get credited in-game, and every language in the `CREDITS.md` Translations table is still open. Store page text in all 8 languages is in `docs/launch/store-page-l10n.md` (#740), translated from the English approved Dec 23 (#1317); it still needs volunteer proofreading. AI disclosure on Steam: the AI-assisted translations only (owner, `docs/launch/owner-decisions.md`). Status: partial.
 
 ### 9. Release gates (owner)
 | # | Item | Who | Status |
