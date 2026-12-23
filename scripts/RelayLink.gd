@@ -33,7 +33,7 @@ signal peer_left(peer: int)
 ## A remote client sent an envelope: `kind` and its `payload` bytes.
 signal frame_received(peer: int, kind: int, payload: PackedByteArray)
 ## The relay answered the host's {"t":"echo","n":N} (issue #1195, the host leg).
-signal echo_received(n: int)
+signal echo_received(n: int, stall_msec: int)
 
 var _socket: WebSocketPeer = null
 var _state: String = STATE_OFFLINE
@@ -296,7 +296,9 @@ func _handle_control(text: String) -> void:
 		"echo":
 			var n: Variant = msg.get("n")
 			if n is float or n is int:
-				echo_received.emit(int(n))
+				# #1396: the relay's own longest pause; -1 from an older relay.
+				var stall: Variant = msg.get("stall")
+				echo_received.emit(int(n), int(stall) if (stall is float or stall is int) and stall >= 0 else -1)
 
 func _handle_frame(pkt: PackedByteArray) -> void:
 	if pkt.size() < 2:

@@ -1,7 +1,8 @@
 extends RefCounted
 ## The in-match Online ping readout (issue #1195): one small label in the
 ## host's screen-space HUD, a line per remote seat ("<name>  <ping>  (delay N
-## ms)") and a last line for the host's own leg to the relay, in the worst of
+## ms)  N fps  gap N ms") and a last line for the host's own leg to the relay,
+## its frame rate and the relay's longest pause (issue #1396), in the worst of
 ## its lines' ping colours.
 ##
 ## Both the host (`RoundManager`) and the Online joiner (`RemoteClient._build_hud`)
@@ -45,16 +46,29 @@ static func make(ui_root: Node) -> Label:
 	return label
 
 ## One remote seat's line: its name, round trip (`PING_MS`) and, once the
-## joiner has measured it, its felt input-to-screen delay (`FELT_MS`).
-static func line(name: String, ping_msec: int, felt_msec: int) -> String:
+## joiner has measured it, its felt input-to-screen delay (`FELT_MS`), then its
+## frame rate and longest snapshot wait (#1396), each left out while unknown.
+static func line(name: String, ping_msec: int, felt_msec: int, fps: int = -1, gap_msec: int = -1) -> String:
 	var text: String = name + "  " + (TranslationServer.translate("PING_MS") % ping_msec if ping_msec >= 0 else "…")
 	if felt_msec >= 0:
 		text += "  (" + TranslationServer.translate("FELT_MS") % felt_msec + ")"
+	if fps >= 0:
+		text += "  " + TranslationServer.translate("FPS_VALUE") % fps
+	if gap_msec >= 0:
+		text += "  " + TranslationServer.translate("SNAPSHOT_GAP_MS") % gap_msec
 	return text
 
-## The host's own leg to the relay, the readout's last line.
-static func host_leg_line(leg_msec: int) -> String:
-	return TranslationServer.translate("HOST_LEG_MS") % leg_msec
+## The host's own leg to the relay, its frame rate and the relay's longest
+## pause, the readout's last line; "" with all three unknown.
+static func host_line(leg_msec: int, fps: int, stall_msec: int) -> String:
+	var parts: PackedStringArray = []
+	if leg_msec >= 0:
+		parts.append(TranslationServer.translate("HOST_LEG_MS") % leg_msec)
+	if fps > 0:
+		parts.append(TranslationServer.translate("HOST_FPS") % fps)
+	if stall_msec >= 0:
+		parts.append(TranslationServer.translate("RELAY_STALL_MS") % stall_msec)
+	return "  ".join(parts)
 
 ## The colour of the whole label: the worst of `pings` (ms) by the lobby's rule.
 static func color_of(pings: Array) -> Color:

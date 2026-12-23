@@ -3448,7 +3448,8 @@ func _ping_readout_tick() -> void:
 			continue
 		var ping: int = _controller_server.slot_ping_msec(slot)
 		var felt: int = _controller_server.slot_felt_msec(slot)
-		lines.append(PingReadoutScript.line(_slot_name(slot), ping, felt))
+		var lag: Dictionary = _controller_server.slot_client_lag(slot) # #1396
+		lines.append(PingReadoutScript.line(_slot_name(slot), ping, felt, lag["fps"], lag["gap"]))
 		pings.append(ping)
 	var shown: bool = not lines.is_empty() and (_state == State.ROUND_ACTIVE or _state == State.ROUND_END)
 	if not shown and ui_root.get_node_or_null(PingReadoutScript.NODE_NAME) == null:
@@ -3457,9 +3458,10 @@ func _ping_readout_tick() -> void:
 	label.visible = shown
 	if not shown:
 		return
-	var leg: int = int(_controller_server.get("relay_rtt_msec"))
-	if leg >= 0:
-		lines.append(PingReadoutScript.host_leg_line(leg))
+	var host_line: String = PingReadoutScript.host_line(int(_controller_server.get("relay_rtt_msec")),
+		_controller_server.host_fps(), int(_controller_server.get("relay_stall_msec"))) # #1396
+	if host_line != "":
+		lines.append(host_line)
 	label.text = "\n".join(lines)
 	label.add_theme_color_override("font_color", PingReadoutScript.color_of(pings))
 

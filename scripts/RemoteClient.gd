@@ -767,7 +767,11 @@ func _on_host_text(text: String) -> void:
 			_on_looks(msg)
 		"ping":
 			# #1195: the felt delay and whether this joiner shares stats ride along.
-			_send_json({"t": "pong", "n": msg.get("n", 0), "felt": felt_msec(), "share": shares_stats()})
+			# #1396: and this PC's frame rate and longest snapshot wait, so the
+			# host can tell a slow PC or a stalling link from a slow host.
+			_send_json({"t": "pong", "n": msg.get("n", 0), "felt": felt_msec(), "share": shares_stats(),
+				"fps": int(Engine.get_frames_per_second()), "gap": _gap_worst_msec})
+			_gap_worst_msec = -1
 		"release":
 			pass # the host owns the toggle now (#481)
 		"recentre":
@@ -1029,6 +1033,7 @@ func apply_snapshot(snap: Dictionary) -> void:
 	_last_snapshot_msec = Time.get_ticks_msec()
 	if _gap_prev_msec >= 0:
 		_note_snapshot_gap(_last_snapshot_msec - _gap_prev_msec)
+		_gap_worst_msec = maxi(_gap_worst_msec, _last_snapshot_msec - _gap_prev_msec)
 	_gap_prev_msec = _last_snapshot_msec
 	_push_sample()
 	_refresh_hud()
@@ -1366,6 +1371,8 @@ func _modifier_id() -> String:
 
 var _gaps: PackedInt32Array = PackedInt32Array()
 var _gap_prev_msec: int = -1
+## Issue #1396: the longest wait between two snapshots since the last pong.
+var _gap_worst_msec: int = -1
 var _interp_live: float = float(INTERP_MSEC)
 var _interp_slewed_at: int = -1
 

@@ -534,6 +534,7 @@ const SCENARIO_NAMES: PackedStringArray = [
 	"online_client_merges_v2_deltas_976",
 	"remote_client_interpolates_100ms_behind",
 	"remote_client_draws_newest_of_burst_1396",
+	"online_lag_split_names_host_relay_network_1396",
 	"online_remote_input_reaches_physics_same_tick_1396",
 	"remote_client_esc_menu_resume_and_leave",
 	"remote_client_bad_code_returns_to_join",
@@ -2946,6 +2947,8 @@ func _run_scenario(name: String) -> Array[String]:
 			return await _scenario_remote_client_draws_newest_of_burst_1396()
 		"online_remote_input_reaches_physics_same_tick_1396":
 			return await _scenario_online_remote_input_reaches_physics_same_tick_1396()
+		"online_lag_split_names_host_relay_network_1396":
+			return await _scenario_online_lag_split_names_host_relay_network_1396()
 		"remote_client_interpolates_100ms_behind":
 			return await _scenario_remote_client_interpolates_100ms_behind()
 		"remote_client_esc_menu_resume_and_leave":
@@ -32093,6 +32096,76 @@ func _scenario_online_remote_input_reaches_physics_same_tick_1396() -> Array[Str
 		failures.append("the fighter's physics ran with input %s; the relayed %s had already arrived" % [probe.seen[0], Vector2.RIGHT])
 	probe.queue_free()
 	await _online_close_239(rig)
+	_scenario_completed = true
+	return failures
+## Issue #1396: a playtest names its own culprit. The host's readout and its
+## "lag:" log line split the delay into the host (its frame rate), the relay (its
+## longest pause) and each player's PC and link (frame rate, longest wait between
+## snapshots). A relay paused for 300 ms shows up as exactly that.
+func _scenario_online_lag_split_names_host_relay_network_1396() -> Array[String]:
+	var failures: Array[String] = []
+	var rig: Dictionary = await _rc_rig_241(1, failures)
+	if rig.is_empty():
+		return failures
+	var server: Node = rig["server"]
+	var relay: Node = rig["relay"]
+	var rm: Node = rig["rm"]
+	server.ping_interval_msec = 200
+	server.relay_echo_interval_msec = 200
+	server.lag_log_interval_msec = 600000 # read by hand below
+	var client: Node = await _rc_client_241(rig)
+	if not await _rc_joined_241(rig, client, failures) or not await _rc_start_round_241(rig, client, failures):
+		await _rc_close_241(rig)
+		return failures
+	var slot: int = client.slot
+	if not await _wait_for_239(func() -> bool: return int(server.slot_client_lag(slot)["fps"]) >= 0 and server.relay_stall_msec >= 0, 5000):
+		failures.append("no client frame rate (%s) or relay pause (%d) arrived" % [server.slot_client_lag(slot), server.relay_stall_msec])
+		await _rc_close_241(rig)
+		return failures
+	await _wait_for_239(func() -> bool: return false, 600)
+	server.lag_log_line() # starts a fresh window
+	relay.set_process(false)
+	await _wait_for_239(func() -> bool: return false, 300)
+	relay.set_process(true)
+	await _wait_for_239(func() -> bool: return false, 800)
+	var line: String = server.lag_log_line()
+	print("      %s" % line)
+	var shape := RegEx.create_from_string("^lag: host_fps=(\\d+) host_frame_max=\\d+ host_leg=\\d+ relay_stall=(\\d+) \\| slot %d ping=\\d+ felt=-?\\d+ fps=\\d+ snapshot_gap=(\\d+)$" % slot)
+	var found: RegExMatch = shape.search(line)
+	if found == null:
+		failures.append("the log line reads '%s'" % line)
+	else:
+		if int(found.get_string(2)) < 250:
+			failures.append("a relay paused 300 ms reported a stall of %s ms" % found.get_string(2))
+		if int(found.get_string(3)) < 250:
+			failures.append("a 300 ms hole in the snapshots reported as %s ms" % found.get_string(3))
+	# The same numbers on screen, under each player and on the host's line.
+	var readout := preload("res://scripts/PingReadout.gd")
+	await _wait_for_239(func() -> bool: return server.relay_rtt_msec >= 0, 3000)
+	rm.set("_ping_readout_next_msec", 0)
+	rm.call("_ping_readout_tick")
+	var lag: Dictionary = server.slot_client_lag(slot)
+	var label: Label = rm.get_node(rm.score_label_path).get_parent().get_node_or_null(readout.NODE_NAME) as Label
+	var text: String = label.text if label != null else ""
+	for want: String in [tr("HOST_LEG_MS") % server.relay_rtt_msec, tr("HOST_FPS") % server.host_fps(),
+			tr("RELAY_STALL_MS") % server.relay_stall_msec, tr("FPS_VALUE") % int(lag["fps"]),
+			tr("SNAPSHOT_GAP_MS") % int(lag["gap"])]:
+		if not text.contains(want):
+			failures.append("the readout '%s' lacks '%s'" % [text, want])
+	# An older client sends neither number, and junk is never believed.
+	var remote: WebSocketPeer = await _online_remote_239(rig, "old-build-1396")
+	var seat: Dictionary = await _online_wait_239(rig, remote, "slot")
+	var old_slot: int = int(seat.get("slot", -1))
+	for case: Array in [[{}, -1, -1], [{"fps": 30, "gap": 90}, 30, 90], [{"fps": "x", "gap": 1.0e12}, -1, -1]]:
+		if not await _ping_answer_1195(rig, remote, 0, case[0]):
+			failures.append("the second remote was never pinged")
+			break
+		var got: Dictionary = server.slot_client_lag(old_slot)
+		if got["fps"] != case[1] or got["gap"] != case[2]:
+			failures.append("a pong with %s left %s" % [case[0], got])
+	if readout.line("Old", 40, -1) != "Old  " + tr("PING_MS") % 40 or readout.host_line(-1, -1, -1) != "":
+		failures.append("unknown numbers are not left out of the readout")
+	await _rc_close_241(rig)
 	_scenario_completed = true
 	return failures
 func _scenario_remote_client_esc_menu_resume_and_leave() -> Array[String]:

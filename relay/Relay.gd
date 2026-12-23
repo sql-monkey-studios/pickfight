@@ -43,6 +43,10 @@ extends Node
 ##              old relay just keeps today's behaviour; an old host never sends it.
 ##              {"t":"echo","n":N} (issue #1195) is answered with the same
 ##              {"t":"echo","n":N} to that host only (its host-to-relay leg).
+##              The answer also carries "stall": the relay's longest pause in
+##              ms between two of its own loops since that room's last echo
+##              (issue #1396), so a busy or throttled relay names itself. An
+##              old host reads only "n"; an old relay sends no "stall".
 ##
 ## Hardening (issue #580): a client frame over CLIENT_FRAME_MAX_BYTES is dropped
 ## (the host's inbound buffer is the same size as the relay's); a valid reclaim
@@ -204,12 +208,15 @@ class Room:
 	var token: String = ""
 	## When the host socket was lost, msec; 0 while the host is present.
 	var host_gone_msec: int = 0
+	## #1396: the longest gap between two relay loops since the last echo, ms.
+	var stall_msec: int = 0
 
 var _server: TCPServer = null
 var _pending: Array[Pending] = []
 var _rooms: Dictionary = {} # code -> Room
 var _closing: Array[Pending] = [] # refused peers, flushed then closed
 var _proxy_pending: Array = [] # [StreamPeerTCP, PackedByteArray line, deadline msec]
+var _last_loop_msec: int = 0 # #1396
 
 ## Listens on `port`; returns an Error code (OK on success).
 func start(port: int) -> int:
@@ -264,6 +271,8 @@ func _process(_delta: float) -> void:
 	if _server == null:
 		return
 	var now: int = Time.get_ticks_msec()
+	var gap: int = now - _last_loop_msec if _last_loop_msec > 0 else 0
+	_last_loop_msec = now
 	while _server.is_connection_available():
 		var tcp: StreamPeerTCP = _server.take_connection()
 		if tcp == null:
@@ -297,6 +306,7 @@ func _process(_delta: float) -> void:
 			_closing.erase(c)
 
 	for room: Room in _rooms.values():
+		room.stall_msec = maxi(room.stall_msec, gap)
 		_pump_room(room, now)
 	for room: Room in _rooms.values():
 		if room.host_gone_msec == 0 and room.host.get_ready_state() == WebSocketPeer.STATE_CLOSED:
@@ -856,8 +866,9 @@ func _pump_room(room: Room, now: int) -> void:
 			_send_json(room.host, {"t": "left", "peer": id})
 
 ## A host control message: {"t":"drop","peer":N} (issue #580), or
-## {"t":"echo","n":N} (issue #1195), answered with the same text to that host
-## only so it can time its own leg to the relay. Anything else is ignored.
+## {"t":"echo","n":N} (issue #1195), answered to that host only so it can time
+## its own leg to the relay, with the room's "stall" (#1396). Anything else is
+## ignored.
 func _host_control(room: Room, text: String, now: int) -> void:
 	var msg: Variant = _parse_json(text)
 	if not (msg is Dictionary):
@@ -865,7 +876,8 @@ func _host_control(room: Room, text: String, now: int) -> void:
 	if str(msg.get("t", "")) == "echo":
 		var n: Variant = msg.get("n")
 		if (n is int or (n is float and is_finite(n))) and absf(float(n)) < 1.0e9:
-			_send_json(room.host, {"t": "echo", "n": int(n)})
+			_send_json(room.host, {"t": "echo", "n": int(n), "stall": room.stall_msec})
+			room.stall_msec = 0
 		return
 	if str(msg.get("t", "")) != "drop":
 		return
