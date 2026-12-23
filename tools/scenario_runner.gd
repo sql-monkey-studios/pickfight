@@ -71977,6 +71977,37 @@ func _scenario_stage_editor_draft_is_not_lost_1401() -> Array[String]:
 	editor.restore(state)
 	if editor.draft_points() != drawn or editor.is_dirty():
 		failures.append("restore gave corners %s, dirty %s" % [editor.draft_points(), editor.is_dirty()])
+	# #1401 review: S pans while drawing; it does not switch to Spawn and drop the outline.
+	editor.new_stage()
+	editor.set_tool("polygon")
+	_clicks_1401(editor, [Vector2(-200, -400), Vector2(200, -400), Vector2(0, -200)])
+	drawn = editor.draft_points()
+	get_root().gui_release_focus()
+	var from: Vector2 = editor.screen_to_world(Vector2.ZERO)
+	await _key_event(KEY_S, true)
+	for i in 30:
+		await process_frame
+	await _key_event(KEY_S, false)
+	if editor.draft_points() != drawn or editor.current_tool() != "polygon":
+		failures.append("holding S left corners %s, tool %s" % [editor.draft_points(), editor.current_tool()])
+	if editor.screen_to_world(Vector2.ZERO).y <= from.y:
+		failures.append("holding S while drawing did not pan down")
+	editor.cancel_draft()
+	editor.set_tool("freehand")
+	var parts: int = editor.working_def()["parts"].size()
+	var line: PackedVector2Array = _walked_1401([Vector2(-200, -500), Vector2(200, -500), Vector2(0, -200), Vector2(-200, -500)])
+	editor.world_press(line[0])
+	for i in line.size():
+		editor.world_drag(line[i])
+		if i == line.size() / 2:
+			await _tap_key(KEY_S)
+	editor.world_release(line[line.size() - 1])
+	if editor.current_tool() != "freehand" or editor.working_def()["parts"].size() != parts + 1:
+		failures.append("S mid-stroke left tool %s, %d parts, '%s'" % [editor.current_tool(), editor.working_def()["parts"].size(), editor.message_text()])
+	# With nothing drawn, S still picks Spawn.
+	await _tap_key(KEY_S)
+	if editor.current_tool() != "spawn":
+		failures.append("S with nothing drawn gave tool %s" % editor.current_tool())
 	editor.queue_free()
 	await process_frame
 	_scenario_completed = true

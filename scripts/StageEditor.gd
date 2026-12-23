@@ -1823,7 +1823,9 @@ func _key_pressed(key: InputEventKey) -> bool:
 		KEY_P:
 			set_tool(TOOL_PLATFORM)
 		KEY_S:
-			set_tool(TOOL_SPAWN)
+			# While drawing, S only pans: picking Spawn would drop the outline.
+			if _draft.is_empty() and _drag.get("mode") != "freehand":
+				set_tool(TOOL_SPAWN)
 		KEY_G:
 			set_tool(TOOL_POLYGON)
 		KEY_F:
