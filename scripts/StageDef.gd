@@ -49,27 +49,56 @@ const MAX_ROTATION: float = 180.0
 const MAX_CAPACITY: int = 100
 
 ## The whitelist. Each entry:
-##   scene      the part's scene, in the project (never from the definition)
-##   label      the name the editor shows
-##   category   the palette tab it sits in
-##   sized      whether the part takes a "size" [w, h]
-##   rotatable  whether it takes a "rotation" in degrees
-##   cost       its share of MAX_CAPACITY
-##   params     name -> spec. A spec's "type" is one of:
-##              bool (default), number (min, max, default), choice (options,
-##              default), point (default), points (default: a list of points).
-##              "prop" names the node property the value sets (default: the name).
+##   scene         the part's scene, in the project (never from the definition)
+##   label         translation key of the name the editor shows
+##   category      the palette tab it sits in (CATEGORIES)
+##   placeable     whether the palette offers it
+##   sized         whether the part takes a "size" [w, h]
+##   rotatable     whether it takes a "rotation" in degrees
+##   cost          its share of MAX_CAPACITY
+##   default_size  the size the editor places it at
+##   color         its colour in the editor and the drawn preview
+##   icon          its palette icon
+##   params        name -> spec. A spec's "type" is one of:
+##                 bool (default), number (min, max, step, default), choice
+##                 (options, default), point (default), points (default: a list of
+##                 points). "label" is the setting's translation key. "prop" names
+##                 the node property the value sets (default: the name).
 const CATALOGUE: Dictionary = {
-	"Platform": {"scene": "res://scenes/parts/Platform.tscn", "label": "Platform", "category": "Terrain",
-		"sized": true, "rotatable": false, "cost": 1,
-		"params": {"one_way": {"type": "bool", "default": false}}},
-	"KillFloor": {"scene": "res://scenes/parts/KillFloor.tscn", "label": "Kill floor", "category": "Terrain",
-		"sized": false, "rotatable": false, "cost": 1, "params": {}},
-	"BouncePad": {"scene": "res://scenes/parts/BouncePad.tscn", "label": "Bounce pad", "category": "Movers",
-		"sized": true, "rotatable": true, "cost": 2,
-		"params": {"launch_speed": {"type": "number", "min": 200.0, "max": 4000.0, "default": 2000.0, "prop": "launch_speed"}}},
+	"Platform": {"scene": "res://scenes/parts/Platform.tscn", "label": "STAGE_PART_PLATFORM", "category": "Terrain",
+		"placeable": true, "sized": true, "rotatable": false, "cost": 1, "default_size": Vector2(240, 24),
+		"color": Color("e8e2d0"), "icon": "res://art/stage_parts/platform.svg",
+		"params": {"one_way": {"type": "bool", "default": false, "label": "STAGE_PARAM_ONE_WAY"}}},
+	"KillFloor": {"scene": "res://scenes/parts/KillFloor.tscn", "label": "STAGE_EDITOR_KILL_FLOOR", "category": "Terrain",
+		"placeable": false, "sized": false, "rotatable": false, "cost": 1, "default_size": Vector2.ZERO,
+		"color": Color("e0503c"), "icon": "", "params": {}},
+	"BouncePad": {"scene": "res://scenes/parts/BouncePad.tscn", "label": "STAGE_PART_BOUNCE_PAD", "category": "Launch",
+		"placeable": true, "sized": true, "rotatable": true, "cost": 2, "default_size": Vector2(120, 16),
+		"color": Color(0.25, 0.85, 0.35), "icon": "res://art/stage_parts/bounce_pad.svg",
+		"params": {"launch_speed": {"type": "number", "min": 200.0, "max": 4000.0, "step": 50.0, "default": 2000.0,
+			"prop": "launch_speed", "label": "STAGE_PARAM_LAUNCH_SPEED"}}},
 }
+## The palette's tabs, in order; one with nothing in it is not shown.
+const CATEGORIES: Array[String] = ["Terrain", "Movers", "Launch", "Surfaces", "Hazards", "Markers"]
 const KILL_FLOOR: String = "KillFloor"
+
+## Where a part is, how big and how turned: {"pos", "size", "angle" (radians)}.
+## The one answer StageBuilder builds from and the editor and previews draw from.
+## Takes a part in JSON or normalised shape; an unsized one has its entry's
+## default size.
+static func part_geometry(part: Dictionary) -> Dictionary:
+	var entry: Dictionary = CATALOGUE.get(part.get("type"), {})
+	var size: Variant = part.get("size", entry.get("default_size", Vector2.ZERO))
+	return {"pos": _point(part["pos"]), "size": _point(size), "angle": deg_to_rad(float(part.get("rotation", 0.0)))}
+
+## The four corners of a `part_geometry()` box, clockwise from its top left.
+static func geometry_corners(geometry: Dictionary) -> PackedVector2Array:
+	var at := Transform2D(float(geometry["angle"]), geometry["pos"] as Vector2)
+	var half: Vector2 = (geometry["size"] as Vector2) * 0.5
+	return PackedVector2Array([at * -half, at * Vector2(half.x, -half.y), at * half, at * Vector2(-half.x, half.y)])
+
+static func _point(v: Variant) -> Vector2:
+	return v if v is Vector2 else Vector2(float(v[0]), float(v[1]))
 
 static func validate_text(text: String) -> Dictionary:
 	var json := JSON.new()

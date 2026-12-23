@@ -464,7 +464,7 @@ const DemoBuildScript := preload("res://scripts/DemoBuild.gd")
 ## Issue #239: the remote-seat protocol version. A remote client's hello must
 ## carry `"proto": PROTOCOL_VERSION`; phones are exempt (the page comes from
 ## this host, so it always matches).
-const PROTOCOL_VERSION: int = 4 # 2: the effects block in the sound trailer; 3: the weapon loaded bit; 4: snapshot format 2, every in-world object (#976 part A)
+const PROTOCOL_VERSION: int = 5 # 2: the effects block in the sound trailer; 3: the weapon loaded bit; 4: snapshot format 2, every in-world object (#976 part A); 5: schema 2 stage_def, which an older joiner would drop (#1398)
 
 ## One remote client's seat over the relay (#239): quacks like the
 ## WebSocketPeer a phone slot holds, so the claim, input and text paths are

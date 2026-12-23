@@ -1272,6 +1272,7 @@ const SCENARIO_NAMES: PackedStringArray = [
 	"hill_taken_banner_names_holder",
 	"stage_builder_rebuilds_stages_from_definitions_1046",
 	"stage_def_schema_2_catalogue_and_capacity_1398",
+	"stage_editor_pad_reopens_and_off_step_value_kept_1398",
 	"heckler_award_for_most_landed_boos_1085",
 	"crumbling_ledge_plays_crack_once_per_cycle_1083",
 	"fan_plays_whoosh_on_entry_once_per_second_1084",
@@ -4396,6 +4397,8 @@ func _run_scenario(name: String) -> Array[String]:
 			return await _scenario_stage_builder_rebuilds_stages_from_definitions_1046()
 		"stage_def_schema_2_catalogue_and_capacity_1398":
 			return _scenario_stage_def_schema_2_catalogue_and_capacity_1398()
+		"stage_editor_pad_reopens_and_off_step_value_kept_1398":
+			return await _scenario_stage_editor_pad_reopens_and_off_step_value_kept_1398()
 
 		"heckler_award_for_most_landed_boos_1085":
 			return await _scenario_heckler_award_for_most_landed_boos_1085()
@@ -68531,3 +68534,55 @@ func _scenario_stage_def_schema_2_catalogue_and_capacity_1398() -> Array[String]
 	_scenario_completed = true
 	return failures
 
+
+# --- Issue #1398: the stage editor's parts palette ------------------------------
+
+## The new stage plus `pad` (a part in JSON shape), named `stage_name`.
+func _stage_with_part_1398(stage_name: String, pad: Dictionary) -> Dictionary:
+	var spawns: Array = []
+	for i in 8:
+		spawns.append([-525.0 + 150.0 * i, 160.0])
+	return {"schema": 2, "name": stage_name, "spawns": spawns, "parts": [
+		{"type": "Platform", "pos": [0.0, 200.0], "size": [1200.0, 24.0], "params": {"one_way": false}},
+		pad, {"type": "KillFloor", "pos": [0.0, 900.0]}]}
+
+## A saved default bounce pad (no "params" at all) and a tuned one reopen valid
+## and save back equal; selecting a pad whose speed is off the slider's step
+## changes neither the definition nor the dirty flag.
+func _scenario_stage_editor_pad_reopens_and_off_step_value_kept_1398() -> Array[String]:
+	var failures: Array[String] = []
+	_stage_editor_reset_1047()
+	_stages_dir_1047()
+	var cases: Dictionary = {
+		"Plain pad": {"type": "BouncePad", "pos": [0.0, 80.0], "size": [120.0, 16.0]},
+		"Tuned pad": {"type": "BouncePad", "pos": [0.0, 80.0], "size": [200.0, 24.0], "params": {"launch_speed": 1234.5}},
+	}
+	for stage_name: String in cases:
+		var stored: Dictionary = CustomStages1047.save(_stage_with_part_1398(stage_name, cases[stage_name]), PackedStringArray())
+		if not bool(stored["ok"]):
+			failures.append("fixture %s was not saved: %s" % [stage_name, stored["reason"]])
+			continue
+		var editor: Node = await _stage_editor_1047()
+		editor.open_key(stored["key"])
+		var checked: Dictionary = StageDef1049.validate(editor.working_def())
+		if not bool(checked["ok"]):
+			failures.append("%s reopened invalid: %s" % [stage_name, checked["reason"]])
+		var before: Dictionary = editor.working_def()
+		editor.select_at(Vector2(0, 80))
+		await process_frame
+		if editor.working_def() != before or editor.is_dirty() or editor.undo_depth() != 0:
+			failures.append("%s: selecting the pad changed the stage (dirty %s, undo %d)" % [stage_name, editor.is_dirty(), editor.undo_depth()])
+		var want_speed: float = 1234.5 if stage_name == "Tuned pad" else 2000.0
+		var value_label: Node = editor.find_child("Value_launch_speed", true, false)
+		if value_label == null or (value_label as Label).text != String.num(want_speed, 1).trim_suffix(".0"):
+			failures.append("%s: the launch speed is not shown as %s" % [stage_name, want_speed])
+		var again: Dictionary = editor.save_stage()
+		if not bool(again["ok"]):
+			failures.append("%s did not save again: %s" % [stage_name, again.get("reason")])
+		elif _stage_editor_norm_1047(CustomStages1047.load_stage(stored["key"])["def"]) != _stage_editor_norm_1047(before):
+			failures.append("%s saved back different" % stage_name)
+		editor.queue_free()
+		await process_frame
+	CustomStages1047.dir_override = ""
+	_scenario_completed = true
+	return failures

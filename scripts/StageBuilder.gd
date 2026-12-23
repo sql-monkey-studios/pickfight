@@ -83,8 +83,9 @@ static func _build_part(i: int, part: Dictionary) -> Node2D:
 	var entry: Dictionary = StageDefScript.CATALOGUE[type]
 	var node: Node2D = (load(entry["scene"]) as PackedScene).instantiate() as Node2D
 	node.name = "KillZone" if type == StageDefScript.KILL_FLOOR else "Part%d" % i
+	var geometry: Dictionary = StageDefScript.part_geometry(part)
 	if entry["sized"]:
-		node.set("size", part["size"])
+		node.set("size", geometry["size"])
 	var given: Dictionary = part.get("params", {})
 	var specs: Dictionary = entry["params"]
 	for key: String in specs:
@@ -92,8 +93,8 @@ static func _build_part(i: int, part: Dictionary) -> Node2D:
 		var value: Variant = given.get(key, spec.get("default"))
 		node.set(String(spec.get("prop", key)), value)
 	if part.has("rotation"):
-		node.rotation = deg_to_rad(float(part["rotation"]))
-	node.position = part["pos"]
+		node.rotation = geometry["angle"]
+	node.position = geometry["pos"]
 	return node
 
 static func _build_valid(def: Dictionary) -> Node2D:
