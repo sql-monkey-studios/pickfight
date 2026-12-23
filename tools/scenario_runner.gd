@@ -1481,6 +1481,13 @@ const SCENARIO_NAMES: PackedStringArray = [
 	"dev_call_joiner_drops_unknown_strings_1411",
 	"dev_call_scene_change_is_reported_1411",
 	"dev_call_leave_while_joining_1411",
+	"dev_call_record_unticked_by_default_1412",
+	"dev_call_record_stop_and_pointer_ring_1412",
+	"dev_call_record_ends_with_the_call_1412",
+	"dev_call_record_full_hub_and_full_call_1412",
+	"dev_call_record_holds_uploads_online_1412",
+	"dev_call_record_panel_fits_1412",
+	"dev_call_record_without_the_addon_1412",
 ]
 const ANGLE_TOLERANCE: float = 0.01
 const ROTATION_TOLERANCE: float = 0.001
@@ -4871,6 +4878,20 @@ func _run_scenario(name: String) -> Array[String]:
 			return await _scenario_dev_call_scene_change_is_reported_1411()
 		"dev_call_leave_while_joining_1411":
 			return await _scenario_dev_call_leave_while_joining_1411()
+		"dev_call_record_unticked_by_default_1412":
+			return await _scenario_dev_call_record_unticked_by_default_1412()
+		"dev_call_record_stop_and_pointer_ring_1412":
+			return await _scenario_dev_call_record_stop_and_pointer_ring_1412()
+		"dev_call_record_ends_with_the_call_1412":
+			return await _scenario_dev_call_record_ends_with_the_call_1412()
+		"dev_call_record_full_hub_and_full_call_1412":
+			return await _scenario_dev_call_record_full_hub_and_full_call_1412()
+		"dev_call_record_holds_uploads_online_1412":
+			return await _scenario_dev_call_record_holds_uploads_online_1412()
+		"dev_call_record_panel_fits_1412":
+			return await _scenario_dev_call_record_panel_fits_1412()
+		"dev_call_record_without_the_addon_1412":
+			return await _scenario_dev_call_record_without_the_addon_1412()
 		_:
 			return ["unknown scenario '%s'" % name]
 ## AC-1: for a spread of input vectors, the weapon's world angle equals the
@@ -72047,4 +72068,398 @@ func _scenario_stage_editor_freehand_cost_1401() -> Array[String]:
 	editor.queue_free()
 	await process_frame
 	_scenario_completed = true
+	return failures
+
+# --- Dev call screen recording (#1412) -------------------------------------------------
+# The addon's own GDScript records here, with a stand-in encoder and upload
+# (tools/call_recorder_fakes.gd), so no window, video or hub is needed. CI does
+# not run the fetch script, so the first of these installs the addon.
+const RecorderFakes1412 := preload("res://tools/call_recorder_fakes.gd")
+const RECORDER_PATH_1412: String = "res://addons/call_recorder/call_recorder.gd"
+## Written out, not read from the addon: the tester is promised these words.
+const RECORD_LABEL_1412: String = "Also record the game screen (only the game, no sound)"
+const RECORD_FULL_1412: String = "screen recording stopped: the call's limit was reached"
+
+## The addon's recorder script, installed if it is missing, or null (with a failure).
+func _rec_script_1412(failures: Array[String]) -> GDScript:
+	if not FileAccess.file_exists(RECORDER_PATH_1412):
+		var out: Array = []
+		var code: int = OS.execute("bash", [ProjectSettings.globalize_path("res://tools/fetch_call_recorder.sh")], out, true)
+		if code != 0 or not FileAccess.file_exists(RECORDER_PATH_1412):
+			failures.append("could not install the call recorder (exit %d): %s" % [code, out])
+			return null
+	return load(RECORDER_PATH_1412)
+
+## A recorder attached to `dev`, its encoder and upload faked. {} on failure.
+func _rec_attach_1412(dev: Node, failures: Array[String]) -> Dictionary:
+	var script: GDScript = _rec_script_1412(failures)
+	if script == null:
+		return {}
+	var rec: Node = script.new()
+	rec.native = RecorderFakes1412.Native.new()
+	rec.transport = RecorderFakes1412.Transport.new()
+	rec.auto_drive = false
+	rec.hub_url = "http://127.0.0.1:1"
+	rec.folder_root = OS.get_temp_dir().path_join("pickfight-1412-%d" % OS.get_process_id())
+	var body: Node = dev.get_node("Body")
+	var before: int = body.get_child_count()
+	dev.attach_recorder(rec)
+	return {"dev": dev, "rec": rec, "native": rec.native, "transport": rec.transport,
+		"added": body.get_children().slice(before), "box": dev.get_node("Body/RecordConsent")}
+
+## Takes the recorder off a section that outlives the scenario.
+func _rec_detach_1412(r: Dictionary) -> void:
+	var dev: Node = r["dev"]
+	dev.leave_call()
+	for node: Node in (r["added"] as Array) + [r["rec"]]:
+		node.get_parent().remove_child(node)
+		node.free()
+	dev.recorder = null
+
+## Drives the recorders (`auto_drive` is off) and the links until `condition`.
+func _rec_wait_1412(recs: Array, links: Array, condition: Callable, msec: int = 8000) -> bool:
+	return await _dev_wait_1411(links, func() -> bool:
+		for r: Dictionary in recs:
+			r["rec"].frame()
+			r["rec"].tick()
+		return condition.call(), msec)
+
+func _rec_pump_1412(recs: Array, links: Array, frames: int = 30) -> void:
+	var left: Array = [frames]
+	await _rec_wait_1412(recs, links, func() -> bool:
+		left[0] -= 1
+		return left[0] <= 0)
+
+## A two-bot Couch match with the panel's Dev call, a stub hub and a recorder. {} on failure.
+func _rec_rig_1412(failures: Array[String]) -> Dictionary:
+	var stub: Node = _dev_stub_1411(failures)
+	if stub == null:
+		return {}
+	var built: Dictionary = await _snap_main_251(2)
+	built["rm"].spawn_protection_sec = 600.0
+	var ui: CanvasLayer = await _dev_panel_1411(stub, built["main"])
+	var r: Dictionary = _rec_attach_1412(ui.dev_call(), failures)
+	if r.is_empty():
+		failures.append("no recorder attached")
+		_dev_reset_1411(ui)
+		stub.queue_free()
+		await _teardown(built["main"])
+		return {}
+	r.merge({"stub": stub, "main": built["main"], "rm": built["rm"], "ui": ui})
+	return r
+
+func _rec_rig_close_1412(r: Dictionary) -> void:
+	_rec_detach_1412(r)
+	_dev_reset_1411(r["ui"])
+	r["stub"].queue_free()
+	await _teardown(r["main"])
+
+## Ticks the box, joins and waits until the recorder takes the game's picture.
+func _rec_record_1412(r: Dictionary, failures: Array[String]) -> bool:
+	var dev: Node = r["dev"]
+	r["box"].button_pressed = true
+	_dev_join_1411(dev)
+	if await _rec_wait_1412([r], [dev.link], func() -> bool: return r["rec"].is_recording() and r["native"].captures.has(RecorderFakes1412.GAME_HANDLE)):
+		return true
+	failures.append("never recorded (joined %s, confirmed %s, ticked %s)" % [dev.link.is_joined(), dev.link.is_confirmed(), r["box"].button_pressed])
+	return false
+
+## Not recording, the box unticked, and no more of the game's picture is taken.
+func _rec_expect_stopped_1412(r: Dictionary, failures: Array[String], what: String) -> void:
+	var taken: int = r["native"].captures.count(RecorderFakes1412.GAME_HANDLE)
+	await _rec_pump_1412([r], [r["dev"].link])
+	if r["rec"].is_recording() or r["native"].live() != null or r["native"].captures.count(RecorderFakes1412.GAME_HANDLE) != taken:
+		failures.append("%s: still recording" % what)
+	if r["box"].button_pressed:
+		failures.append("%s: the box is still ticked" % what)
+
+func _scenario_dev_call_record_unticked_by_default_1412() -> Array[String]:
+	var failures: Array[String] = []
+	var r: Dictionary = await _rec_rig_1412(failures)
+	if r.is_empty():
+		return failures
+	var dev: Node = r["dev"]
+	var box: CheckBox = r["box"]
+	if box.button_pressed or box.text != RECORD_LABEL_1412 or box.disabled:
+		failures.append("the box is not unticked with its label: ticked %s, '%s'" % [box.button_pressed, box.text])
+	if dev.code_edit.secret:
+		failures.append("the code field is secret before any call")
+	_dev_join_1411(dev)
+	if not await _rec_wait_1412([r], [dev.link], func() -> bool: return dev.link.is_confirmed()):
+		failures.append("the join was never confirmed")
+	await _rec_pump_1412([r], [dev.link])
+	if not r["native"].instances.is_empty() or r["rec"].is_recording() or not r["transport"].sent.is_empty():
+		failures.append("something was recorded without the tick")
+	if not dev.code_edit.secret:
+		failures.append("the code field is not secret in the call")
+	dev.join_button.pressed.emit() # Leave
+	if dev.code_edit.secret:
+		failures.append("the code field stayed secret after Leave")
+	# Ticked before joining, and only for that call.
+	if await _rec_record_1412(r, failures):
+		dev.join_button.pressed.emit()
+		_dev_join_1411(dev)
+		if not await _rec_wait_1412([r], [dev.link], func() -> bool: return dev.link.is_confirmed()):
+			failures.append("the second join was never confirmed")
+		await _rec_expect_stopped_1412(r, failures, "a new call")
+	await _rec_rig_close_1412(r)
+	return failures
+
+func _scenario_dev_call_record_stop_and_pointer_ring_1412() -> Array[String]:
+	var failures: Array[String] = []
+	var r: Dictionary = await _rec_rig_1412(failures)
+	if r.is_empty():
+		return failures
+	var dev: Node = r["dev"]
+	var rec: Node = r["rec"]
+	var transport: Object = r["transport"]
+	r["stub"].hold = true
+	r["box"].button_pressed = true
+	_dev_join_1411(dev)
+	await _rec_wait_1412([r], [], func() -> bool: return r["stub"].requests.size() == 1)
+	await _rec_pump_1412([r], [])
+	if rec.is_recording():
+		failures.append("recording before the hub confirmed the code")
+	if not dev.code_edit.secret:
+		failures.append("the code field is not secret while joining")
+	r["stub"].release()
+	if not await _rec_wait_1412([r], [dev.link], func() -> bool: return rec.is_recording()):
+		failures.append("the confirmed, ticked call never recorded")
+		await _rec_rig_close_1412(r)
+		return failures
+	if not dev.code_edit.secret or not r["box"].button_pressed:
+		failures.append("recording with code secret %s, box ticked %s" % [dev.code_edit.secret, r["box"].button_pressed])
+	# A Couch round in play holds nothing back: each minute goes as it is finished.
+	if not await _await_condition(func() -> bool: return int(r["rm"].get("_state")) == 1, 8000):
+		failures.append("no round started")
+	for n: int in [1, 2]:
+		r["native"].live().segment()
+		if not await _rec_wait_1412([r], [dev.link], func() -> bool: return transport.sent.size() == n):
+			failures.append("Couch: segment %d was not sent during a round" % n)
+			break
+		transport.respond(200)
+	var want: String = "http://127.0.0.1:1/calls/screen/%s?player=Casey&" % DEV_CALL_CODE_1411
+	if not transport.sent.is_empty() and not str(transport.sent[0]["url"]).begins_with(want):
+		failures.append("uploaded to %s" % transport.sent[0]["url"])
+	# The ring stands in for a free pointer; over a captured mouse it shows nothing.
+	var ring: CanvasItem = rec.find_child("PointerRing", true, false)
+	var reader: Callable = dev.mouse_captured_reader
+	for captured: bool in [true, false]:
+		dev.mouse_captured_reader = func() -> bool: return captured
+		await _rec_pump_1412([r], [dev.link], 5)
+		if not is_equal_approx(ring.modulate.a, 0.0 if captured else 1.0) or not ring.visible:
+			failures.append("mouse captured %s: ring alpha %s, visible %s" % [captured, ring.modulate.a, ring.visible])
+	dev.mouse_captured_reader = reader
+	var stop: Button = rec.find_child("RecStop", true, false)
+	if not stop.is_visible_in_tree():
+		failures.append("no Stop button while recording")
+	stop.pressed.emit()
+	await _rec_expect_stopped_1412(r, failures, "Stop")
+	if not dev.link.is_confirmed() or not dev.code_edit.secret:
+		failures.append("Stop left the call, or showed the code")
+	await _rec_rig_close_1412(r)
+	return failures
+
+func _scenario_dev_call_record_ends_with_the_call_1412() -> Array[String]:
+	var failures: Array[String] = []
+	var r: Dictionary = await _rec_rig_1412(failures)
+	if r.is_empty():
+		return failures
+	var dev: Node = r["dev"]
+	if await _rec_record_1412(r, failures):
+		dev.join_button.pressed.emit() # Leave
+		if dev.code_edit.secret:
+			failures.append("Leave: the code field stayed secret")
+		await _rec_expect_stopped_1412(r, failures, "Leave")
+	if await _rec_record_1412(r, failures):
+		r["stub"].status = 410
+		dev.link.queue_event("snapshot", {"screen": "lobby"}, true)
+		if not await _rec_wait_1412([r], [dev.link], func() -> bool: return not dev.link.is_joined()):
+			failures.append("the call never ended")
+		if dev.status_label.text != r["ui"].tr("DEVCALL_ENDED") or dev.code_edit.secret:
+			failures.append("ended: status '%s', code secret %s" % [dev.status_label.text, dev.code_edit.secret])
+		await _rec_expect_stopped_1412(r, failures, "the hub ended the call")
+	await _rec_rig_close_1412(r)
+	return failures
+
+func _scenario_dev_call_record_full_hub_and_full_call_1412() -> Array[String]:
+	var failures: Array[String] = []
+	var r: Dictionary = await _rec_rig_1412(failures)
+	if r.is_empty():
+		return failures
+	var dev: Node = r["dev"]
+	var stub: Node = r["stub"]
+	var status: Label = dev.get_node("Body/RecorderStatus")
+	if status.visible:
+		failures.append("a recorder status line before anything happened")
+	if await _rec_record_1412(r, failures):
+		r["native"].live().segment()
+		if not await _rec_wait_1412([r], [dev.link], func() -> bool: return r["transport"].sent.size() == 1):
+			failures.append("the segment was never sent")
+		r["transport"].respond(507)
+		if not await _rec_wait_1412([r], [dev.link], func() -> bool: return not r["rec"].is_recording()):
+			failures.append("a full hub did not stop the recording")
+		await _rec_expect_stopped_1412(r, failures, "full hub")
+		if not status.visible or status.text != RECORD_FULL_1412:
+			failures.append("full hub: status line '%s' (visible %s)" % [status.text, status.visible])
+		# The call itself goes on: the game's state still reaches the hub.
+		var sent: int = stub.requests.size()
+		dev.link.queue_event("snapshot", {"screen": "lobby"}, true)
+		if not await _rec_wait_1412([r], [dev.link], func() -> bool: return stub.requests.size() > sent) or not dev.link.is_confirmed():
+			failures.append("full hub: the game state stopped too")
+		dev.join_button.pressed.emit() # Leave
+	# A call with no room left answers the join with `accepted: 0`.
+	stub.accepted = 0
+	var taken: int = r["native"].captures.count(RecorderFakes1412.GAME_HANDLE)
+	r["box"].button_pressed = true
+	_dev_join_1411(dev)
+	if status.visible:
+		failures.append("the last call's status line stayed on a new join")
+	if not await _rec_wait_1412([r], [dev.link], func() -> bool: return not dev.link.is_joined()):
+		failures.append("the full call was joined")
+	if dev.status_label.text != r["ui"].tr("DEVCALL_FULL"):
+		failures.append("full call: status '%s'" % dev.status_label.text)
+	await _rec_expect_stopped_1412(r, failures, "full call")
+	if r["native"].captures.count(RecorderFakes1412.GAME_HANDLE) != taken:
+		failures.append("a full call recorded")
+	await _rec_rig_close_1412(r)
+	return failures
+
+## The host and an Online joiner, each recording: a session's first segment always
+## goes, the next waits out the countdown and the round, and goes once it is over.
+func _scenario_dev_call_record_holds_uploads_online_1412() -> Array[String]:
+	var failures: Array[String] = []
+	var rig: Dictionary = await _dev_pair_1411(failures)
+	if rig.is_empty() or not rig.has("host"):
+		return failures
+	var client: Node = rig["client"]
+	var rm: Node = rig["rm"]
+	rm.lobby_countdown_sec = 3.0
+	rm.round_end_pause_sec = 4.0
+	var sections: Array = [rig["host"], rig["joiner"]]
+	var links: Array = [sections[0].link, sections[1].link]
+	var recs: Array = []
+	for i in 2:
+		sections[i].leave_call() # joined before there was a recorder
+		var r: Dictionary = _rec_attach_1412(sections[i], failures)
+		if r.is_empty():
+			failures.append("no recorder attached")
+			await _dev_pair_close_1411(rig)
+			return failures
+		recs.append(r)
+		r["box"].button_pressed = true
+		_dev_join_1411(sections[i], ["Casey", "Robin"][i])
+	var who: Array = ["host", "joiner"]
+	var sent_counts := func() -> Array: return recs.map(func(r: Dictionary) -> int: return r["transport"].sent.size())
+	var screens := func() -> Array: return sections.map(func(d: Node) -> String: return str(d.call_state().get("screen")))
+	if not await _rec_wait_1412(recs, links, func() -> bool: return recs.all(func(r: Dictionary) -> bool: return r["rec"].is_recording())):
+		failures.append("host and joiner never both recorded")
+	client._ready_button.button_pressed = true
+	if not await _rec_wait_1412(recs, links, func() -> bool: return screens.call() == ["countdown", "countdown"]):
+		failures.append("no countdown (screens %s)" % [screens.call()])
+	await _rec_pump_1412(recs, links, 5)
+	for r: Dictionary in recs:
+		r["native"].live().segment()
+	if not await _rec_wait_1412(recs, links, func() -> bool: return sent_counts.call() == [1, 1]):
+		failures.append("the first segments did not go during the countdown: %s" % [sent_counts.call()])
+	for r: Dictionary in recs:
+		r["transport"].respond(200)
+		r["native"].live().segment()
+	await _rec_pump_1412(recs, links)
+	if sent_counts.call() != [1, 1] or screens.call() != ["countdown", "countdown"]:
+		failures.append("countdown: sent %s on screens %s, expected [1, 1] held" % [sent_counts.call(), screens.call()])
+	if not await _rec_wait_1412(recs, links, func() -> bool: return screens.call() == ["playing", "playing"]):
+		failures.append("the round never started (screens %s)" % [screens.call()])
+	await _rec_pump_1412(recs, links)
+	if sent_counts.call() != [1, 1]:
+		failures.append("playing: sent %s, expected [1, 1] held" % [sent_counts.call()])
+	var players: Array = rm.get("_players")
+	for slot in players.size():
+		if slot != int(client.slot) and players[slot] != null and players[slot].alive:
+			players[slot].eliminate()
+			await _await_ticks(12)
+	if not await _rec_wait_1412(recs, links, func() -> bool: return screens.call() == ["round_end", "round_end"]):
+		failures.append("no round end (screens %s)" % [screens.call()])
+	await _rec_pump_1412(recs, links)
+	if sent_counts.call() != [1, 1]:
+		failures.append("round end: sent %s, expected [1, 1] held" % [sent_counts.call()])
+	rm._end_match()
+	if not await _rec_wait_1412(recs, links, func() -> bool: return sent_counts.call() == [2, 2]):
+		failures.append("match over: sent %s on screens %s, expected the held ones" % [sent_counts.call(), screens.call()])
+	for i in 2:
+		if not recs[i]["rec"].is_recording():
+			failures.append("%s: recording stopped when the match ended" % who[i])
+	for r: Dictionary in recs:
+		_rec_detach_1412(r)
+	await _dev_pair_close_1411(rig)
+	return failures
+
+## The box and a status line in the panel at its fullest: an Online host, 8 players.
+func _scenario_dev_call_record_panel_fits_1412() -> Array[String]:
+	var failures: Array[String] = []
+	var rig: Dictionary = await _online_host_rig_458(failures, 6)
+	if rig.is_empty():
+		return failures
+	var rm: Node = rig["rm"]
+	rm.spawn_protection_sec = 600.0
+	var stub: Node = _dev_stub_1411(failures)
+	if await _rc_start_round_241(rig, rig["client"], failures):
+		var ui: CanvasLayer = await _dev_panel_1411(stub, rig["main"])
+		var dev: Node = ui.dev_call()
+		var panel: Control = ui.get_node("Corner/Panel")
+		await _await_ticks(20)
+		var width: float = panel.size.x
+		var r: Dictionary = _rec_attach_1412(dev, failures)
+		if r.is_empty():
+			failures.append("no recorder attached")
+		else:
+			r["rec"].status_changed.emit(RECORD_FULL_1412)
+			for more: bool in [false, true]:
+				ui.more_box().button_pressed = more
+				await _await_ticks(20)
+				for node: Control in [dev.join_button, r["box"], dev.get_node("Body/RecorderStatus")]:
+					if not node.is_visible_in_tree() or not get_root().get_visible_rect().encloses(node.get_global_rect()):
+						failures.append("more options %s: %s is not on screen: %s" % [more, node.name, node.get_global_rect()])
+				if panel.get_global_rect().position.y < 0.0:
+					failures.append("more options %s: the panel's top is off screen: %s" % [more, panel.get_global_rect()])
+				if not more and not is_equal_approx(panel.size.x, width):
+					failures.append("the box widened the panel from %s to %s" % [width, panel.size.x])
+			ui.more_box().button_pressed = false
+			dev.set_expanded(false)
+			await _await_ticks(5)
+			if r["box"].is_visible_in_tree():
+				failures.append("the box shows with the section shut")
+			_rec_detach_1412(r)
+		_dev_reset_1411(ui)
+	stub.queue_free()
+	await _rc_close_241(rig)
+	return failures
+
+## A `-s` run attaches no recorder, as a clone without the addon does not.
+func _scenario_dev_call_record_without_the_addon_1412() -> Array[String]:
+	var failures: Array[String] = []
+	var stub: Node = _dev_stub_1411(failures)
+	if stub == null:
+		return failures
+	var built: Dictionary = await _snap_main_251(0)
+	var dev: Node = DevCallScript1411.new()
+	get_root().add_child(dev)
+	dev.source = built["main"]
+	dev.link.hub_url = stub.get_meta("url")
+	if dev.recorder != null or not dev.find_children("*", "CheckBox", true, false).is_empty():
+		failures.append("a recorder box without a recorder")
+	_dev_join_1411(dev)
+	if not await _dev_wait_1411([dev.link], func() -> bool: return dev.link.is_confirmed()):
+		failures.append("the join was never confirmed")
+	await _await_ticks(20)
+	if not dev.code_edit.secret:
+		failures.append("the code field is not secret in the call")
+	dev.join_button.pressed.emit()
+	if dev.link.is_joined() or dev.code_edit.secret:
+		failures.append("Leave: joined %s, code secret %s" % [dev.link.is_joined(), dev.code_edit.secret])
+	if not await _dev_wait_1411([], func() -> bool: return stub.kinds().has("leave") and not dev.link.is_busy()):
+		failures.append("no leave reached the hub")
+	dev.queue_free()
+	stub.queue_free()
+	await _teardown(built["main"])
 	return failures
