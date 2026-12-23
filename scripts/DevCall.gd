@@ -11,6 +11,11 @@ extends VBoxContainer
 ## Also the typing gate: while a text field of this box has focus (and, after
 ## that, until the Settings panel closes) no mouse, click or action key moves
 ## this screen's fighter.
+##
+## Where tools/fetch_call_recorder.sh has installed the desktop recorder (#1412),
+## the section also has its box "Also record the game screen", and the recorder
+## follows the call: it is told of a confirmed code and of leaving it, holds its
+## uploads through an Online round, and records with the code field secret.
 ## No `class_name`: consumers preload this by path.
 
 const CallLinkScript: GDScript = preload("res://scripts/CallLink.gd")
@@ -33,6 +38,10 @@ const RATE_WINDOW_MSEC: int = 1000
 const PHASES: Array[String] = ["lobby", "countdown", "playing", "round_end", "victory"]
 const IN_ROUND: Array[String] = ["playing", "round_end"]
 const IN_MATCH: Array[String] = ["playing", "round_end", "victory"]
+## An Online round's screens: an upload would share the line with them.
+const ROUND_ON: Array[String] = ["countdown", "playing"]
+## Loaded by path, never preloaded: a fresh clone does not have the addon.
+const RECORDER_PATH: String = "res://addons/call_recorder/call_recorder.gd"
 
 ## The section was opened or shut: the panel above makes room.
 signal expanded_changed(on: bool)
@@ -44,6 +53,8 @@ var menu: Node = null
 var source: Node = null
 var fps_reader: Callable = func() -> int: return int(Engine.get_frames_per_second())
 var snapshot_every_sec: float = SNAPSHOT_SEC
+## Whether the mouse is captured; headless captures none, so a scenario sets it.
+var mouse_captured_reader: Callable = func() -> bool: return Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
 
 var link: Node
 var name_edit: LineEdit
@@ -53,6 +64,13 @@ var status_label: Label
 var note_label: Label
 ## Opens and shuts the section.
 var section_button: Button
+## The addon's desktop screen recorder, or null without it.
+var recorder: Node = null
+var _recorder_box: CheckBox
+var _recorder_status: Label
+## The recorder's ring at the pointer.
+var _pointer_ring: CanvasItem
+var _was_joined: bool = false
 var _body: VBoxContainer
 ## The last status line's translation key, shown while not joined.
 var _status_key: String = ""
@@ -113,6 +131,7 @@ func _init() -> void:
 	link = CallLinkScript.new()
 	link.name = "CallLink"
 	link.status_changed.connect(_on_status)
+	link.state_changed.connect(_follow_call)
 	link.state_changed.connect(_refresh)
 	add_child(link)
 
@@ -120,7 +139,58 @@ func _ready() -> void:
 	# A `-s` run (the scenarios) never reaches the real hub: they set a stub.
 	if get_tree().get_script() != null:
 		link.hub_url = ""
+	elif ResourceLoader.exists(RECORDER_PATH):
+		attach_recorder((load(RECORDER_PATH) as GDScript).new())
 	retranslate()
+
+## Adds `node`, the addon's recorder not yet in the tree, with its unticked box
+## (the addon's own English label) and a line for what it has to say.
+func attach_recorder(node: Node) -> void:
+	recorder = node
+	add_child(recorder)
+	_recorder_box = recorder.make_consent_box()
+	_recorder_box.name = "RecordConsent"
+	_recorder_box.focus_mode = join_button.focus_mode
+	_recorder_box.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_recorder_box.custom_minimum_size = Vector2(320.0, 0.0)
+	_body.add_child(_recorder_box)
+	_recorder_status = _wrapped("RecorderStatus")
+	_recorder_status.visible = false
+	_body.add_child(_recorder_status)
+	recorder.status_changed.connect(func(text: String) -> void:
+		_recorder_status.text = text
+		_recorder_status.visible = true)
+	recorder.recording_changed.connect(func() -> void:
+		if recorder.is_recording():
+			_recorder_status.visible = false)
+	_pointer_ring = recorder.find_child("PointerRing", true, false)
+
+## The recorder's half of the call. The code field is secret while joined, before
+## the recorder can start, so the code is not in the video. `call_ended` only on
+## leaving: it unticks the box, which a tester may tick before joining.
+func _follow_call() -> void:
+	var joined: bool = link.is_joined()
+	if recorder != null and _was_joined and not joined:
+		recorder.call_ended()
+	_was_joined = joined
+	code_edit.secret = joined
+	if recorder != null and link.is_confirmed():
+		recorder.call_confirmed(link.code(), link.player_name())
+
+## Uploads wait while an Online round is on, so they do not share its line; and
+## the recorder's pointer ring would sit mid-screen over a captured mouse.
+func _tend_recorder() -> void:
+	recorder.hold_uploads(_online_round_on())
+	if _pointer_ring != null:
+		_pointer_ring.modulate.a = 0.0 if mouse_captured_reader.call() else 1.0
+
+func _online_round_on() -> bool:
+	var node: Node = _source()
+	if _is_joiner(node):
+		return node.state == node.State.PLAYING and ROUND_ON.has(str(node.lobby.get("phase", "")))
+	var server: Object = _server(node)
+	return server != null and server.has_method("is_online") and server.is_online() \
+		and ROUND_ON.has(_rounds(node).lobby_phase())
 
 func _field(node_name: String, length: int, width: float) -> LineEdit:
 	var edit := LineEdit.new()
@@ -192,6 +262,8 @@ func join_call() -> void:
 	name_edit.release_focus()
 	code_edit.release_focus()
 	_status_key = ""
+	if recorder != null:
+		_recorder_status.visible = false
 	_watched_id = 0
 	_reset_memory()
 	_snapshot_accum = 0.0
@@ -219,8 +291,12 @@ func _process(delta: float) -> void:
 	if join_button.focus_mode != pad_focus:
 		join_button.focus_mode = pad_focus
 		section_button.focus_mode = pad_focus
+		if recorder != null:
+			_recorder_box.focus_mode = pad_focus
 	if not link.is_joined():
 		return
+	if recorder != null:
+		_tend_recorder()
 	_measure_rate()
 	_poll_accum += delta
 	_snapshot_accum += delta

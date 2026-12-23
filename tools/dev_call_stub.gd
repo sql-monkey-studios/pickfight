@@ -5,6 +5,8 @@ extends Node
 ## The status the next answers carry, with `Retry-After` when `retry_after` > 0.
 var status: int = 200
 var retry_after: int = 0
+## The `accepted` count a 200 carries; -1 is the request's own event count.
+var accepted: int = -1
 ## While true a request is read and recorded but not answered; `release()` answers.
 var hold: bool = false
 ## One per request, oldest first: {"path", "text", "body" (the parsed JSON)}.
@@ -84,7 +86,7 @@ func _read(entry: Dictionary) -> void:
 	requests.append({"path": head[0].get_slice(" ", 1), "text": payload, "body": body})
 
 func _answer(entry: Dictionary) -> void:
-	var reply: String = JSON.stringify({"ok": true, "accepted": entry["events"]} if status == 200 else {"error": "stub"})
+	var reply: String = JSON.stringify({"ok": true, "accepted": accepted if accepted >= 0 else entry["events"]} if status == 200 else {"error": "stub"})
 	var head: String = "HTTP/1.1 %d Stub\r\nContent-Type: application/json\r\nContent-Length: %d\r\nConnection: close\r\n" % [status, reply.to_utf8_buffer().size()]
 	if retry_after > 0:
 		head += "Retry-After: %d\r\n" % retry_after
