@@ -1034,10 +1034,13 @@ func apply_snapshot(snap: Dictionary) -> void:
 		_apply_delta(snap.get("delta_entities", []))
 	frames_applied += 1
 	_last_snapshot_msec = Time.get_ticks_msec()
+	# Issue #1396: the worst wait the host is told of. `_clear_world` forgets the
+	# previous arrival, so time spent away from a match is not counted.
+	if _stall_prev_msec >= 0:
+		_gap_worst_msec = maxi(_gap_worst_msec, _last_snapshot_msec - _stall_prev_msec)
 	_note_stall(_last_snapshot_msec)
 	if _gap_prev_msec >= 0:
 		_note_snapshot_gap(_last_snapshot_msec - _gap_prev_msec)
-		_gap_worst_msec = maxi(_gap_worst_msec, _last_snapshot_msec - _gap_prev_msec)
 	_gap_prev_msec = _last_snapshot_msec
 	_push_sample()
 	_refresh_hud()
@@ -1280,6 +1283,7 @@ func _fit_camera() -> void:
 func _clear_world() -> void:
 	_world.clear()
 	_stall_prev_msec = -1
+	_gap_worst_msec = -1
 	_samples.clear()
 	_sync_stage()
 	for key: String in _puppets.keys():
