@@ -1,23 +1,26 @@
 #!/usr/bin/env python3
 """Issue #1427: drives tools/dedicated_spike.gd. Standard library only, macOS.
 
-  python3 -I tools/dedicated_spike.py smoke|latency|capacity|limits
+  python3 -I tools/dedicated_spike.py smoke|latency|capacity|limits [--secs=N]
+  python3 -I tools/dedicated_spike.py limits --only=limits|cores|relay
 
 Every relay address is 127.0.0.1. Each PC gets its own delay leg through one
 proxy that holds traffic both ways. Child processes get a temporary HOME, so
 they never read or write the owner's game settings or match statistics.
-`limits` emulates a CPU quota by pausing the process (the technique #1422
-used); it is not a Linux cgroup limit. Results: test-results/issue-1427/.
-The Dockerfile beside this file is not driven from here.
+`limits` runs the server in Linux containers (dedicated_spike.Dockerfile, built
+as `pf1427-spike`) under cgroup CPU and memory limits, with ports published on
+127.0.0.1 only. It removes its own containers. Results: test-results/issue-1427/.
 """
-import atexit, collections, ctypes, json, math, os, platform, select, shutil, signal, socket
+import atexit, collections, json, math, os, platform, select, shutil, signal, socket
 import subprocess, sys, tempfile, threading, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TOOL = os.path.abspath(__file__)
 OUT = os.path.join(ROOT, "test-results", "issue-1427")
 LEG_MS = 25.0
+IMAGE = "pf1427-spike"
 CHILDREN = []
+CONTAINERS = []
 
 
 def pct(a, q):
@@ -105,69 +108,19 @@ def proxy(config_path):
               open(cfg["stats"], "w"))
 
 
-# --- CPU quota emulation (from #1422's throttle.py, "quota" mode) -------------
-
-class _RUsage(ctypes.Structure):
-    _fields_ = [("uuid", ctypes.c_uint8 * 16), ("user", ctypes.c_uint64), ("system", ctypes.c_uint64),
-                ("rest", ctypes.c_uint64 * 32)]
-
-
-def throttle(pid, quota_ms, stats_path):
-    """Pauses `pid` once it has used quota_ms of CPU in an 80 ms period (0: never)."""
-    lib = ctypes.CDLL("/usr/lib/libproc.dylib")
-    ru = _RUsage()
-
-    def cpu():
-        if lib.proc_pid_rusage(pid, 2, ctypes.byref(ru)) != 0:
-            raise ProcessLookupError
-        return (ru.user + ru.system) / 1e9
-
-    done = []
-    signal.signal(signal.SIGTERM, lambda *_: done.append(1))
-    period, quota = 0.080, quota_ms / 1000.0
-    periods = paused = 0
-    total = 0.0
-    nxt = began = time.monotonic()
-    try:
-        while not done:
-            base = cpu()
-            nxt += period
-            stopped = False
-            os.kill(pid, signal.SIGCONT)
-            while time.monotonic() < nxt and not done:
-                if not quota:
-                    time.sleep(0.02)
-                elif not stopped and cpu() - base >= quota:
-                    os.kill(pid, signal.SIGSTOP)
-                    stopped = True
-                elif stopped:
-                    time.sleep(min(0.002, max(0.0, nxt - time.monotonic())))
-            periods += 1
-            paused += stopped
-            total += cpu() - base
-    except ProcessLookupError:
-        pass
-    finally:
-        try:
-            os.kill(pid, signal.SIGCONT)
-        except ProcessLookupError:
-            pass
-        wall = time.monotonic() - began
-        json.dump({"quota_ms_per_80ms": quota_ms, "periods": periods, "paused_periods": paused,
-                   "cpu_pct_of_a_core": round(100 * total / wall, 1) if wall else 0}, open(stats_path, "w"))
-
-
 # --- process handling ---------------------------------------------------------
 
 def cleanup():
     for p in CHILDREN:
         if p.poll() is None:
             try:
-                p.send_signal(signal.SIGCONT)
                 p.kill()
                 p.wait(5)
             except (OSError, subprocess.TimeoutExpired):
                 pass
+    for name in CONTAINERS:  # only the ones this process created
+        subprocess.run(["docker", "rm", "-f", name], capture_output=True)
+    CONTAINERS.clear()
 
 
 atexit.register(cleanup)
@@ -210,9 +163,9 @@ class Run:
         self.code = os.path.join(self.dir, "code")
         self.procs = {}
 
-    def start(self, name, argv):
+    def start(self, name, argv, env=None):
         log = open(os.path.join(self.dir, name + ".log"), "w")
-        p = subprocess.Popen(argv, stdout=log, stderr=subprocess.STDOUT, env=self.env, cwd=self.dir)
+        p = subprocess.Popen(argv, stdout=log, stderr=subprocess.STDOUT, env=env or self.env, cwd=self.dir)
         CHILDREN.append(p)
         self.procs[name] = p
         return p
@@ -223,6 +176,35 @@ class Run:
         argv = ["godot", "--headless", "--path", ROOT, "-s", "tools/dedicated_spike.gd", "--", "--role=" + role]
         argv += ["--%s=%s" % (k.replace("_", "-"), v) for k, v in args.items()]
         return self.start(proc, argv)
+
+    def container(self, name, role, port, quota_ms=0, mem_mb=512, cpuset=None, **args):
+        """The tool in a Linux container; its files are in self.box(name)."""
+        os.makedirs(self.box(name))
+        cname = "%s-%s" % (os.path.basename(self.dir), name)
+        argv = ["docker", "run", "--name", cname, "--memory=%dm" % mem_mb, "--memory-swap=%dm" % mem_mb,
+                "-p", "127.0.0.1:%d:%d" % (port, port), "-v", self.box(name) + ":/run/pf"]
+        if quota_ms:
+            argv += ["--cpu-period=80000", "--cpu-quota=%d" % (quota_ms * 1000)]
+        if cpuset is not None:
+            argv += ["--cpuset-cpus=%s" % cpuset]
+        argv += [IMAGE, "--role=" + role, "--out=/run/pf/out.json", "--codefile=/run/pf/code"]
+        argv += ["--%s=%s" % (k.replace("_", "-"), v) for k, v in args.items()]
+        CONTAINERS.append(cname)
+        self.start(name, argv, env=dict(os.environ))  # the docker CLI needs the real HOME
+        return cname
+
+    def box(self, name):
+        return os.path.join(self.dir, "box-" + name)
+
+    def wait_file(self, name, path, secs):
+        end = time.time() + secs
+        while time.time() < end:
+            if os.path.exists(path):
+                return
+            if self.procs[name].poll() is not None:
+                break
+            time.sleep(0.1)
+        raise RuntimeError("%s never wrote %s:\n%s" % (name, os.path.basename(path), self.log(name)[-1500:]))
 
     def log(self, name):
         try:
@@ -274,22 +256,21 @@ class Run:
         open(self.code + ".stop", "w").close()
 
     def close(self):
-        for n in ("proxy", "throttle"):
-            p = self.procs.get(n)
-            if p and p.poll() is None:
-                p.terminate()
-                try:
-                    p.wait(5)
-                except subprocess.TimeoutExpired:
-                    p.kill()
+        p = self.procs.get("proxy")
+        if p and p.poll() is None:
+            p.terminate()
+            try:
+                p.wait(5)
+            except subprocess.TimeoutExpired:
+                p.kill()
         for p in self.procs.values():
             if p.poll() is None:
-                try:
-                    p.send_signal(signal.SIGCONT)
-                except OSError:
-                    pass
                 p.kill()
                 p.wait()
+        mine = [n for n in CONTAINERS if n.startswith(os.path.basename(self.dir) + "-")]
+        for name in mine:
+            subprocess.run(["docker", "rm", "-f", name], capture_output=True)
+            CONTAINERS.remove(name)
         shutil.rmtree(self.dir, ignore_errors=True)
 
 
@@ -606,58 +587,209 @@ def capacity(secs):
     return 0
 
 
-def limit_run(quota_ms, secs):
-    """Topology C paused to a CPU quota: 2 probe clients on 25 ms legs + 6 bots."""
+def box_result(run, name):
+    """A container server's result file, with its cgroup deltas worked out."""
+    try:
+        r = json.load(open(os.path.join(run.box(name), "out.json")))
+    except (OSError, ValueError):
+        raise RuntimeError("%s wrote no result:\n%s" % (name, run.log(name)[-1500:]))
+    a, b = r.get("cgroup_open") or {}, r.get("cgroup_close") or {}
+    if "usage_usec" in a and "usage_usec" in b:
+        periods = b.get("nr_periods", 0) - a.get("nr_periods", 0)
+        r["cpu_sec_per_sec"] = round((b["usage_usec"] - a["usage_usec"]) / 1e6 / r["span_sec"], 4)
+        r["throttled_periods_pct"] = round(100.0 * (b.get("nr_throttled", 0) - a.get("nr_throttled", 0)) / periods, 1) if periods else 0.0
+        r["peak_mem_mb"] = round(b.get("memory.peak", 0) / 1048576.0, 1)
+    return r
+
+
+def limit_run(quota_ms, mem_mb, secs):
+    """Topology C in one limited container: 2 probe clients on 25 ms legs + 6 bots."""
     run = Run()
     try:
-        server_port, a, b = free_ports(3)
-        url = "ws://127.0.0.1:%d" % server_port
-        legs = [{"name": n, "listen": p, "target": server_port, "delay_ms": LEG_MS} for n, p in (("joiner1", a), ("joiner2", b))]
+        port, a, b = free_ports(3)
+        legs = [{"name": n, "listen": p, "target": port, "delay_ms": LEG_MS} for n, p in (("joiner1", a), ("joiner2", b))]
         run.proxy(legs, "sleep")
         began = time.time()
-        server = run.godot("server", "server", relay=url, embed_relay=1, clients=2, bots=6, secs=secs, warm=5, mode="capacity", pace="sleep")
-        run.start("throttle", [sys.executable, "-I", TOOL, "throttle", str(server.pid), str(quota_ms), os.path.join(run.dir, "throttle.json")])
-        run.wait_log("server", "ROOM", 240)
-        boot = float(run.log("server").split("ROOM unix=")[1].split()[0]) - began
+        run.container("server", "server", port, quota_ms, mem_mb, relay="ws://127.0.0.1:%d" % port, embed_relay=1,
+                      clients=2, bots=6, secs=secs, warm=5, mode="capacity", pace="sleep")
+        code = os.path.join(run.box("server"), "code")
+        run.wait_file("server", code, 300)
+        boot = time.time() - began
         for i, p in enumerate((a, b)):
             n = "joiner%d" % (i + 1)
-            run.godot(n, "client", relay="ws://127.0.0.1:%d" % p, name=n, secs=secs, warm=5, pace="sleep")
-        run.wait_done(["joiner1", "joiner2"], secs + 120)
-        run.stop()
-        run.wait_done(["server"], 60)
-        run.procs["throttle"].terminate()
-        run.procs["throttle"].wait(10)
+            run.godot(n, "client", relay="ws://127.0.0.1:%d" % p, name=n, codefile=code, secs=secs, warm=5, pace="sleep")
+        run.wait_done(["joiner1", "joiner2"], secs + 150)
+        open(code + ".stop", "w").close()
+        run.wait_done(["server"], 90)
+        server = box_result(run, "server")
         clients = [run.result("joiner1"), run.result("joiner2")]
         felts = [v for c in clients if c for v in c["felts"]]
-        return {"meta": meta(), "quota_ms_per_80ms": quota_ms, "seconds_to_room_code": round(boot, 1),
-                "server": run.result("server"), "clients": clients, "throttle": run.result("throttle"),
-                "errors": run.errors(), "felt_p50": pct(felts, 0.5), "felt_n": len(felts),
-                "gap_p95": max([c["gap_p95"] for c in clients if c] or [-1])}
+        return {"meta": meta(), "quota_ms_per_80ms": quota_ms, "memory_mb": mem_mb, "seconds_to_room_code": round(boot, 1),
+                "server": server, "clients": clients, "errors": run.errors(), "felt_p50": pct(felts, 0.5), "felt_n": len(felts),
+                "gap_p95": max([c["gap_p95"] for c in clients if c] or [-1]), "load_after": os.getloadavg()}
     finally:
         run.close()
 
 
-def limits(secs):
-    rows, control = [], None
-    for quota in (0, 80, 10, 5):
-        try:
-            r = limit_run(quota, secs)
-        except RuntimeError as e:
-            r = {"meta": meta(), "quota_ms_per_80ms": quota, "failed": str(e)}
-        save("limits-emulated-%dms.json" % quota, r)
-        if "failed" not in r:
-            control = control or r
-            r["fits"] = (r["gap_p95"] <= control["gap_p95"] + 17 and r["server"]["fps"] >= 58
-                         and r["felt_n"] > 0 and r["felt_p50"] <= control["felt_p50"] + 25)
-            save("limits-emulated-%dms.json" % quota, r)
-            line = "EMULATED quota=%s ms/80ms fps=%.1f gap_p95=%s felt_p50=%s n=%d room_code_after=%ss cpu=%s%% fits=%s" % (
-                quota or "none", r["server"]["fps"], r["gap_p95"], r["felt_p50"], r["felt_n"], r["seconds_to_room_code"],
-                (r["throttle"] or {}).get("cpu_pct_of_a_core"), r["fits"])
-        else:
-            line = "EMULATED quota=%s FAILED %s" % (quota, r["failed"][:200])
-        rows.append(line)
+def cores_run(count, secs):
+    """`count` one-match containers on one core, each with 2 load clients + 6 bots."""
+    run = Run()
+    try:
+        ports = free_ports(count)
+        servers = ["s%d" % (i + 1) for i in range(count)]
+        for n, port in zip(servers, ports):
+            run.container(n, "server", port, 0, 512, cpuset=0, relay="ws://127.0.0.1:%d" % port, embed_relay=1,
+                          clients=2, bots=6, secs=secs, warm=5, mode="capacity", pace="sleep")
+        for n in servers:
+            run.wait_file(n, os.path.join(run.box(n), "code"), 300)
+        loads = []
+        for n, port in zip(servers, ports):
+            for k in "ab":
+                run.godot(n + k, "load", relay="ws://127.0.0.1:%d" % port, name=n + k,
+                          codefile=os.path.join(run.box(n), "code"), secs=secs, pace="sleep")
+                loads.append(n + k)
+        run.wait_done(loads, secs + 200)
+        for n in servers:
+            open(os.path.join(run.box(n), "code.stop"), "w").close()
+        run.wait_done(servers, 90)
+        out = []
+        for n in servers:
+            s = box_result(run, n)
+            cs = [run.result(n + k) for k in "ab"]
+            out.append({"name": n, "server": s, "clients": cs, "fps": round(s["fps"], 1),
+                        "healthy": all(c and c["seated"] and c["snap_hz"] > 30 for c in cs),
+                        "gap_p95": max([c["gap_p95"] for c in cs if c] or [-1])})
+        return {"meta": meta(), "matches_on_one_core": count, "containers": out, "errors": run.errors(),
+                "load_after": os.getloadavg()}
+    finally:
+        run.close()
+
+
+def cgroup_exec(cname):
+    text = subprocess.run(["docker", "exec", cname, "cat", "/sys/fs/cgroup/cpu.stat", "/sys/fs/cgroup/memory.peak"],
+                          capture_output=True, text=True, timeout=30).stdout.split("\n")
+    out = {"at": time.time()}
+    for line in text:
+        p = line.split()
+        if len(p) == 2:
+            out[p[0]] = int(p[1])
+        elif p:
+            out["memory.peak"] = int(p[0])
+    return out
+
+
+def cg_rate(a, b):
+    return {"cpu_sec_per_sec": round((b["usage_usec"] - a["usage_usec"]) / 1e6 / (b["at"] - a["at"]), 4),
+            "peak_mem_mb": round(b.get("memory.peak", 0) / 1048576.0, 1)}
+
+
+def relay_run(rooms, secs):
+    """Relay.gd alone in an unlimited container; the matches run on the Mac."""
+    run = Run()
+    try:
+        port = free_ports(1)[0]
+        url = "ws://127.0.0.1:%d" % port
+        cname = run.container("relay", "relay", port, port=port)
+        run.wait_log("relay", "relay listening", 60)
+        time.sleep(3)
+        a = cgroup_exec(cname)
+        time.sleep(15)
+        no_room = cg_rate(a, cgroup_exec(cname))
+        codes, loads = [], []
+        for i in range(rooms):
+            code = os.path.join(run.dir, "code%d" % i)
+            codes.append(code)
+            run.godot("server%d" % i, "server", relay=url, clients=4, bots=4, codefile=code, secs=secs, warm=5,
+                      mode="capacity", pace="sleep")
+            run.wait_log("server%d" % i, "ROOM", 60)
+            for k in range(4):
+                n = "load%d_%d" % (i, k)
+                run.godot(n, "load", relay=url, name="p%d%d" % (i, k), codefile=code, secs=secs, pace="sleep")
+                loads.append(n)
+        for i, code in enumerate(codes):
+            run.wait_file("server%d" % i, code + ".window", 90)
+        a = cgroup_exec(cname)
+        time.sleep(secs - 8)
+        busy = cg_rate(a, cgroup_exec(cname))
+        run.wait_done(loads, secs + 90)
+        for code in codes:
+            open(code + ".stop", "w").close()
+        run.wait_done(["server%d" % i for i in range(rooms)], 60)
+        clients = [run.result(n) for n in loads]
+        return {"meta": meta(), "rooms": rooms, "players_per_room": 4, "no_room": no_room, "with_rooms": busy,
+                "all_clients_healthy": all(c and c["seated"] and c["snap_hz"] > 30 for c in clients),
+                "gap_p95": max([c["gap_p95"] for c in clients if c] or [-1]), "errors": run.errors(),
+                "load_after": os.getloadavg()}
+    finally:
+        run.close()
+
+
+def limits(secs, only):
+    lines = [] if only else ["Linux containers under Docker Desktop on this Mac; cgroup v2 limits, %d s samples." % secs]
+
+    def say(line):
+        lines.append(line)
         print(line, flush=True)
-    save("limits-summary.txt", "Pause-the-process emulation on macOS, not a Linux cgroup limit.\n" + "\n".join(rows) + "\n")
+
+    say("image %s bytes, docker %s" % (sh("docker", "image", "inspect", IMAGE, "--format", "{{.Size}}"),
+                                       sh("docker", "version", "--format", "{{.Server.Version}} {{.Server.Arch}}")))
+    if only in ("", "limits"):
+        control = None
+        for quota in (0, 80, 10, 5):
+            label = "%dms" % quota if quota else "none"
+            for mem in (512, 1024):
+                try:
+                    r = limit_run(quota, mem, secs)
+                except RuntimeError as e:
+                    r = {"meta": meta(), "quota_ms_per_80ms": quota, "memory_mb": mem, "failed": str(e)}
+                if "failed" not in r:
+                    control = control or r
+                    s = r["server"]
+                    r["fits"] = bool(r["gap_p95"] <= control["gap_p95"] + 17 and s["fps"] >= 58 and r["felt_n"] > 0
+                                     and r["felt_p50"] <= control["felt_p50"] + 25)
+                save("limits-%s-%dmb.json" % (label, mem), r)
+                if "failed" in r:
+                    say("limit=%s/80ms mem=%dMB FAILED %s" % (label, mem, r["failed"][-600:]))
+                    continue
+                say("limit=%s/80ms mem=%dMB fps=%.1f phys_hz=%.1f gap_p95=%s felt_p50=%s n=%d room_code_after=%ss cpu=%s throttled=%s%% peak_mem=%sMB fits=%s %s" % (
+                    label, mem, s["fps"], s["phys_hz"], r["gap_p95"], r["felt_p50"], r["felt_n"], r["seconds_to_room_code"],
+                    s.get("cpu_sec_per_sec"), s.get("throttled_periods_pct"), s.get("peak_mem_mb"), r["fits"], r["errors"] or ""))
+                break
+    if only in ("", "cores"):
+        control, best = None, 0
+        for count in (1, 2, 3, 4, 6, 8, 10):
+            try:
+                r = cores_run(count, secs)
+            except RuntimeError as e:
+                save("cores-%02d.json" % count, {"meta": meta(), "failed": str(e)})
+                say("cores n=%d FAILED %s" % (count, str(e)[-600:]))
+                break
+            cs = r["containers"]
+            if control is None:
+                control = cs[0]["gap_p95"]
+            for c in cs:
+                c["fits"] = bool(c["healthy"] and c["fps"] >= 58 and c["gap_p95"] <= control + 17)
+            r["all_fit"] = all(c["fits"] for c in cs)
+            save("cores-%02d.json" % count, r)
+            say("cores n=%d fps=%s gap_p95=%s cpu_each=%s peak_mem=%sMB all_fit=%s %s" % (
+                count, [c["fps"] for c in cs], [c["gap_p95"] for c in cs], [c["server"].get("cpu_sec_per_sec") for c in cs],
+                max(c["server"].get("peak_mem_mb", 0) for c in cs), r["all_fit"], r["errors"] or ""))
+            if not r["all_fit"]:
+                break
+            best = count
+        say("matches per core (last count where all passed): %d" % best)
+    if only in ("", "relay"):
+        for rooms in (1, 4):
+            try:
+                r = relay_run(rooms, secs)
+            except RuntimeError as e:
+                r = {"meta": meta(), "rooms": rooms, "failed": str(e)}
+            save("relay-%droom.json" % rooms, r)
+            say("relay rooms=%d %s" % (rooms, r.get("failed", "")[-600:] or "no_room=%s with_rooms=%s gap_p95=%s healthy=%s %s" % (
+                r["no_room"], r["with_rooms"], r["gap_p95"], r["all_clients_healthy"], r["errors"] or "")))
+    m = meta()
+    head = ["%s: %s" % kv for kv in m.items()]
+    save("limits-summary%s.txt" % ("-" + only if only else ""), "\n".join(head + lines) + "\n")
     return 0
 
 
@@ -666,8 +798,6 @@ def main():
     opt = dict(a.lstrip("-").split("=", 1) for a in sys.argv[2:] if a.startswith("--"))
     if cmd == "proxy":
         proxy(sys.argv[2])
-    elif cmd == "throttle":
-        throttle(int(sys.argv[2]), float(sys.argv[3]), sys.argv[4])
     elif cmd == "smoke":
         return smoke()
     elif cmd == "latency":
@@ -675,7 +805,7 @@ def main():
     elif cmd == "capacity":
         return capacity(int(opt.get("secs", 60)))
     elif cmd == "limits":
-        return limits(int(opt.get("secs", 45)))
+        return limits(int(opt.get("secs", 120)), opt.get("only", ""))
     else:
         print(__doc__)
         return 2
