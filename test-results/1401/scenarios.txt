@@ -26,3 +26,7 @@ PASS  stage_editor_freehand_cost_1401
 354 passed, 0 failed, 354 total
 353 passed, 0 failed, 353 total
 354 passed, 0 failed, 354 total
+
+== review fix e396562f (S pans while drawing): fresh clone, every stage_*, bot_*, cjk_*, *_1401 scenario
+145 passed, 0 failed, 145 total
+PASS  stage_editor_draft_is_not_lost_1401
