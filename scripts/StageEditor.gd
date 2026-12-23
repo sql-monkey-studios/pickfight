@@ -816,6 +816,7 @@ func set_param(key: String, value: Variant, run: bool = false) -> bool:
 	var new_value: Variant = _json_value(checked["value"])
 	if params.has(key) and params[key] == new_value:
 		return true
+	_end_drag() # a move in progress is its own step
 	var before: Dictionary = working_def()
 	params[key] = new_value
 	part["params"] = params

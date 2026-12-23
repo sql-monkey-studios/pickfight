@@ -64468,6 +64468,34 @@ func _scenario_stage_editor_delete_or_tool_ends_drag_1398() -> Array[String]:
 			failures.append("key %d during a draw still placed: %s" % [key, editor.working_def()["parts"]])
 		editor.queue_free()
 		await process_frame
+	# The one-way key is an edit too: the move is its own step, then the toggle.
+	_stage_editor_reset_1047()
+	var keyed: Node = await _stage_editor_1047()
+	keyed.pick_part("Platform")
+	_editor_click_1398(keyed, from)
+	keyed.set_tool("select")
+	keyed.frame_stage()
+	await process_frame
+	var last: int = (keyed.working_def()["parts"] as Array).size() - 1
+	var placed: Dictionary = keyed.working_def()["parts"][last]
+	var depth: int = keyed.undo_depth()
+	_editor_motion_1398(_editor_screen_1398(keyed, from), false)
+	_editor_button_1398(_editor_screen_1398(keyed, from), MOUSE_BUTTON_LEFT, true)
+	_editor_motion_1398(_editor_screen_1398(keyed, moved), true)
+	await _tap_key(KEY_O)
+	var toggled: Dictionary = keyed.working_def()["parts"][last]
+	_editor_button_1398(_editor_screen_1398(keyed, moved), MOUSE_BUTTON_LEFT, false)
+	if keyed.undo_depth() != depth + 2 or toggled["params"] == placed["params"] or toggled["pos"] == placed["pos"]:
+		failures.append("one-way mid-drag: %d undo steps, the part is %s" % [keyed.undo_depth() - depth, toggled])
+	keyed.undo()
+	var once: Dictionary = keyed.working_def()["parts"][last]
+	if once["pos"] != toggled["pos"] or once["params"] != placed["params"]:
+		failures.append("one-way mid-drag: one undo left %s, wanted only the toggle undone" % once)
+	keyed.undo()
+	if keyed.working_def()["parts"][last] != placed:
+		failures.append("one-way mid-drag: two undos left %s" % keyed.working_def()["parts"][last])
+	keyed.queue_free()
+	await process_frame
 	_scenario_completed = true
 	return failures
 
