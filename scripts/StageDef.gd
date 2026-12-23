@@ -34,9 +34,10 @@ extends RefCounted
 ##
 ## Wind parts (#1403) are the entries with a "wind": the sized "WindZone" tunnel
 ## and the unsized "Fan" and "StageGust". They push and are not terrain (no
-## outline for the fan and gust). Their "direction" is in degrees, their
-## "strength" at most WIND_MAX_STRENGTH, and `wind_fault()` holds the stage's
-## wind to its limits. `wind_areas()` is where each one pushes.
+## outline for the fan and gust). Their "direction" is in degrees; what they
+## really push with is limited by direction (WindLimits.gd), and
+## `wind_fault()` holds the stage's wind to its limits. `wind_areas()` is where
+## each one pushes, `wind_swept()` all a sweeping fan passes over.
 ##
 ## Weapon spawns (#1402) are optional points where pickups appear; without any
 ## they drop above the stage's centre. A normalised definition always has the
@@ -45,6 +46,7 @@ extends RefCounted
 ## ignored, like any unknown top-level key.
 
 const GameModesScript := preload("res://scripts/GameModes.gd")
+const WindLimitsScript := preload("res://scripts/WindLimits.gd")
 
 const SCHEMA_VERSION: int = 2
 ## Schema 1 files still load (and are upgraded to SCHEMA_VERSION when read). They
@@ -94,13 +96,13 @@ const SLAB_STEPS: int = 3
 ## The stage's capacity: the sum of its parts' costs may not exceed this. A stage
 ## of MAX_PARTS plain parts (cost 1 each) always fits; expensive parts run out.
 const MAX_CAPACITY: int = 100
-## #1403: a wind part's strength (px/s²). The top is the strongest wind a
-## fighter can still play in, measured (ADR-0026, `wind_strength_limit_1403`).
+## #1403: a wind part's "strength" setting (px/s²), whatever its direction.
 const WIND_MIN_STRENGTH: float = 400.0
-const WIND_MAX_STRENGTH: float = 700.0
+const WIND_MAX_STRENGTH: float = WindLimitsScript.UP
 const WIND_STRENGTH_STEP: float = 100.0
-## The most custom wind pushes one body in one tick, however many parts overlap.
-const WIND_CAP: float = WIND_MAX_STRENGTH
+## What a strength is held to by direction (WindLimits.gd).
+const WIND_STEADY_LIMIT: float = WindLimitsScript.STEADY
+const WIND_GUST_LIMIT: float = WindLimitsScript.GUST
 ## Cost limits: tunnels and fans together, stage gusts, and the tunnels' and fan
 ## columns' area together (px²; the streaks drawn grow with it).
 const MAX_WIND_PARTS: int = 8
@@ -111,6 +113,8 @@ const MAX_WIND_AREA: float = 4000000.0
 const GUST_SIZE: Vector2 = Vector2(2400.0, 1350.0)
 ## Where a fan's air column starts, along its facing from its centre (Fan.gd).
 const FAN_NOZZLE_PX: float = 18.0
+## The angle between the columns a sweeping fan's swept area is joined from.
+const SWEEP_STEP_DEG: float = 3.0
 
 ## The whitelist. Each entry:
 ##   scene         the part's scene, in the project (never from the definition)
@@ -183,17 +187,17 @@ const CATALOGUE: Dictionary = {
 		"color": Color(0.7, 0.85, 1.0), "icon": "res://art/stage_parts/wind_tunnel.svg",
 		"params": {
 			"direction": {"type": "number", "min": -180.0, "max": 180.0, "step": 1.0, "default": -90.0, "aim": true, "label": "STAGE_PARAM_DIRECTION"},
-			"strength": {"type": "number", "min": WIND_MIN_STRENGTH, "max": WIND_MAX_STRENGTH, "step": WIND_STRENGTH_STEP, "default": WIND_MAX_STRENGTH, "label": "STAGE_PARAM_STRENGTH"},
+			"strength": {"type": "number", "min": WIND_MIN_STRENGTH, "max": WIND_MAX_STRENGTH, "step": WIND_STRENGTH_STEP, "default": 2500.0, "label": "STAGE_PARAM_STRENGTH"},
 			"steady": {"type": "bool", "default": true, "label": "STAGE_PARAM_STEADY"},
-			"calm_sec": {"type": "number", "min": 1.0, "max": 20.0, "step": 0.5, "default": 2.5, "unless": "steady", "label": "STAGE_PARAM_CALM"},
+			"calm_sec": {"type": "number", "min": 2.0, "max": 20.0, "step": 0.5, "default": 2.5, "unless": "steady", "label": "STAGE_PARAM_CALM"},
 			"warning_sec": {"type": "number", "min": 1.0, "max": 5.0, "step": 0.5, "default": 1.0, "unless": "steady", "prop": "tell_sec", "label": "STAGE_PARAM_WARNING"},
-			"gust_sec": {"type": "number", "min": 0.5, "max": 8.0, "step": 0.5, "default": 1.5, "unless": "steady", "label": "STAGE_PARAM_GUST"}}},
+			"gust_sec": {"type": "number", "min": 0.5, "max": 2.0, "step": 0.5, "default": 1.5, "unless": "steady", "label": "STAGE_PARAM_GUST"}}},
 	"Fan": {"scene": "res://scenes/parts/Fan.tscn", "wind": "fan", "label": "STAGE_PART_FAN", "category": "Launch",
 		"placeable": true, "sized": false, "rotatable": false, "shows_direction": false, "cost": 3, "default_size": Vector2(48, 48),
 		"color": Color(0.7, 0.85, 1.0), "icon": "res://art/stage_parts/fan.svg",
 		"params": {
 			"direction": {"type": "number", "min": -180.0, "max": 180.0, "step": 1.0, "default": 0.0, "aim": true, "prop": "facing", "label": "STAGE_PARAM_DIRECTION"},
-			"strength": {"type": "number", "min": WIND_MIN_STRENGTH, "max": WIND_MAX_STRENGTH, "step": WIND_STRENGTH_STEP, "default": WIND_MAX_STRENGTH, "label": "STAGE_PARAM_STRENGTH"},
+			"strength": {"type": "number", "min": WIND_MIN_STRENGTH, "max": WIND_MAX_STRENGTH, "step": WIND_STRENGTH_STEP, "default": 1800.0, "label": "STAGE_PARAM_STRENGTH"},
 			"column_length": {"type": "number", "min": 100.0, "max": 800.0, "step": 10.0, "default": 300.0, "label": "STAGE_PARAM_COLUMN_LENGTH"},
 			"column_width": {"type": "number", "min": 40.0, "max": 400.0, "step": 10.0, "default": 120.0, "label": "STAGE_PARAM_COLUMN_WIDTH"},
 			"sweep_deg": {"type": "number", "min": 0.0, "max": 90.0, "step": 5.0, "default": 0.0, "label": "STAGE_PARAM_SWEEP"},
@@ -206,10 +210,10 @@ const CATALOGUE: Dictionary = {
 		"color": Color(0.7, 0.85, 1.0), "icon": "res://art/stage_parts/stage_gust.svg",
 		"params": {
 			"direction": {"type": "number", "min": -180.0, "max": 180.0, "step": 1.0, "default": 0.0, "aim": true, "label": "STAGE_PARAM_DIRECTION"},
-			"strength": {"type": "number", "min": WIND_MIN_STRENGTH, "max": WIND_MAX_STRENGTH, "step": WIND_STRENGTH_STEP, "default": WIND_MAX_STRENGTH, "label": "STAGE_PARAM_STRENGTH"},
+			"strength": {"type": "number", "min": WIND_MIN_STRENGTH, "max": WIND_MAX_STRENGTH, "step": WIND_STRENGTH_STEP, "default": 1500.0, "label": "STAGE_PARAM_STRENGTH"},
 			"calm_sec": {"type": "number", "min": 2.0, "max": 20.0, "step": 0.5, "default": 8.0, "label": "STAGE_PARAM_CALM"},
 			"warning_sec": {"type": "number", "min": 1.0, "max": 5.0, "step": 0.5, "default": 1.5, "label": "STAGE_PARAM_WARNING"},
-			"gust_sec": {"type": "number", "min": 0.5, "max": 8.0, "step": 0.5, "default": 2.0, "label": "STAGE_PARAM_GUST"}}},
+			"gust_sec": {"type": "number", "min": 0.5, "max": 2.0, "step": 0.5, "default": 2.0, "label": "STAGE_PARAM_GUST"}}},
 }
 const SHAPE_SCENE: String = "res://scenes/parts/ShapePart.tscn"
 ## The palette's tabs, in order; one with nothing in it is not shown.
@@ -253,6 +257,27 @@ static func setting(part: Dictionary, key: String) -> Variant:
 		return (params as Dictionary)[key]
 	return ((CATALOGUE[part["type"]]["params"] as Dictionary)[key] as Dictionary).get("default")
 
+## Where a wind part's push is held below its "strength" setting: {} if nowhere,
+## else {"push" (px/s² it pushes with), "way" ("side" or "down"), "sweep"}. Judged
+## at the resting direction; "sweep" when only some sweep angle is held, "push"
+## then being the least of them.
+static func wind_held(part: Dictionary) -> Dictionary:
+	var wind: String = String((CATALOGUE.get(part.get("type"), {}) as Dictionary).get("wind", ""))
+	if wind == "":
+		return {}
+	var gusting: bool = wind == "gust" or (wind == "tunnel" and not bool(setting(part, "steady")))
+	var side: float = WIND_GUST_LIMIT if gusting else WIND_STEADY_LIMIT
+	var strength: float = float(setting(part, "strength"))
+	var sweep: int = int(setting(part, "sweep_deg")) if wind == "fan" else 0
+	var found: Dictionary = {}
+	for off: int in [0] + range(-sweep, sweep + 1):
+		var push: Vector2 = Vector2.from_angle(deg_to_rad(float(setting(part, "direction")) + off)) * strength
+		var given: Vector2 = WindLimitsScript.limited(push, side)
+		if given.length() > strength - 0.5 or (not found.is_empty() and (not found["sweep"] or given.length() >= float(found["push"]))):
+			continue
+		found = {"push": given.length(), "way": "down" if given.y > absf(given.x) else "side", "sweep": off != 0}
+	return found
+
 ## Where a wind part pushes, as world polygons, the area as the part is placed
 ## first; then a fan's sweep limits, and both again at its travel's far end.
 ## None for any other part. The editor and the previews draw from this.
@@ -264,13 +289,10 @@ static func wind_areas(part: Dictionary) -> Array[PackedVector2Array]:
 		"gust":
 			out.append(geometry_corners({"pos": Vector2.ZERO, "size": GUST_SIZE, "angle": 0.0}))
 		"fan":
-			var length: float = float(setting(part, "column_length"))
-			var half: float = float(setting(part, "column_width")) * 0.5
 			var aim: float = deg_to_rad(float(setting(part, "direction")))
 			var sweep: float = deg_to_rad(float(setting(part, "sweep_deg")))
 			var travel: Vector2 = _point(setting(part, "travel"))
-			var column := PackedVector2Array([Vector2(FAN_NOZZLE_PX, -half), Vector2(FAN_NOZZLE_PX + length, -half),
-				Vector2(FAN_NOZZLE_PX + length, half), Vector2(FAN_NOZZLE_PX, half)])
+			var column: PackedVector2Array = _fan_column(part)
 			var turns: Array[float] = [aim]
 			if not is_zero_approx(sweep):
 				turns.append_array([aim - sweep, aim + sweep])
@@ -281,6 +303,37 @@ static func wind_areas(part: Dictionary) -> Array[PackedVector2Array]:
 				for turn: float in turns:
 					out.append(Transform2D(turn, place) * column)
 	return out
+
+## All a sweeping fan's column passes over, one polygon where it is placed and
+## one at its travel's far end. None for a part that does not sweep.
+static func wind_swept(part: Dictionary) -> Array[PackedVector2Array]:
+	var out: Array[PackedVector2Array] = []
+	if part.get("type") != "Fan" or float(setting(part, "sweep_deg")) <= 0.0:
+		return out
+	var sweep: float = deg_to_rad(float(setting(part, "sweep_deg")))
+	var aim: float = deg_to_rad(float(setting(part, "direction")))
+	var column: PackedVector2Array = _fan_column(part)
+	var swept: PackedVector2Array = Transform2D(aim - sweep, Vector2.ZERO) * column
+	var steps: int = ceili(rad_to_deg(sweep) * 2.0 / SWEEP_STEP_DEG)
+	for k in range(1, steps + 1):
+		var next: PackedVector2Array = Transform2D(aim - sweep + 2.0 * sweep * k / steps, Vector2.ZERO) * column
+		var largest: float = 0.0
+		for polygon: PackedVector2Array in Geometry2D.merge_polygons(swept, next):
+			var area: float = outline_box(polygon).get_area() # a hole is smaller
+			if area > largest:
+				largest = area
+				swept = polygon
+	var travel: Vector2 = _point(setting(part, "travel"))
+	out.append(Transform2D(0.0, _point(part["pos"])) * swept)
+	if travel != Vector2.ZERO:
+		out.append(Transform2D(0.0, _point(part["pos"]) + travel) * swept)
+	return out
+
+## A fan's air column about its centre, pointing along +x.
+static func _fan_column(part: Dictionary) -> PackedVector2Array:
+	var far: float = FAN_NOZZLE_PX + float(setting(part, "column_length"))
+	var half: float = float(setting(part, "column_width")) * 0.5
+	return PackedVector2Array([Vector2(FAN_NOZZLE_PX, -half), Vector2(far, -half), Vector2(far, half), Vector2(FAN_NOZZLE_PX, half)])
 
 ## Which wind limit `parts` break (JSON or normalised shape): "gusts", "count",
 ## "area", "travel" (a fan leaving the bounds), or "".

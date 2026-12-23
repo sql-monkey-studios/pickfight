@@ -101,8 +101,8 @@ static func _build_part(i: int, part: Dictionary) -> Node2D:
 	if part.has("rotation"):
 		node.rotation = geometry["angle"]
 	node.position = geometry["pos"]
-	if entry.has("wind"): # custom wind, capped where it overlaps (#1403)
-		node.set("push_cap", StageDefScript.WIND_CAP)
+	if entry.has("wind"): # custom wind, limited by direction and overlap (#1403)
+		node.set("capped", true)
 		if entry["wind"] == "gust": # the whole view, wherever its marker sits
 			node.set("size", StageDefScript.GUST_SIZE)
 			node.position = Vector2.ZERO

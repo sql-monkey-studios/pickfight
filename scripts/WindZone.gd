@@ -54,16 +54,18 @@ enum Phase { CALM, TELL, GUST, STEADY }
 ## Where in the cycle the zone starts, in seconds from the start of CALM, so
 ## two zones on one stage need not gust in lockstep.
 @export var cycle_offset_sec: float = 0.0
-## #1403: more than 0 on a custom stage's wind. Such zones' pushes on one body
-## in one tick add up to no more than this (before the umbrella multiplier).
-## 0 (built-in stages, the Gale modifier) is never capped.
-@export var push_cap: float = 0.0
-## The body's metadata holding this tick's capped wind: [tick, sum, applied].
+## #1403: on for a custom stage's wind, which is limited by direction and where
+## zones overlap (WindLimits.gd), before the umbrella
+## multiplier. Built-in stages and the Gale modifier are never capped.
+@export var capped: bool = false
+## The body's metadata holding this tick's capped wind: [tick, steady sum,
+## gusting sum, applied].
 const CAPPED_META: StringName = &"capped_wind"
 
 ## Pale sky blue: air, not ground and not danger. Alpha carries the phase.
 ## Preloaded by path, never by `class_name` (CLAUDE.md).
 const PartKitScript := preload("res://scripts/PartKit.gd")
+const WindLimitsScript := preload("res://scripts/WindLimits.gd")
 const WIND_COLOR: Color = Color(0.7, 0.85, 1.0, 1)
 const CALM_ALPHA: float = 0.08
 const GUST_ALPHA: float = 0.32
@@ -186,21 +188,24 @@ func _physics_process(delta: float) -> void:
 			if body is RigidBody2D and body.is_in_group("players"):
 				var rb := body as RigidBody2D
 				var catch_wind: float = rb.wind_multiplier() if rb.has_method("wind_multiplier") else 1.0
-				var applied: Vector2 = push if push_cap <= 0.0 else _capped_share(rb, push)
+				var applied: Vector2 = _capped_share(rb, push) if capped else push
 				rb.apply_central_force(applied * rb.mass * catch_wind)
 	queue_redraw()
 
 ## What this zone adds on top of the capped zones already counted on `body` this
-## tick, so that together they give their sum, limited to `push_cap`.
+## tick, so that together they give `WindLimits.total()`.
 func _capped_share(body: RigidBody2D, push: Vector2) -> Vector2:
 	var tick: int = Engine.get_physics_frames()
-	var held: Array = body.get_meta(CAPPED_META, [-1, Vector2.ZERO, Vector2.ZERO])
+	var held: Array = body.get_meta(CAPPED_META, [-1, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO])
 	if held[0] != tick:
-		held = [tick, Vector2.ZERO, Vector2.ZERO]
-	var sum: Vector2 = (held[1] as Vector2) + push
-	var total: Vector2 = sum.limit_length(push_cap)
-	body.set_meta(CAPPED_META, [tick, sum, total])
-	return total - (held[2] as Vector2)
+		held = [tick, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO]
+	var kind: int = 1 if steady else 2
+	held[kind] += WindLimitsScript.limited(push, WindLimitsScript.STEADY if steady else WindLimitsScript.GUST)
+	var total: Vector2 = WindLimitsScript.total(held[1], held[2])
+	var share: Vector2 = total - (held[3] as Vector2)
+	held[3] = total
+	body.set_meta(CAPPED_META, held)
+	return share
 
 func _draw() -> void:
 	var half: Vector2 = size / 2.0

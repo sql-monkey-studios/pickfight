@@ -518,6 +518,7 @@ func drawn_part(i: int) -> Dictionary:
 	geometry["corners"] = StageDefScript.world_outline(_parts()[i])
 	if StageDefScript.is_wind(_parts()[i]["type"]): # where it pushes (#1403)
 		geometry["areas"] = StageDefScript.wind_areas(_parts()[i])
+		geometry["swept"] = StageDefScript.wind_swept(_parts()[i])
 		geometry["corners"] = (geometry["areas"] as Array[PackedVector2Array])[0].duplicate()
 	var marked: bool = bool(StageDefScript.CATALOGUE[_parts()[i]["type"]]["shows_direction"])
 	geometry["chevron"] = _chevron(geometry) if marked else PackedVector2Array()
@@ -2178,7 +2179,7 @@ func _draw_part(i: int, hovered: Dictionary) -> void:
 		_world.draw_polyline(chevron, StageDefScript.CATALOGUE[part["type"]]["color"], 3.0 / _zoom)
 
 ## A wind part (#1403): the area it pushes (StageDef.wind_areas(), a fan's sweep
-## limits and travel end outlined), arrows the way it pushes, and a fan's
+## limits and travel end outlined, all it sweeps over filled faintly), arrows the way it pushes, and a fan's
 ## housing or a gust's marker.
 func _draw_wind(i: int, hovered: Dictionary) -> void:
 	var part: Dictionary = _parts()[i]
@@ -2186,7 +2187,12 @@ func _draw_wind(i: int, hovered: Dictionary) -> void:
 	var lit: bool = hovered.get("kind") == "part" and hovered.get("index") == i
 	var air: Color = WindZoneScript.WIND_COLOR
 	var rim: Color = SELECT_COLOR if selected else (HOVER_COLOR if lit else Color(air, 0.6))
-	var areas: Array[PackedVector2Array] = drawn_part(i)["areas"]
+	var drawn: Dictionary = drawn_part(i)
+	var areas: Array[PackedVector2Array] = drawn["areas"]
+	for swept: PackedVector2Array in drawn["swept"]:
+		_world.draw_colored_polygon(swept, Color(air, 0.14))
+		swept.append(swept[0])
+		_world.draw_polyline(swept, Color(air, 0.4), 1.0 / _zoom)
 	for k in areas.size():
 		var area: PackedVector2Array = areas[k]
 		if k == 0:
@@ -2593,6 +2599,7 @@ func _refresh_settings() -> void:
 		return
 	if _angle_edit != null and not _angle_edit.has_focus(): # never over what is being typed
 		_angle_edit.text = _angle_text()
+	_show_wind_note()
 	var params: Dictionary = _parts()[_sel_index].get("params", {})
 	var specs: Dictionary = StageDefScript.CATALOGUE[_parts()[_sel_index]["type"]]["params"]
 	for key: String in specs:
@@ -2618,6 +2625,22 @@ func _refresh_settings() -> void:
 					(_settings_rows.find_child("Head_" + key, true, false) as Control).modulate.a = control.modulate.a
 			"choice":
 				(control as OptionButton).select((specs[key]["options"] as Array).find(params[key]))
+
+## The wind card's note of what the selected part really pushes with (#1403).
+func _show_wind_note() -> void:
+	var note: Label = _settings_rows.find_child("WindNote", true, false) as Label
+	if note == null:
+		return
+	var held: Dictionary = StageDefScript.wind_held(_parts()[_sel_index])
+	var text: String = ""
+	if not held.is_empty():
+		var key: String = "STAGE_EDITOR_WIND_HELD_SWEEP" if held["sweep"] else "STAGE_EDITOR_WIND_HELD_%s" % String(held["way"]).to_upper()
+		text = _trf(key, roundi(held["push"]))
+	if note.text == text and note.visible == (text != ""):
+		return
+	note.text = text
+	note.visible = text != ""
+	_settings_card.set_deferred("size", Vector2(SETTINGS_WIDTH_PX, 0.0))
 
 ## The slider rounds to its step; the label shows the stage's own value.
 func _show_number(slider: Range, key: String, value: float) -> void:
@@ -2702,6 +2725,11 @@ func _build_settings(entry: Dictionary) -> void:
 			_settings_rows.add_child(control)
 	if bool(entry["rotatable"]) or entry.has("wind"):
 		_build_angle_field("STAGE_PARAM_DIRECTION" if entry.has("wind") else "STAGE_PARAM_ANGLE")
+	if entry.has("wind"): # says when the push is held below the strength (#1403)
+		var note: Label = ScreenKitScript.themed_label("", 15, UiThemeScript.HINT_LABEL, HORIZONTAL_ALIGNMENT_LEFT, "WindNote", TextServer.AUTOWRAP_WORD_SMART)
+		note.custom_minimum_size.x = SETTINGS_WIDTH_PX - 48.0
+		note.size.x = note.custom_minimum_size.x
+		_settings_rows.add_child(note)
 	if String(entry.get("shape", "")) == "polygon": # how its corners are edited
 		var hint: Label = ScreenKitScript.themed_label(tr("STAGE_EDITOR_POLYGON_HINT"), 16, UiThemeScript.HINT_LABEL, HORIZONTAL_ALIGNMENT_LEFT, "Hint", TextServer.AUTOWRAP_WORD_SMART)
 		# A wrapping label asks for the height of the width it has: with none it
