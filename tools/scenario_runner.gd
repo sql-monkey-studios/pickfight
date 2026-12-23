@@ -32179,7 +32179,16 @@ func _scenario_online_remote_input_reaches_physics_same_tick_1396() -> Array[Str
 ## "lag:" log line split the delay into the host (its frame rate), the relay (its
 ## longest pause) and each player's PC and link (frame rate, longest wait between
 ## snapshots). A relay paused for 300 ms shows up as exactly that.
+## A real client sends 60 input frames a second. Under CI's --fixed-fps one sends
+## hundreds, and the relay drops what is over its cap, pongs included. Godot
+## ignores Engine.max_fps there, so every frame of this scenario sleeps instead.
 func _scenario_online_lag_split_names_host_relay_network_1396() -> Array[String]:
+	var brake := func() -> void: OS.delay_msec(16)
+	process_frame.connect(brake)
+	var failures: Array[String] = await _lag_split_1396()
+	process_frame.disconnect(brake)
+	return failures
+func _lag_split_1396() -> Array[String]:
 	var failures: Array[String] = []
 	var rig: Dictionary = await _rc_rig_241(1, failures)
 	if rig.is_empty():
@@ -32195,6 +32204,12 @@ func _scenario_online_lag_split_names_host_relay_network_1396() -> Array[String]
 		await _rc_close_241(rig)
 		return failures
 	var slot: int = client.slot
+	var sent_before: int = client.input_frames_sent
+	var sent_from: int = Time.get_ticks_msec()
+	await _wait_for_239(func() -> bool: return false, 500)
+	var sent_rate: float = (client.input_frames_sent - sent_before) * 1000.0 / (Time.get_ticks_msec() - sent_from)
+	if sent_rate > RelayScript238.CLIENT_FRAMES_PER_SEC * 0.75:
+		failures.append("the client sends %d input frames a second, too close to the relay's cap: pongs get dropped" % sent_rate)
 	if not await _wait_for_239(func() -> bool: return int(server.slot_client_lag(slot)["fps"]) >= 0 and server.relay_stall_msec >= 0, 5000):
 		failures.append("no client frame rate (%s) or relay pause (%d) arrived" % [server.slot_client_lag(slot), server.relay_stall_msec])
 		await _rc_close_241(rig)
@@ -32240,21 +32255,19 @@ func _scenario_online_lag_split_names_host_relay_network_1396() -> Array[String]
 	# The time a player spent away is not a gap in their link.
 	client.leave()
 	await _wait_for_239(func() -> bool: return false, 1500)
-	# The new seat's first pong carries no gap yet, so the number comes with a
-	# later one. Wait for it, not a fixed time: CI once had none after 800 ms. A
-	# ping a second makes it late on every machine.
-	server.ping_interval_msec = 1000
 	if not await _rc_joined_241(rig, client, failures):
 		await _rc_close_241(rig)
 		return failures
-	await _wait_for_239(func() -> bool: return int(server.slot_client_lag(client.slot)["gap"]) >= 0, 8000)
+	# The first pong leaves before any new snapshot arrives; a later one carries
+	# the wait that could span the time away.
+	var again: Variant = server._slot_peers[client.slot]
+	await _wait_for_239(func() -> bool: return again.rtt_samples.size() >= 2 and again.gap_max_msec >= 0, 8000)
 	var back: String = server.lag_log_line() # the worst gap the new seat ever reported
 	var after: RegExMatch = RegEx.create_from_string("snapshot_gap=(-?\\d+)").search(back)
 	if after == null or int(after.get_string(1)) < 0:
 		failures.append("no snapshot gap arrived after a rejoin ('%s')" % back)
 	elif int(after.get_string(1)) >= 1000:
 		failures.append("1.5 s away and back reported as a %s ms hole in the snapshots" % after.get_string(1))
-	server.ping_interval_msec = 200
 	# An older client sends neither number, and junk is never believed.
 	var remote: WebSocketPeer = await _online_remote_239(rig, "old-build-1396")
 	var seat: Dictionary = await _online_wait_239(rig, remote, "slot")
