@@ -290,14 +290,16 @@ func queue_event(kind: String, state: Dictionary, flush: bool) -> void:
 		_try_send(false)
 
 
-# Leave: the session ends at once. If the call was confirmed and no wait is
-# pending, the queued events plus `leave` go out on a one-shot request (its
-# answer is ignored), so a pending round_end is not lost.
+# Leave: the session ends at once. If the call was confirmed, or the join is
+# still unanswered, and no wait is pending, the queued events plus `leave` go
+# out on a one-shot request (its answer is ignored), so a pending round_end is
+# not lost and a tester who leaves at once is not left in the call.
 func leave(state: Dictionary) -> void:
 	if not _joined:
 		return
 	var body: String = ""
-	if _confirmed and now_ms() >= _wait_until_ms:
+	var joining: bool = _in_flight_active and _in_flight_is_join
+	if (_confirmed or joining) and now_ms() >= _wait_until_ms:
 		var now: int = now_ms()
 		var events: Array = prune(_queue, now)
 		events.append({"id": _next_id, "at": now, "kind": "leave", "state": state.duplicate(true)})

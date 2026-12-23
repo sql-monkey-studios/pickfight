@@ -448,6 +448,7 @@ func toggle_panel() -> void:
 	_panel.visible = not _panel.visible
 	if not _panel.visible:
 		_feedback_box.visible = false
+		_host_match.refresh() # the Kick rows come back (#1411)
 		cancel_quit()
 		_set_pad_focus(false)
 		cancel_restore()
@@ -601,6 +602,8 @@ func quit_no_button() -> Button:
 
 func toggle_feedback() -> void:
 	_feedback_box.visible = not _feedback_box.visible
+	_dev_call.set_expanded(false)
+	_host_match.refresh() # Kick rows make room for the box (#1411)
 	if _feedback_box.visible:
 		_feedback_status.text = ""
 		_feedback_edit.grab_focus()
@@ -690,6 +693,12 @@ func _build_feedback_box(corner: VBoxContainer) -> void:
 	_dev_call.name = "DevCall"
 	_dev_call.menu = self
 	col.add_child(_dev_call)
+	# An 8 player Online match leaves no room for both: the Kick rows wait while
+	# the box is open, and the open Dev call section takes the message's place.
+	_host_match.short_of_room = func() -> bool: return _feedback_box.visible
+	_dev_call.expanded_changed.connect(func(on: bool) -> void:
+		for node: Control in [_feedback_edit, _feedback_status, _feedback_send]:
+			node.visible = not on)
 	for field: LineEdit in [_dev_call.name_edit, _dev_call.code_edit]:
 		_attach_pad_keyboard(field)
 

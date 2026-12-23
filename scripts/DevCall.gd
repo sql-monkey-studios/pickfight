@@ -1,7 +1,7 @@
 extends VBoxContainer
 
-## The Feedback box's "Dev call" section (issue #1411): a name, a call code and
-## Join / Leave. While joined it reports what this screen shows (host or Online
+## The Feedback box's "Dev call" section (issue #1411), shut behind its own
+## button: a name, a call code and Join / Leave. While joined it reports what this screen shows (host or Online
 ## joiner) to a recorded dev call through `CallLink.gd`, as events: join, scene,
 ## round_start, round_end, knockout, stage, mode, a snapshot every 30 s and
 ## leave. The state is numbers and built-in names only: no room code, address,
@@ -18,6 +18,8 @@ const StageBuilderScript: GDScript = preload("res://scripts/StageBuilder.gd")
 const PickupWeaponsScript: GDScript = preload("res://scripts/PickupWeapons.gd")
 const RemoteHudScript: GDScript = preload("res://scripts/RemoteHud.gd")
 const PadMenuScript: GDScript = preload("res://scripts/PadMenu.gd")
+const GameModesScript: GDScript = preload("res://scripts/GameModes.gd")
+const RoundModifiersScript: GDScript = preload("res://scripts/RoundModifiers.gd")
 
 ## Text fields whose focus stops steering (`RemoteClient._typing()` reads it too).
 const FIELD_GROUP: StringName = &"typing_fields"
@@ -27,8 +29,13 @@ const DEFAULT_WEAPON: String = "pickaxe"
 const POLL_SEC: float = 0.1
 const SNAPSHOT_SEC: float = 30.0
 const RATE_WINDOW_MSEC: int = 1000
+## The phases a host's lobby message may name (`RoundManager.lobby_phase()`).
+const PHASES: Array[String] = ["lobby", "countdown", "playing", "round_end", "victory"]
 const IN_ROUND: Array[String] = ["playing", "round_end"]
 const IN_MATCH: Array[String] = ["playing", "round_end", "victory"]
+
+## The section was opened or shut: the panel above makes room.
+signal expanded_changed(on: bool)
 
 ## The Settings layer this sits in (`is_open()`), or null.
 var menu: Node = null
@@ -44,7 +51,9 @@ var code_edit: LineEdit
 var join_button: Button
 var status_label: Label
 var note_label: Label
-var _title_label: Label
+## Opens and shuts the section.
+var section_button: Button
+var _body: VBoxContainer
 ## The last status line's translation key, shown while not joined.
 var _status_key: String = ""
 var _typing_held: bool = false
@@ -53,7 +62,8 @@ var _poll_accum: float = 0.0
 var _snapshot_accum: float = 0.0
 ## What the last look saw, to tell an event from a repeat. Kept across a
 ## joiner's rejoin; reset on Join and when the screen or the room changes.
-var _watched: Node = null
+## The watched node's instance id (a changed scene frees the node), 0 for none.
+var _watched_id: int = 0
 var _room: String = ""
 var _screen: String = ""
 var _mode: String = ""
@@ -74,10 +84,18 @@ func _init() -> void:
 	process_priority = 1000 # after whatever captured the mouse this frame
 	add_to_group(&"dev_call")
 	add_child(HSeparator.new())
-	_title_label = Label.new()
-	add_child(_title_label)
+	section_button = Button.new()
+	section_button.name = "Section"
+	section_button.toggle_mode = true
+	section_button.focus_mode = Control.FOCUS_NONE
+	section_button.pressed.connect(func() -> void: set_expanded(not is_expanded()))
+	add_child(section_button)
+	_body = VBoxContainer.new()
+	_body.name = "Body"
+	_body.visible = false
+	add_child(_body)
 	var row := HBoxContainer.new()
-	add_child(row)
+	_body.add_child(row)
 	name_edit = _field("Name", 40, 120.0)
 	name_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	row.add_child(name_edit)
@@ -89,10 +107,10 @@ func _init() -> void:
 	join_button.pressed.connect(_on_join_pressed)
 	row.add_child(join_button)
 	status_label = _wrapped("Status")
-	add_child(status_label)
+	_body.add_child(status_label)
 	note_label = _wrapped("Note")
 	note_label.add_theme_font_size_override("font_size", 12)
-	add_child(note_label)
+	_body.add_child(note_label)
 	link = CallLinkScript.new()
 	link.name = "CallLink"
 	link.status_changed.connect(_on_status)
@@ -121,8 +139,18 @@ func _wrapped(node_name: String) -> Label:
 	label.custom_minimum_size = Vector2(320.0, 0.0)
 	return label
 
+func is_expanded() -> bool:
+	return _body.visible
+
+func set_expanded(on: bool) -> void:
+	section_button.set_pressed_no_signal(on)
+	if on == _body.visible:
+		return
+	_body.visible = on
+	expanded_changed.emit(on)
+
 func retranslate() -> void:
-	_title_label.text = tr("DEVCALL_TITLE")
+	section_button.text = tr("DEVCALL_TITLE")
 	name_edit.placeholder_text = tr("DEVCALL_NAME")
 	code_edit.placeholder_text = tr("DEVCALL_CODE")
 	note_label.text = tr("DEVCALL_NOTE")
@@ -162,7 +190,7 @@ func join_call() -> void:
 	name_edit.release_focus()
 	code_edit.release_focus()
 	_status_key = ""
-	_watched = null
+	_watched_id = 0
 	_reset_memory()
 	_snapshot_accum = 0.0
 	var state: Dictionary = call_state()
@@ -188,6 +216,7 @@ func _process(delta: float) -> void:
 	var pad_focus: Control.FocusMode = Control.FOCUS_ALL if PadMenuScript.is_open() else Control.FOCUS_NONE
 	if join_button.focus_mode != pad_focus:
 		join_button.focus_mode = pad_focus
+		section_button.focus_mode = pad_focus
 	if not link.is_joined():
 		return
 	_measure_rate()
@@ -307,12 +336,15 @@ func _joiner_state(client: Node, state: Dictionary) -> void:
 	if client.state != client.State.PLAYING:
 		state["screen"] = "join" if client.state == client.State.JOIN else "connecting"
 		return
+	# What the host sent is only passed on when it is one of the game's own names.
 	var lobby: Dictionary = client.lobby
 	var screen: String = str(lobby.get("phase", ""))
-	state["screen"] = screen
-	if screen.is_empty():
+	if not PHASES.has(screen):
 		return
-	state["mode"] = _mode_name(str(lobby.get("game_mode", "")))
+	state["screen"] = screen
+	var mode: String = str(lobby.get("game_mode", ""))
+	if not GameModesScript.entry(mode).is_empty():
+		state["mode"] = _mode_name(mode)
 	if not IN_MATCH.has(screen):
 		return
 	if int(lobby.get("round", 0)) > 0:
@@ -337,10 +369,17 @@ func _joiner_state(client: Node, state: Dictionary) -> void:
 	if lobby.get("alive") is Array:
 		state["alive"] = (lobby["alive"] as Array).size()
 	var mods: PackedStringArray = []
+	var unknown: bool = false
 	for entry: Variant in client.world().get("modifiers", []):
-		if str(entry.get("name", "")) != "night":
-			mods.append(str(entry.get("name", "")))
-	state["mods"] = "none" if mods.is_empty() else ",".join(mods)
+		var id: String = str(entry.get("name", ""))
+		if RoundModifiersScript.IDS.has(id):
+			mods.append(id)
+		elif id != "night":
+			unknown = true
+	if not mods.is_empty():
+		state["mods"] = ",".join(mods)
+	elif not unknown:
+		state["mods"] = "none"
 	for player: Variant in client.world().get("players", []):
 		if int(player.get("player_id", -1)) == client.slot:
 			var index: int = int((player.get("weapon", {}) as Dictionary).get("head_shape_index", 0))
@@ -418,6 +457,8 @@ func _reset_memory() -> void:
 ## Compares what is on screen with what was last reported and queues what changed.
 func _watch() -> void:
 	var node: Node = _source()
+	if node == null:
+		return # between two scenes
 	var joiner: bool = _is_joiner(node)
 	if joiner and node.rejoining():
 		return # a dropped connection coming back is not news
@@ -426,10 +467,16 @@ func _watch() -> void:
 	if screen.is_empty():
 		return
 	var room: String = node.room_code if joiner else ""
-	if node != _watched or (not room.is_empty() and room != _room and not _room.is_empty()):
-		if _watched != null:
+	var id: int = node.get_instance_id()
+	if id != _watched_id or (not room.is_empty() and room != _room and not _room.is_empty()):
+		if _watched_id != 0:
+			# A changed scene that shows another screen is a `scene` event too.
+			var moved: bool = id != _watched_id and not _screen.is_empty() and screen != _screen
 			_reset_memory() # another screen or room counts its rounds afresh
-		_watched = node
+			_stall_mark = _stall_count()
+			if moved:
+				_queue("scene", state, true)
+		_watched_id = id
 	if not room.is_empty():
 		_room = room
 	var number: int = int(state.get("round", 0))

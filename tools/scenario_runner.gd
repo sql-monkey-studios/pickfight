@@ -1427,6 +1427,11 @@ const SCENARIO_NAMES: PackedStringArray = [
 	"dev_call_leaves_on_quit_1411",
 	"dev_call_typing_never_moves_the_host_1411",
 	"dev_call_typing_never_moves_the_joiner_1411",
+	"dev_call_title_ignores_typing_1411",
+	"dev_call_panel_stays_on_screen_1411",
+	"dev_call_joiner_drops_unknown_strings_1411",
+	"dev_call_scene_change_is_reported_1411",
+	"dev_call_leave_while_joining_1411",
 ]
 const ANGLE_TOLERANCE: float = 0.01
 const ROTATION_TOLERANCE: float = 0.001
@@ -4709,6 +4714,16 @@ func _run_scenario(name: String) -> Array[String]:
 			return await _scenario_dev_call_typing_never_moves_the_host_1411()
 		"dev_call_typing_never_moves_the_joiner_1411":
 			return await _scenario_dev_call_typing_never_moves_the_joiner_1411()
+		"dev_call_title_ignores_typing_1411":
+			return await _scenario_dev_call_title_ignores_typing_1411()
+		"dev_call_panel_stays_on_screen_1411":
+			return await _scenario_dev_call_panel_stays_on_screen_1411()
+		"dev_call_joiner_drops_unknown_strings_1411":
+			return await _scenario_dev_call_joiner_drops_unknown_strings_1411()
+		"dev_call_scene_change_is_reported_1411":
+			return await _scenario_dev_call_scene_change_is_reported_1411()
+		"dev_call_leave_while_joining_1411":
+			return await _scenario_dev_call_leave_while_joining_1411()
 		_:
 			return ["unknown scenario '%s'" % name]
 ## AC-1: for a spread of input vectors, the weapon's world angle equals the
@@ -67492,6 +67507,7 @@ func _dev_panel_1411(stub: Node, source: Node) -> CanvasLayer:
 	if not ui.feedback_open():
 		ui.toggle_feedback()
 	var dev: Node = ui.dev_call()
+	dev.set_expanded(true)
 	dev.source = source
 	dev.link.hub_url = stub.get_meta("url")
 	dev.fps_reader = func() -> int: return 60
@@ -67515,6 +67531,7 @@ func _dev_reset_1411(ui: CanvasLayer) -> void:
 	dev.name_edit.text = ""
 	dev.code_edit.text = ""
 	dev._on_status("")
+	dev.set_expanded(false)
 	if ui.is_open():
 		ui.toggle_panel()
 
@@ -67843,15 +67860,17 @@ func _scenario_dev_call_stub_never_answers_1411() -> Array[String]:
 	var dev: Node = ui.dev_call()
 	_dev_join_1411(dev)
 	ui.toggle_panel()
-	var ticks: int = Engine.get_physics_frames()
 	if not await _await_condition(func() -> bool: return int(rm.get("_state")) == 1, 8000):
 		failures.append("the match never started with a silent hub")
 	for i in 500:
 		dev.link.queue_event("snapshot", {"screen": "playing"}, true)
 		dev.link.tick()
-	await _await_ticks(120)
-	if Engine.get_physics_frames() - ticks < 120:
-		failures.append("the match stopped ticking")
+	# The match moves on: a knockout ends this round and the next one starts.
+	var first: int = int(rm.get("_round_number"))
+	await _await_ticks(20)
+	(rm.get("_players")[1] as RigidBody2D).eliminate()
+	if not await _await_condition(func() -> bool: return int(rm.get("_round_number")) > first, 8000):
+		failures.append("round %d never gave way to the next with a silent hub" % first)
 	if dev.link.queued_count() > CallLinkScript1411.MAX_QUEUE:
 		failures.append("the queue grew to %d" % dev.link.queued_count())
 	if stub.requests.size() != 1:
@@ -68188,6 +68207,32 @@ func _scenario_dev_call_typing_never_moves_the_joiner_1411() -> Array[String]:
 				failures.append("the round took the joiner's mouse while a field had focus")
 			if client.input_vector != Vector2.ZERO or client.action_presses != 0:
 				failures.append("typing steered the joiner: %s, %d presses" % [client.input_vector, client.action_presses])
+			# Focus gone (as after Join) but the panel still open: still no action.
+			dev.name_edit.release_focus()
+			await _await_ticks(5)
+			await _tap_key(KEY_SPACE)
+			await _key_event(KEY_SPACE, true)
+			await _await_ticks(30) # past a tap: a held Space
+			if client.input_released():
+				failures.append("a held Space releases with the panel open")
+			await _key_event(KEY_SPACE, false)
+			for button: int in [JOY_BUTTON_LEFT_STICK, JOY_BUTTON_RIGHT_STICK, JOY_BUTTON_LEFT_SHOULDER, JOY_BUTTON_RIGHT_SHOULDER]:
+				for down: bool in [true, false]:
+					var pad := InputEventJoypadButton.new() # straight to the client: the host here would seat the pad
+					pad.button_index = button as JoyButton
+					pad.pressed = down
+					client._input(pad)
+					if down and client.input_released():
+						failures.append("pad button %d releases with the panel open" % button)
+					await _await_ticks(3)
+			if client.action_presses != 0:
+				failures.append("with the panel still open the joiner acted: %d presses" % client.action_presses)
+			await _tap_key(KEY_ESCAPE)
+			if not client.menu_open:
+				failures.append("Esc no longer passes while the panel holds the input")
+			await _tap_key(KEY_ESCAPE)
+			if client.menu_open:
+				failures.append("the second Esc did not close the joiner's menu")
 			ui.toggle_panel()
 			await _await_ticks(5)
 			if not client.mouse_captured:
@@ -68198,4 +68243,183 @@ func _scenario_dev_call_typing_never_moves_the_joiner_1411() -> Array[String]:
 		_dev_reset_1411(ui)
 	stub.queue_free()
 	await _rc_close_241(rig)
+	return failures
+
+func _scenario_dev_call_title_ignores_typing_1411() -> Array[String]:
+	var failures: Array[String] = []
+	var rig: Dictionary = await _kind_rig_435(failures)
+	if rig.is_empty():
+		return failures
+	var stub: Node = _dev_stub_1411(failures)
+	var server: Node = rig["server"]
+	var screen: CanvasLayer = rig["screen"]
+	screen.show_title(true)
+	var ui: CanvasLayer = await _dev_panel_1411(stub, rig["main"])
+	var dev: Node = ui.dev_call()
+	var quit: Array = [false]
+	var was_quit: Callable = QuitGameScript718.quit_action
+	QuitGameScript718.quit_action = func() -> void: quit[0] = true
+	for field: LineEdit in [dev.name_edit, dev.code_edit]:
+		for key: Key in [KEY_SPACE, KEY_ENTER, KEY_UP, KEY_DOWN, KEY_LEFT, KEY_RIGHT, KEY_C, KEY_O, KEY_S, KEY_Q]:
+			field.grab_focus()
+			await _tap_key(key)
+			var focused: Control = get_root().gui_get_focus_owner()
+			var on_card: bool = focused != null and screen.title_panel().is_ancestor_of(focused)
+			if on_card or not screen.title_visible() or screen.title_fork_open() or server.match_kind() != "" or quit[0]:
+				failures.append("%s in the %s field reached the title (card focused %s, title %s, fork %s, kind '%s', quit %s)" % [
+					OS.get_keycode_string(key), field.name, on_card, screen.title_visible(), screen.title_fork_open(), server.match_kind(), quit[0]])
+				break
+		if not failures.is_empty():
+			break
+	# With no field focused the title answers again.
+	var held: Control = get_root().gui_get_focus_owner()
+	if held != null:
+		held.release_focus()
+	if failures.is_empty():
+		await _tap_key(KEY_DOWN)
+		if get_root().gui_get_focus_owner() != screen.title_button("local"):
+			failures.append("the title ignores keys with no field focused, so the check is void")
+	QuitGameScript718.quit_action = was_quit
+	_dev_reset_1411(ui)
+	stub.queue_free()
+	await _kind_close_435(rig)
+	return failures
+
+func _scenario_dev_call_panel_stays_on_screen_1411() -> Array[String]:
+	var failures: Array[String] = []
+	var rig: Dictionary = await _online_host_rig_458(failures, 6)
+	if rig.is_empty():
+		return failures
+	var server: Node = rig["server"]
+	var rm: Node = rig["rm"]
+	rm.spawn_protection_sec = 600.0
+	var stub: Node = _dev_stub_1411(failures)
+	if await _rc_start_round_241(rig, rig["client"], failures):
+		var ui: CanvasLayer = await _dev_panel_1411(stub, rig["main"])
+		var dev: Node = ui.dev_call()
+		var menu: VBoxContainer = ui.host_match_menu()
+		var panel: Control = ui.get_node("Corner/Panel")
+		menu.refresh()
+		var seat: int = int((server.virtual_slots() as Array)[0])
+		if server.claimed_slots().size() != 8 or not menu.visible or menu.kick_button(seat) == null:
+			failures.append("not an 8 player match with its rows (%d seated)" % server.claimed_slots().size())
+		dev.set_expanded(false)
+		await _await_ticks(20)
+		if dev.code_edit.is_visible_in_tree() or not dev.section_button.is_visible_in_tree():
+			failures.append("the section is not shut behind its button")
+		if panel.get_global_rect().position.y < 0.0:
+			failures.append("shut: the panel's top is off screen: %s" % panel.get_global_rect())
+		dev.section_button.pressed.emit()
+		for more: bool in [false, true]:
+			ui.more_box().button_pressed = more
+			await _await_ticks(20)
+			if not dev.join_button.is_visible_in_tree() or not get_root().get_visible_rect().encloses(dev.join_button.get_global_rect()):
+				failures.append("open (more options %s): the Join button is not on screen" % more)
+			if panel.get_global_rect().position.y < 0.0:
+				failures.append("open (more options %s): the panel's top is off screen: %s" % [more, panel.get_global_rect()])
+			if ui.feedback_edit().is_visible_in_tree():
+				failures.append("open: the feedback message still takes the room")
+			if not menu.pause_button().is_visible_in_tree():
+				failures.append("Pause is gone while the section is open")
+		ui.more_box().button_pressed = false
+		dev.section_button.pressed.emit()
+		if dev.code_edit.is_visible_in_tree() or not ui.feedback_edit().is_visible_in_tree():
+			failures.append("shutting the section did not give the feedback message back")
+		ui.toggle_feedback()
+		await _await_ticks(20)
+		if not menu.kick_button(seat).is_visible_in_tree():
+			failures.append("the Kick rows did not come back")
+		_dev_reset_1411(ui)
+	stub.queue_free()
+	await _rc_close_241(rig)
+	return failures
+
+func _scenario_dev_call_joiner_drops_unknown_strings_1411() -> Array[String]:
+	var failures: Array[String] = []
+	var rig: Dictionary = {"nodes": [], "relay": null}
+	var client: Node = await _rc_client_241(rig, "ws://127.0.0.1:1")
+	var dev: Node = DevCallScript1411.new()
+	get_root().add_child(dev)
+	rig["nodes"].append(dev)
+	dev.source = client
+	var odd: String = "Robins secret"
+	var gravity: String = RoundModifiersScript.LOW_GRAVITY
+	# [phase, game mode, modifier names, the screen, mode and mods that may be sent]
+	var cases: Array = [
+		["playing", GameModesType.KING_OF_THE_HILL, [gravity], "playing", GameModesType.KING_OF_THE_HILL, gravity],
+		["playing", "", ["night"], "playing", "classic", "none"],
+		[odd, odd, [odd], null, null, null],
+		["playing", odd, [odd], "playing", null, null],
+		["playing", "", [odd, gravity], "playing", "classic", gravity],
+	]
+	for case: Array in cases:
+		client.state = RcState241.PLAYING
+		client.lobby = {"phase": case[0], "game_mode": case[1], "players": []}
+		client._world = {"modifiers": (case[2] as Array).map(func(n: String) -> Dictionary: return {"name": n}), "players": []}
+		var state: Dictionary = dev.call_state()
+		client.state = RcState241.JOIN
+		var got: Array = [state.get("screen"), state.get("mode"), state.get("mods")]
+		if got != case.slice(3) or str(state).contains("secret"):
+			failures.append("lobby %s gave %s, expected screen/mode/mods %s" % [case.slice(0, 3), state, case.slice(3)])
+	client.lobby = {}
+	client._world = {}
+	await _rc_close_241(rig)
+	return failures
+
+func _scenario_dev_call_scene_change_is_reported_1411() -> Array[String]:
+	var failures: Array[String] = []
+	var stub: Node = _dev_stub_1411(failures)
+	if stub == null:
+		return failures
+	var rig: Dictionary = {"nodes": [], "relay": null}
+	var clients: Array = [await _rc_client_241(rig, "ws://127.0.0.1:1"), await _rc_client_241(rig, "ws://127.0.0.1:1")]
+	var built: Dictionary = await _snap_main_251(0)
+	var ui: CanvasLayer = await _dev_panel_1411(stub, built["main"])
+	var dev: Node = ui.dev_call()
+	_dev_join_1411(dev)
+	if not await _dev_wait_1411([dev.link], func() -> bool: return dev.link.is_confirmed()):
+		failures.append("the join was never confirmed")
+	await _await_ticks(30)
+	# The screen changes under the watch, as a scene change does: [the new scene, the scenes reported so far].
+	var steps: Array = [[clients[0], ["join"]], [built["main"], ["join", "lobby"]], [clients[0], ["join", "lobby", "join"]],
+		[clients[1], ["join", "lobby", "join"]]]
+	for step: Array in steps:
+		dev.source = step[0]
+		var seen := func() -> Array:
+			return stub.events().filter(func(e: Dictionary) -> bool: return e["kind"] == "scene").map(func(e: Dictionary) -> String: return str(e["state"].get("screen")))
+		await _dev_wait_1411([dev.link], func() -> bool: return (seen.call() as Array).size() >= (step[1] as Array).size(), 3000)
+		await _await_ticks(30)
+		dev.link.tick()
+		await _dev_wait_1411([dev.link], func() -> bool: return dev.link.queued_count() == 0)
+		if seen.call() != step[1]:
+			failures.append("scene events %s, expected %s" % [seen.call(), step[1]])
+			break
+	_dev_reset_1411(ui)
+	for node: Node in rig["nodes"]:
+		node.queue_free()
+	stub.queue_free()
+	await _teardown(built["main"])
+	return failures
+
+func _scenario_dev_call_leave_while_joining_1411() -> Array[String]:
+	var failures: Array[String] = []
+	var stub: Node = _dev_stub_1411(failures)
+	if stub == null:
+		return failures
+	stub.hold = true
+	var built: Dictionary = await _snap_main_251(0)
+	var ui: CanvasLayer = await _dev_panel_1411(stub, built["main"])
+	var dev: Node = ui.dev_call()
+	_dev_join_1411(dev)
+	if not await _dev_wait_1411([], func() -> bool: return stub.requests.size() == 1):
+		failures.append("the join never reached the hub")
+	dev.join_button.pressed.emit() # Leave, the join still unanswered
+	if not await _dev_wait_1411([], func() -> bool: return stub.kinds().has("leave"), 4000):
+		failures.append("no leave was sent (kinds %s)" % [stub.kinds()])
+	stub.release()
+	if not await _dev_wait_1411([], func() -> bool: return not dev.link.is_busy()):
+		failures.append("the leave request never finished")
+	_dev_reset_1411(ui)
+	stub.queue_free()
+	await _teardown(built["main"])
 	return failures

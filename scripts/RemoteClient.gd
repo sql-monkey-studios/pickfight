@@ -477,8 +477,8 @@ func _input(event: InputEvent) -> void:
 				get_viewport().set_input_as_handled()
 		return
 	var typed := event as InputEventKey
-	if _typing() and not (typed != null and typed.physical_keycode == KEY_ESCAPE):
-		return # #1411: what goes into a text field presses and steers nothing
+	if (typing_hold or _typing()) and not (typed != null and typed.physical_keycode == KEY_ESCAPE):
+		return # #1411: while a text field holds the input, only Esc presses anything
 	if _victory_input(event) or _replay_input(event):
 		get_viewport().set_input_as_handled()
 		return

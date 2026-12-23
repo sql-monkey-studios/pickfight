@@ -85,7 +85,7 @@ func show_title(on: bool) -> void:
 ## pops cards by hover), and with no card focused the first D-pad, arrow or
 ## A/Enter press focuses Couch and goes no further (#676).
 func input(event: InputEvent) -> void:
-	if not title_visible():
+	if not title_visible() or typing():
 		return
 	var focused: Control = _screen.get_viewport().gui_get_focus_owner()
 	var ours: bool = focused != null and _title_panel.is_ancestor_of(focused)
@@ -104,6 +104,12 @@ func input(event: InputEvent) -> void:
 			(_title_buttons["host" if _fork_open else "local"] as Button).grab_focus()
 			_screen.get_viewport().set_input_as_handled()
 			return
+
+## Whether a text field (group `typing_fields`, #1411) holds the input: while it
+## does, the title and its keys wait.
+func typing() -> bool:
+	var focused: Control = _screen.get_viewport().gui_get_focus_owner() if _screen.is_inside_tree() else null
+	return focused != null and focused.is_in_group(&"typing_fields")
 
 ## What picking `kind` on the title screen does: that match kind, then the lobby.
 func press_title(kind: String) -> void:
