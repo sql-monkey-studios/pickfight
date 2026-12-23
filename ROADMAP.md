@@ -70,8 +70,9 @@ milestone 5.
 
 Wishlists bank from this date, so it is the first public milestone.
 
-- Owner approves the drafted store text, privacy policy and content survey
-  (#1317; readiness 2.1, 2.5, 2.6, 3.1, 3.2; drafts in `docs/launch/`).
+- Store text, privacy policy and content survey approved Dec 23 (#1317, #1389,
+  #1390; in `docs/launch/`); still to do: publish the privacy policy at a URL
+  (readiness 2.6).
 - Store art: page background and icons (#1318, readiness 2.2; art budget with
   the partners).
 - Trademark clearance search and name lock: "PickFight" (#1319, readiness 4.4).

@@ -3,8 +3,8 @@
 - **[digest.md](digest.md):** the one-screen summary (top 10, timeline, do-this-month, biggest bets). Start here.
 - **[playbook.md](playbook.md):** the full Indie Steam Launch Playbook. 127 sections with sources, from a week of research (Oct 16–19 2026): store page, trailers, creators, pricing, festivals, Steam features, legal, consoles, case studies and more.
 - **[owner-decisions.md](owner-decisions.md):** the owner's Oct 2026 launch decisions, kept as history. New answers go through the hive's settled log (`hive settled search <words>`), not this file.
-- **[store-page.md](store-page.md):** DRAFT store page text, tags, languages, controller support and system requirements (#712).
-- **[store-page-l10n.md](store-page-l10n.md):** DRAFT store page text in the 8 shipped languages: short description, About and feature bullets (#740).
+- **[store-page.md](store-page.md):** store page text, tags, languages, controller support and system requirements (estimates), approved Dec 23 2026, not yet entered in Steamworks (#712, #1317).
+- **[store-page-l10n.md](store-page-l10n.md):** machine translations of the approved store page text into the 8 shipped languages: short description, About and feature bullets, not yet published, awaiting volunteer proofreading (#740, #1317).
 - **[privacy-policy.md](privacy-policy.md):** privacy policy, text approved Dec 23 2026, not yet published (#712, #1389).
 - **[content-survey.md](content-survey.md):** approved answers for Steam's content survey and the IARC age rating, not yet entered in Steamworks (#712, #1390).
 - **[trailer-shot-list.md](trailer-shot-list.md):** DRAFT shot list for the 60 to 75 second announce trailer (#728).
