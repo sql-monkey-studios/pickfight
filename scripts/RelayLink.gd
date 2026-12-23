@@ -299,6 +299,8 @@ func _handle_control(text: String) -> void:
 					_drop_peers()
 				_room_code = code
 				room_code_changed.emit(_room_code)
+			if not _was_online:
+				_retry_count = 0 # #1428: first-connection retries are not held against a later drop
 			_was_online = true
 			_retrying = false
 			_online_since_msec = Time.get_ticks_msec()

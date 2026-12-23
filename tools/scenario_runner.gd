@@ -73064,6 +73064,9 @@ func _scenario_relay_link_first_refused_then_relay_up_goes_online_1428() -> Arra
 		failures.append("the relay came up but the link stayed '%s'" % link.link_state())
 	elif (link.room_code() as String).length() != 4:
 		failures.append("online with room code '%s'" % link.room_code())
+	elif link.get("_retry_count") != 0:
+		# A drop soon after must still have every retry.
+		failures.append("%s retries already spent once online" % link.get("_retry_count"))
 	link.go_offline()
 	link.queue_free()
 	relay.stop()
@@ -73104,6 +73107,8 @@ func _scenario_relay_link_accepted_but_silent_is_a_failure_1428() -> Array[Strin
 			failures.append("%s: %d attempts, wanted 2 (the first and 1 retry)" % [mode, held.size()])
 		if link.link_state() != "error":
 			failures.append("%s: link '%s', wanted error" % [mode, link.link_state()])
+		if link.has_method("retrying") and link.call("retrying"):
+			failures.append("%s: the retry itself was never timed out" % mode)
 		link.go_offline()
 		link.queue_free()
 		fake.stop()
