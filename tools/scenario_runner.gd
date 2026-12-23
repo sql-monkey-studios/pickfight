@@ -32339,7 +32339,7 @@ func _scenario_online_remote_input_reaches_physics_same_tick_1396() -> Array[Str
 ## longest pause) and each player's PC and link (frame rate, longest wait between
 ## snapshots). A relay paused for 300 ms shows up as exactly that.
 ## A real client sends 60 input frames a second. Under CI's --fixed-fps one sends
-## hundreds, and the relay drops what is over its cap, pongs included. Godot
+## hundreds, and the relay drops the input frames over its cap. Godot
 ## ignores Engine.max_fps there, so every frame of this scenario sleeps instead.
 func _scenario_online_lag_split_names_host_relay_network_1396() -> Array[String]:
 	var brake := func() -> void: OS.delay_msec(16)
@@ -32368,7 +32368,7 @@ func _lag_split_1396() -> Array[String]:
 	await _wait_for_239(func() -> bool: return false, 500)
 	var sent_rate: float = (client.input_frames_sent - sent_before) * 1000.0 / (Time.get_ticks_msec() - sent_from)
 	if sent_rate > RelayScript238.CLIENT_FRAMES_PER_SEC * 0.75:
-		failures.append("the client sends %d input frames a second, too close to the relay's cap: pongs get dropped" % sent_rate)
+		failures.append("the client sends %d input frames a second, too close to the relay's cap: frames get dropped" % sent_rate)
 	if not await _wait_for_239(func() -> bool: return int(server.slot_client_lag(slot)["fps"]) >= 0 and server.relay_stall_msec >= 0, 5000):
 		failures.append("no client frame rate (%s) or relay pause (%d) arrived" % [server.slot_client_lag(slot), server.relay_stall_msec])
 		await _rc_close_241(rig)
@@ -72500,17 +72500,18 @@ func _scenario_relay_text_frames_have_their_own_limit_1419() -> Array[String]:
 	var started: int = Time.get_ticks_msec()
 	for i in 300:
 		client.send(PackedByteArray([kind_text, i % 256]))
+	# Movement sent right behind the press flood: the flood left its bucket alone.
+	client.send(PackedByteArray([kind_input, 9]))
+	var after: Array = await _relay1419_collect(host, clients)
+	if not after.has(PackedByteArray([1, kind_input, 9])):
+		failures.append("movement was refused after a flood of presses")
 	var texts: int = 0
-	for frame: PackedByteArray in await _relay1419_collect(host, clients):
+	for frame: PackedByteArray in after:
 		if frame.size() >= 2 and frame[1] == kind_text:
 			texts += 1
 	var ceiling: int = int(burst + rate * float(Time.get_ticks_msec() - started) / 1000.0) + 2
 	if burst < 1.0 or texts < int(burst) or texts > ceiling:
 		failures.append("the host got %d of 300 flooded presses, wanted %d to %d" % [texts, int(burst), ceiling])
-	# The press flood left movement alone.
-	client.send(PackedByteArray([kind_input, 9]))
-	if not (await _relay1419_collect(host, clients)).has(PackedByteArray([1, kind_input, 9])):
-		failures.append("movement was refused after a flood of presses")
 	if client.get_ready_state() != WebSocketPeer.STATE_OPEN:
 		failures.append("the flooding client lost its seat")
 	_relay_stop(room["relay"], clients)
