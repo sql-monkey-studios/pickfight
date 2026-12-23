@@ -316,6 +316,7 @@ func _process(_delta: float) -> void:
 	_tick_name_tags()
 	_tick_damage_bars()
 	_ping_readout_tick() # #1195
+	_tick_score_names() # #1397
 	match _state:
 		State.LOBBY, State.COUNTDOWN, State.VICTORY:
 			_tick_lobby()
@@ -1066,7 +1067,38 @@ func _slot_in_play(slot: int) -> bool:
 		return _controller_server.slot_has_controller(slot)
 	return true
 
+## Issue #1397: the score line names each player. A longer name is cut to this
+## many characters, "…" included, and a row wider than this (the ScoreLabel's
+## authored width in HostHud.tscn) wraps, so eight names stay in the top left.
+const SCORE_NAME_MAX_CHARS: int = 10
+const SCORE_ROW_MAX_PX: float = 608.0
+
+## The names the score line was last written with.
+var _score_names_shown: String = ""
+
+func _score_names() -> String:
+	var names: PackedStringArray = PackedStringArray()
+	for slot in _scores.size():
+		names.append(_slot_name(slot))
+	return "\n".join(names)
+
+## A name can arrive after its seat is claimed (a phone's name frame, a gamepad
+## or the host PC seat), so the line is rewritten when one changes.
+func _tick_score_names() -> void:
+	if _score_names() != _score_names_shown:
+		_update_score_label()
+
+## One player's part of the score line: "Name: 2", or "P3: 2" with no name.
+func _score_entry(slot: int) -> String:
+	var shown: String = _slot_name(slot)
+	if shown == "P%d" % (slot + 1):
+		return tr("SCORE_PLAYER") % [slot + 1, _scores[slot]]
+	if shown.length() > SCORE_NAME_MAX_CHARS:
+		shown = shown.left(SCORE_NAME_MAX_CHARS - 1).strip_edges() + "…"
+	return tr("SCORE_TEAM") % [shown, _scores[slot]] # "%s: %d"
+
 func _update_score_label() -> void:
+	_score_names_shown = _score_names()
 	var label: Label = get_node_or_null(score_label_path) as Label
 	if label == null:
 		return
@@ -1076,10 +1108,18 @@ func _update_score_label() -> void:
 			parts.append(tr("SCORE_TEAM") % [TeamsScript.team_name(team), _team_scores[team]])
 		label.text = "  ".join(parts)
 		return
+	var font: Font = label.get_theme_font("font")
+	var font_size: int = label.get_theme_font_size("font_size")
 	for slot in _scores.size():
-		if _slot_in_play(slot):
-			parts.append(tr("SCORE_PLAYER") % [slot + 1, _scores[slot]])
-	label.text = "  ".join(parts)
+		if not _slot_in_play(slot):
+			continue
+		var entry: String = _score_entry(slot)
+		var last: int = parts.size() - 1
+		if last >= 0 and font.get_string_size(parts[last] + "  " + entry, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x <= SCORE_ROW_MAX_PX:
+			parts[last] += "  " + entry
+		else:
+			parts.append(entry)
+	label.text = "\n".join(parts)
 
 # --- Weapon pickups (issue #14, ADR-0009) ------------------------------------
 #
