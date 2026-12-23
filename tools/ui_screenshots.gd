@@ -14,7 +14,8 @@ extends SceneTree
 ## with 3 has a gamepad seat, which carries the pad picker); how_to_play,
 ## your_look and stages_rules (the lobby with its How to play, Your look and Stages & Rules popups open); settings; esc_menu (settings open over a live Solo match); the
 ## PC join screen; the in-match HUD with 8 players; victory with 8 players; the
-## stage editor (#1398: palette, a selected bounce pad's settings, a ghost).
+## stage editor (#1398: palette, a selected bounce pad's settings, a ghost; and
+## #1400: turned parts with a selected platform's handles).
 ## Online has no empty room (the host PC always holds a seat), so its "0" is
 ## the host alone. A 0/3/8 seat count is the bots the host's counter seats,
 ## which Solo and Online cap at the room's 8 seats.
@@ -352,5 +353,12 @@ func _stage_editor() -> void:
 	editor.frame_stage()
 	editor.world_drag(Vector2(0, 540))
 	await _shot("stage_editor")
+	# #1400: parts turned, one platform selected with its handles and angle field.
+	editor.set_tool("select")
+	for turn: Array in [[Vector2(-300, 400), 45.0], [Vector2(500, -80), -15.0], [Vector2(-500, -80), 30.0]]:
+		editor.select_at(turn[0])
+		editor.set_angle(turn[1])
+	editor.set_view(Vector2(-330, -30), 1.6)
+	await _shot("stage_editor_turned")
 	editor.queue_free()
 	await _frames(4)

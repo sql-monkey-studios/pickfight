@@ -474,6 +474,10 @@ const ROUTE_AT_START: float = 30.0
 const ROUTE_LEAP_SEC: float = 0.6
 ## A bot with its body no more than this above standing height plans routes (#1299).
 const ROUTE_STANDING: float = 16.0
+## #1400: the slopes (radians) a travel vault turns with: past a level floor's
+## rounding, up to the steepest a route walks (`BotRoutes.MAX_WALK_SLOPE`).
+const MIN_SLOPE: float = deg_to_rad(5.0)
+const MAX_SLOPE: float = deg_to_rad(BotRoutesScript.MAX_WALK_SLOPE + 0.5)
 ## The route link the bot is on, and whether it is crossing it (#1299).
 var _route_hop: Dictionary = {}
 var _route_taking: bool = false
@@ -1966,6 +1970,11 @@ func _plan_anchor() -> void:
 	if _wiggle_left > 0.0:
 		side = _safe_side(-1.0 if rng.randf() < 0.5 else 1.0)
 		rising = rng.randf() < 0.5
+	# #1400: up a ramp the ground behind falls away under the shallow anchor, so
+	# the anchors turn with the slope, and it is walked up, not vaulted up.
+	var tilt: float = _uphill_tilt(side)
+	if tilt != 0.0:
+		rising = false
 	var candidates: Array[Vector2] = []
 	if side == 0.0:
 		if rising:
@@ -1993,7 +2002,8 @@ func _plan_anchor() -> void:
 	# without pogoing on it.
 	_airborne = true
 	_anchor_capped = false
-	for dir: Vector2 in candidates:
+	for flat: Vector2 in candidates:
+		var dir: Vector2 = flat.rotated(tilt)
 		if _floor_hit(me, me + dir * (_reach() + ANCHOR_SLACK)):
 			_anchor = dir
 			_anchor_length = AIM_LENGTH
@@ -2014,6 +2024,30 @@ func _plan_anchor() -> void:
 			return
 	_anchor = Vector2(-side * 0.5, 1.0).normalized()
 	_anchor_length = AIR_LENGTH
+
+## #1400: the turn (radians) of the fixed ramp under the bot that rises along
+## `side`, or 0 on level ground, downhill, on parts that move or give way, and
+## on a face too steep to walk. Only a turned rectangle is a ramp, as on the
+## route map: a slope drawn as a polygon is played as it always was.
+func _uphill_tilt(side: float) -> float:
+	if side == 0.0:
+		return 0.0
+	var me: Vector2 = player.global_position
+	var space: PhysicsDirectSpaceState2D = player.get_world_2d().direct_space_state
+	var query := PhysicsRayQueryParameters2D.create(me, me + Vector2(0.0, BODY_RADIUS + ROUTE_STANDING * 2.0), LAYER_WORLD, _player_rids())
+	var hit: Dictionary = space.intersect_ray(query)
+	if hit.is_empty() or not (hit["collider"] is StaticBody2D) \
+			or (hit["collider"] as Object).get_script() in BotRoutesScript.SKIP_SCRIPTS \
+			or (hit["collider"] as Object).get_script() == BouncePadScript:
+		return 0.0
+	var body := hit["collider"] as CollisionObject2D
+	var shape := body.shape_owner_get_owner(body.shape_find_owner(hit["shape"])) as CollisionShape2D
+	if shape == null or not (shape.shape is RectangleShape2D) or is_zero_approx(shape.global_rotation):
+		return 0.0
+	var tilt: float = Vector2.UP.angle_to(hit["normal"])
+	if tilt * side >= 0.0 or absf(tilt) < MIN_SLOPE or absf(tilt) > MAX_SLOPE:
+		return 0.0
+	return tilt
 
 ## Which way along x the bot heads: towards the goal, unless that is open air
 ## with nothing to land on, or the goal is up on something directly overhead,
@@ -2897,7 +2931,7 @@ func _take_route() -> bool:
 		if not _route_hop.is_empty() and _route_taking:
 			goal = _route_hop["land"]
 			return true
-		return false
+		return _keep_walk()
 	var goal_ground: float = _ground_below(goal)
 	if is_nan(goal_ground):
 		return _route_none()
@@ -2931,6 +2965,17 @@ func _take_route() -> bool:
 	if hop["kind"] == BotRoutesScript.LEAP or hop["kind"] == BotRoutesScript.DROP:
 		# Off the end on purpose: the edge checks would hold it there.
 		_leap_left = maxf(_leap_left, ROUTE_LEAP_SEC)
+	return true
+
+## #1400: a walk not yet taken is not dropped for a vault's moment in the air:
+## the goal flipping to the rival overhead walked the bot back off the ramp.
+func _keep_walk() -> bool:
+	if _route_hop.is_empty() or _route_hop["kind"] != BotRoutesScript.WALK:
+		return false
+	# Propped on its own head over the start it never counts as standing there,
+	# so it is taken from the air.
+	_route_taking = _route_taking or absf(_route_hop["start"].x - player.global_position.x) <= ROUTE_AT_START
+	goal = _route_hop["land" if _route_taking else "start"]
 	return true
 
 ## No route this think: forget the last hop (#1299).

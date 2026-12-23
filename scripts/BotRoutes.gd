@@ -3,16 +3,20 @@ extends RefCounted
 ## Issue #1299: a bot's map of a stage, for getting between its levels.
 ##
 ## Built once a stage read (`Bot._read_stage`) from the stage's fixed terrain:
-## every unrotated rectangle collision shape on a `StaticBody2D` that is not one
-## of `SKIP_SCRIPTS` (parts that move, turn, break or give way) gives its top
-## edge as a **surface**. Tops at the same height that touch or overlap merge
-## into one; a top with no open space just above it (buried under other
-## terrain) is left out. Bounce pads are not surfaces; they are where a launch
-## link starts.
+## every rectangle collision shape on a `StaticBody2D` that is not one of
+## `SKIP_SCRIPTS` (parts that move, turn, break or give way) gives the face that
+## points most upward as a **surface**, level or sloped, when that face is tilted
+## no more than MAX_WALK_SLOPE (#1400). Level tops at the same height that touch
+## or overlap merge into one; a surface with no open space just above it (buried
+## under other terrain) is left out. Bounce pads are not surfaces; they are
+## where a launch link starts.
 ##
 ## Links between surfaces, each with the point the bot heads for to take it
 ## (`start`) and where it arrives (`land`); a link whose landing point is inside
-## terrain is left out:
+## terrain is left out. DROP, LEAP, CLIMB and PAD measure from the surfaces' end
+## heights:
+## - **WALK** (#1400): between a sloped surface and any surface it touches or
+##   sinks into (within WALK_MEET), at an end or in the middle of it.
 ## - **DROP**: walk off an end of A and land on B below, the body falling no more
 ##   than the bot's MAX_DROP, when no bounce pad is in the way of the landing (a
 ##   pad throws the bot back up).
@@ -36,6 +40,19 @@ const DROP: int = 0
 const LEAP: int = 1
 const CLIMB: int = 2
 const PAD: int = 3
+const WALK: int = 4
+
+## #1400: the steepest slope (degrees) a bot plans on walking: what it is shown
+## to climb (`bot_crosses_a_stage_by_its_only_ramp_1400`).
+const MAX_WALK_SLOPE: float = 30.0
+## Surfaces within this of each other (px), up or along, meet: a lip no higher
+## than a body's radius is rolled over.
+const WALK_MEET: float = 24.0
+## How far on to the next surface a walk link aims, and the least it needs.
+const WALK_IN: float = 48.0
+const WALK_ROOM: float = 8.0
+## A surface whose ends differ by less than this (px) is level.
+const LEVEL: float = 0.5
 
 ## Parts that are no fixed terrain to plan on.
 const SKIP_SCRIPTS: Array[Script] = [
@@ -65,9 +82,9 @@ const ON_SURFACE: float = 8.0
 ## How far above a top the open-space check looks (a body's width, less a little).
 const OPEN_ABOVE: float = 20.0
 ## What a link costs over and above the walk to it, in px of walking.
-const COST: Dictionary = {DROP: 60.0, LEAP: 220.0, CLIMB: 260.0, PAD: 180.0}
+const COST: Dictionary = {DROP: 60.0, LEAP: 220.0, CLIMB: 260.0, PAD: 180.0, WALK: 10.0}
 
-## Each surface: {"x0", "x1", "y"}.
+## Each surface: {"x0", "x1", "y0", "y1"}, the heights at its left and right ends.
 var surfaces: Array[Dictionary] = []
 ## Each link: {"kind", "from", "to", "start": Vector2, "land": Vector2, "pad": Node2D or null}.
 var links: Array[Dictionary] = []
@@ -91,7 +108,6 @@ func build(stage: Node, space: PhysicsDirectSpaceState2D, exclude: Array[RID], p
 		return
 	_space = space
 	_exclude = exclude
-	var tops: Array[Dictionary] = []
 	for node: Node in stage.find_children("*", "StaticBody2D", true, false):
 		var script: Script = node.get_script()
 		if script == PAD_SCRIPT or script in SKIP_SCRIPTS:
@@ -100,28 +116,70 @@ func build(stage: Node, space: PhysicsDirectSpaceState2D, exclude: Array[RID], p
 			if not (child is CollisionShape2D) or not ((child as CollisionShape2D).shape is RectangleShape2D):
 				continue
 			var shape := child as CollisionShape2D
-			if shape.disabled or not is_zero_approx(shape.global_rotation):
+			if shape.disabled:
 				continue
 			var size: Vector2 = (shape.shape as RectangleShape2D).size * shape.global_scale.abs()
-			var at: Vector2 = shape.global_position
-			tops.append({"x0": at.x - size.x * 0.5, "x1": at.x + size.x * 0.5, "y": at.y - size.y * 0.5})
-	for top: Dictionary in tops:
-		surfaces.append(top.duplicate())
+			var face: Dictionary = _up_face(shape.global_position, size, shape.global_rotation)
+			if not face.is_empty():
+				surfaces.append(face)
 	_merge()
 	surfaces = surfaces.filter(func(s: Dictionary) -> bool: return _open_above(s))
-	surfaces.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a["y"] < b["y"] or (a["y"] == b["y"] and a["x0"] < b["x0"]))
+	surfaces.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		var top_a: float = minf(a["y0"], a["y1"])
+		var top_b: float = minf(b["y0"], b["y1"])
+		return top_a < top_b or (top_a == top_b and a["x0"] < b["x0"]))
 	_link_ends(pads, max_drop)
 	_link_pads(pads, launch_x, launch_height)
+	_link_walks()
 	links = links.filter(func(l: Dictionary) -> bool: return _free(l["land"]))
 
-## The surface a point stands over: the one whose top is at `ground_y` (the
-## ground the caller found straight below the point) and spans its x, or -1.
+## The height of surface `s` at `x`, held at its end heights past its ends.
+static func y_at(s: Dictionary, x: float) -> float:
+	var span: float = s["x1"] - s["x0"]
+	if span <= 0.0:
+		return s["y0"]
+	return lerpf(s["y0"], s["y1"], clampf((x - s["x0"]) / span, 0.0, 1.0))
+
+static func is_level(s: Dictionary) -> bool:
+	return absf(s["y1"] - s["y0"]) < LEVEL
+
+## The face of a `size` box at `at`, turned `turn` radians, that points most
+## upward, as a surface; {} when that face is steeper than MAX_WALK_SLOPE.
+static func _up_face(at: Vector2, size: Vector2, turn: float) -> Dictionary:
+	if is_zero_approx(turn):
+		var top: float = at.y - size.y * 0.5
+		return {"x0": at.x - size.x * 0.5, "x1": at.x + size.x * 0.5, "y0": top, "y1": top}
+	# The four faces' outward normals, a quarter turn apart, from the top one.
+	var face: int = 0
+	for k in range(1, 4):
+		if Vector2.UP.rotated(turn + k * PI * 0.5).y < Vector2.UP.rotated(turn + face * PI * 0.5).y:
+			face = k
+	var normal: Vector2 = Vector2.UP.rotated(turn + face * PI * 0.5)
+	if absf(rad_to_deg(Vector2.UP.angle_to(normal))) > MAX_WALK_SLOPE + 0.1:
+		return {}
+	var out_by: float = size.y * 0.5 if face % 2 == 0 else size.x * 0.5
+	var half: float = size.x * 0.5 if face % 2 == 0 else size.y * 0.5
+	var along := Vector2(-normal.y, normal.x) # rightward, as the normal points up
+	var left: Vector2 = at + normal * out_by - along * half
+	var right: Vector2 = at + normal * out_by + along * half
+	var y1: float = left.y if absf(right.y - left.y) < LEVEL else right.y
+	return {"x0": left.x, "x1": right.x, "y0": left.y, "y1": y1}
+
+## The surface a point stands over: the one that is at `ground_y` (the ground
+## the caller found straight below the point) at its x, or -1. Where a slope
+## meets another surface, the one nearer the ground.
 func surface_at(x: float, ground_y: float) -> int:
+	var found: int = -1
+	var found_off: float = INF
 	for i in surfaces.size():
 		var s: Dictionary = surfaces[i]
-		if absf(s["y"] - ground_y) <= ON_SURFACE and x >= s["x0"] - 1.0 and x <= s["x1"] + 1.0:
-			return i
-	return -1
+		var off: float = absf(y_at(s, x) - ground_y)
+		if off > ON_SURFACE or x < s["x0"] - 1.0 or x > s["x1"] + 1.0:
+			continue
+		if found < 0 or (off < found_off and not (is_level(s) and is_level(surfaces[found]))):
+			found = i
+			found_off = off
+	return found
 
 ## The first link of the cheapest route from surface `from` (the bot at x
 ## `from_x`) to the goal at x `goal_x` on surface `to`, or an empty Dictionary
@@ -159,7 +217,7 @@ func next_hop(from: int, from_x: float, to: int, goal_x: float) -> Dictionary:
 					open.append(nxt)
 	return {}
 
-## Merges tops at the same height that touch or overlap, until none do.
+## Merges level tops at the same height that touch or overlap, until none do.
 func _merge() -> void:
 	var changed: bool = true
 	while changed:
@@ -168,22 +226,23 @@ func _merge() -> void:
 			for j in range(i + 1, surfaces.size()):
 				var a: Dictionary = surfaces[i]
 				var b: Dictionary = surfaces[j]
-				if absf(a["y"] - b["y"]) <= SAME_LEVEL and b["x0"] <= a["x1"] and b["x1"] >= a["x0"]:
+				if is_level(a) and is_level(b) and absf(a["y0"] - b["y0"]) <= SAME_LEVEL and b["x0"] <= a["x1"] and b["x1"] >= a["x0"]:
 					a["x0"] = minf(a["x0"], b["x0"])
 					a["x1"] = maxf(a["x1"], b["x1"])
-					a["y"] = minf(a["y"], b["y"])
+					a["y0"] = minf(a["y0"], b["y0"])
+					a["y1"] = a["y0"]
 					surfaces.remove_at(j)
 					changed = true
 					break
 			if changed:
 				break
 
-## Whether a top has open space just above it somewhere along it (its middle or
-## near either end): a top buried under other terrain is no surface.
+## Whether a surface has open space just above it somewhere along it (its middle
+## or near either end): one buried under other terrain is no surface.
 func _open_above(s: Dictionary) -> bool:
 	var inset: float = minf(BODY_RADIUS, (s["x1"] - s["x0"]) * 0.5)
 	for x: float in [s["x0"] + inset, (s["x0"] + s["x1"]) * 0.5, s["x1"] - inset]:
-		if _free(Vector2(x, s["y"] - OPEN_ABOVE)):
+		if _free(Vector2(x, y_at(s, x) - OPEN_ABOVE)):
 			return true
 	return false
 
@@ -204,33 +263,42 @@ func _link_ends(pads: Array[Node2D], max_drop: float) -> void:
 		var a: Dictionary = surfaces[i]
 		for d: float in [-1.0, 1.0]:
 			var end: float = a["x1"] if d > 0.0 else a["x0"]
-			var off := Vector2(end + d * (BODY_RADIUS + PAST_END), a["y"] - BODY_RADIUS)
+			var end_y: float = y_at(a, end)
+			# A slope's end sunk into other terrain is no place to leave it from.
+			if not is_level(a) and not _free(Vector2(end, end_y - OPEN_ABOVE)):
+				continue
+			var off := Vector2(end + d * (BODY_RADIUS + PAST_END), end_y - BODY_RADIUS)
 			# DROP: the highest surface under the column just past the end.
 			var landing: int = -1
+			var landing_y: float = INF
 			for j in surfaces.size():
 				var b: Dictionary = surfaces[j]
-				if j == i or b["y"] <= a["y"] or b["y"] - a["y"] > top_drop:
+				var y: float = y_at(b, off.x)
+				if j == i or y <= end_y or y - end_y > top_drop:
 					continue
 				if off.x < b["x0"] or off.x > b["x1"]:
 					continue
-				if landing < 0 or b["y"] < surfaces[landing]["y"]:
+				if y < landing_y:
 					landing = j
-			if landing >= 0 and not _pad_between(pads, off.x, a["y"], surfaces[landing]["y"]):
+					landing_y = y
+			if landing >= 0 and not _pad_between(pads, off.x, end_y, landing_y):
 				links.append({"kind": DROP, "from": i, "to": landing, "start": off,
-						"land": Vector2(off.x, surfaces[landing]["y"] - BODY_RADIUS), "pad": null})
+						"land": Vector2(off.x, landing_y - BODY_RADIUS), "pad": null})
 			for j in surfaces.size():
 				if j == i:
 					continue
 				var b: Dictionary = surfaces[j]
 				var near: float = b["x0"] if d > 0.0 else b["x1"]
+				var near_y: float = y_at(b, near)
 				var gap: float = (near - end) * d
-				var onto := Vector2(near + d * (BODY_RADIUS + PAST_END), b["y"] - BODY_RADIUS)
-				var start := Vector2(end - d * BODY_RADIUS, a["y"] - BODY_RADIUS)
+				var on_x: float = near + d * (BODY_RADIUS + PAST_END)
+				var onto := Vector2(on_x, y_at(b, on_x) - BODY_RADIUS)
+				var start := Vector2(end - d * BODY_RADIUS, y_at(a, end - d * BODY_RADIUS) - BODY_RADIUS)
 				# LEAP: across a gap to a ledge a little lower.
-				if gap > 0.0 and gap <= LEAP_GAP and b["y"] > a["y"] and b["y"] - a["y"] <= LEAP_DROP:
+				if gap > 0.0 and gap <= LEAP_GAP and near_y > end_y and near_y - end_y <= LEAP_DROP:
 					links.append({"kind": LEAP, "from": i, "to": j, "start": start, "land": onto, "pad": null})
 				# CLIMB: up to a ledge whose near end is close.
-				elif gap >= -BODY_RADIUS and gap <= CLIMB_GAP and b["y"] < a["y"] and a["y"] - b["y"] <= CLIMB_RISE:
+				elif gap >= -BODY_RADIUS and gap <= CLIMB_GAP and near_y < end_y and end_y - near_y <= CLIMB_RISE:
 					links.append({"kind": CLIMB, "from": i, "to": j, "start": start, "land": onto, "pad": null})
 
 func _link_pads(pads: Array[Node2D], launch_x: Callable, launch_height: Callable) -> void:
@@ -243,9 +311,10 @@ func _link_pads(pads: Array[Node2D], launch_x: Callable, launch_height: Callable
 		var under: int = -1
 		for i in surfaces.size():
 			var s: Dictionary = surfaces[i]
-			if absf(s["y"] - top) > PAD_IN_SURFACE or lx < s["x0"] - PAD_REACH or lx > s["x1"] + PAD_REACH:
+			var off: float = absf(y_at(s, lx) - top)
+			if off > PAD_IN_SURFACE or lx < s["x0"] - PAD_REACH or lx > s["x1"] + PAD_REACH:
 				continue
-			if under < 0 or absf(s["y"] - top) < absf(surfaces[under]["y"] - top):
+			if under < 0 or off < absf(y_at(surfaces[under], lx) - top):
 				under = i
 		if under < 0:
 			continue
@@ -254,14 +323,69 @@ func _link_pads(pads: Array[Node2D], launch_x: Callable, launch_height: Callable
 			if j == under:
 				continue
 			var b: Dictionary = surfaces[j]
-			if b["y"] >= top or top - b["y"] > height:
-				continue
 			var near: float = b["x1"] if b["x1"] < lx else (b["x0"] if b["x0"] > lx else lx)
+			var near_y: float = y_at(b, near)
+			if near_y >= top or top - near_y > height:
+				continue
 			if absf(near - lx) > PAD_REACH or (b["x0"] <= lx and b["x1"] >= lx):
 				continue
 			var side: float = signf(near - lx)
+			var on_x: float = near + side * (BODY_RADIUS + PAST_END)
 			links.append({"kind": PAD, "from": under, "to": j, "start": Vector2(lx, pad.global_position.y),
-					"land": Vector2(near + side * (BODY_RADIUS + PAST_END), b["y"] - BODY_RADIUS), "pad": pad})
+					"land": Vector2(on_x, y_at(b, on_x) - BODY_RADIUS), "pad": pad})
+
+## WALK links (#1400): each way between a slope and whatever it meets.
+func _link_walks() -> void:
+	for i in surfaces.size():
+		for j in surfaces.size():
+			var a: Dictionary = surfaces[i]
+			var b: Dictionary = surfaces[j]
+			if i == j or (is_level(a) and is_level(b)):
+				continue
+			var meet: float = _meet_x(a, b)
+			if is_nan(meet):
+				continue
+			# On along `b`: up it when it is a slope with room above the meeting
+			# point, else the way `a` was leading; the other way if there is no room.
+			var onward: float = 1.0 if meet >= (a["x0"] + a["x1"]) * 0.5 else -1.0
+			if not is_level(b):
+				var uphill: float = 1.0 if b["y1"] < b["y0"] else -1.0
+				onward = uphill if _room(b, meet, uphill) >= WALK_IN else -uphill
+			if _room(b, meet, onward) < WALK_ROOM:
+				onward = -onward
+			var room: float = _room(b, meet, onward)
+			if room < WALK_ROOM:
+				continue
+			var from_x: float = clampf(meet, a["x0"], a["x1"])
+			var to_x: float = clampf(meet + onward * minf(WALK_IN, room), b["x0"], b["x1"])
+			links.append({"kind": WALK, "from": i, "to": j, "start": Vector2(from_x, y_at(a, from_x) - BODY_RADIUS),
+					"land": Vector2(to_x, y_at(b, to_x) - BODY_RADIUS), "pad": null})
+
+## How far surface `s` runs from `x` toward `way` (-1 or 1).
+func _room(s: Dictionary, x: float, way: float) -> float:
+	return (s["x1"] - x) if way > 0.0 else (x - s["x0"])
+
+## The x where `a` and `b` cross, or else come nearest within WALK_MEET; NAN
+## when they do not meet.
+func _meet_x(a: Dictionary, b: Dictionary) -> float:
+	var lo: float = maxf(a["x0"], b["x0"])
+	var hi: float = minf(a["x1"], b["x1"])
+	if lo - hi > WALK_MEET:
+		return NAN
+	# Both run straight between these, so a crossing shows as a change of sign.
+	var xs: Array[float] = [minf(lo, hi), maxf(lo, hi)]
+	var best: float = NAN
+	var best_off: float = WALK_MEET
+	var last: float = y_at(a, xs[0]) - y_at(b, xs[0])
+	for k in xs.size():
+		var off: float = y_at(a, xs[k]) - y_at(b, xs[k])
+		if k > 0 and last * off < 0.0:
+			return lerpf(xs[k - 1], xs[k], last / (last - off))
+		if absf(off) <= best_off:
+			best = xs[k]
+			best_off = absf(off)
+		last = off
+	return best
 
 ## Whether a bounce pad lies under x between heights `above` and `below`.
 func _pad_between(pads: Array[Node2D], x: float, above: float, below: float) -> bool:

@@ -122,3 +122,41 @@ Solo Classic round on that stage alone and swaps back to the editor afterwards.
 - **Online protocol 5.** A released joiner reads only schema 1 and would silently
   drop a schema 2 `stage_def`, drawing no stage, so `PROTOCOL_VERSION` is 5 and
   the host refuses an older joiner when it joins.
+
+## Amendment: turned parts (#1400)
+
+- **Format.** `Platform` is now `rotatable` (BouncePad already was). `rotation`
+  stays degrees from -180 to 180 (a value that is no finite number, such as
+  `0e999`, is refused), and the schema stays 2.
+- **One-way tilt limit.** A `one_way` part may be turned at most
+  `MAX_ONE_WAY_TILT` (45 degrees) either way; upside down is past it.
+  `validate()` refuses a steeper one, so the host and each Online client refuse
+  it alike, and the editor refuses the turn or the switch with the reason.
+- **What was tried.** A real fighter under a 320x16 one-way platform (floor top
+  150 px below its centre) vaulted up with the stick held down, then was watched
+  for 2 to 4 s after landing:
+
+  | Turned (degrees) | Result |
+  | --- | --- |
+  | 0, 15, 30 (both ways) | Passes up through and stays where it lands |
+  | 45 (both ways) | Passes up through; settles within a few px of where it lands |
+  | 46 | Passes up through, then slides steadily downhill |
+  | 50, 55, 60, 65, 70 | Passes up through, slides downhill until the pickaxe reaches the floor below and props it |
+  | 75 (both ways) | Never gets on top |
+  | 90 (both ways), 180 | Nothing to stand under and go up through |
+
+  The limit is the steepest tilt at which the fighter stays put.
+  `stage_one_way_tilt_limit_is_vaulted_and_stood_on_1400` holds it at both ends.
+- **Walking up.** A fighter swinging its pickaxe round gets up a solid 15 or 30
+  degree platform in either direction. At 30 degrees only some swing rhythms
+  make it, so the scenario tries three.
+- **Bot walk slope.** `BotRoutes` takes the most upward face of a fixed
+  rectangle tilted no more than `MAX_WALK_SLOPE` (30 degrees) as a sloped
+  surface, and links it by walking to whatever it meets; steeper faces stay
+  ignored. 30 degrees is what a bot is shown to climb
+  (`bot_crosses_a_stage_by_its_only_ramp_1400`). On a ramp that rises the way it
+  is heading, the bot turns its pushes with the slope and does not vault. It
+  does so only on a turned rectangle: level terrain, and slopes drawn as
+  polygons on built-in stages, are played as before.
+- **Online protocol 6.** A protocol 5 joiner refuses a turned platform and would
+  draw no stage, so the host refuses it when it joins.
