@@ -73018,12 +73018,12 @@ func _free_port_1428() -> int:
 	var port: int = probe.get_local_port()
 	probe.stop()
 	return port
-## A bad relay on a free port. `held` gets one entry per connection it accepted.
+## A bad relay on a free port.
 func _fake_relay_1428() -> TCPServer:
 	var fake := TCPServer.new()
 	fake.listen(0, "127.0.0.1")
 	return fake
-## Runs the fake for `msec`. "hang_up" drops each connection at once, "tcp_silent"
+## Runs the fake for `msec`; `held` gets one entry per connection it accepted. "hang_up" drops each connection at once, "tcp_silent"
 ## never answers the handshake, "ws_silent" upgrades and then says nothing (the
 ## #1428 outage).
 func _fake_run_1428(fake: TCPServer, mode: String, held: Array, msec: int) -> void:
