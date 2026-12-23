@@ -70338,6 +70338,16 @@ func _scenario_stage_editor_typed_angle_applies_before_buttons_1400() -> Array[S
 	if turn.call() != 60.0 or editor.working_def()["parts"][1]["params"]["one_way"] != false:
 		failures.append("the switch after typing 60: %s" % [editor.working_def()["parts"][1]])
 
+	# Switched off with a steep angle typed: the switch first, then the angle fits.
+	editor.set_angle(30.0)
+	await _click_control_1400(control.call("Param_one_way"))
+	edit = control.call("Angle") as LineEdit
+	await _type_1400(edit, "65")
+	await _click_control_1400(control.call("Param_one_way"))
+	if turn.call() != 65.0 or editor.working_def()["parts"][1]["params"]["one_way"] != false:
+		failures.append("switched off after typing 65: %s" % [editor.working_def()["parts"][1]])
+	edit = control.call("Angle") as LineEdit
+
 	# New asks first: the typed angle is an unsaved change.
 	editor.save_stage()
 	await _type_1400(edit, "70")

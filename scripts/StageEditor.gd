@@ -977,7 +977,10 @@ func _selected_spec(key: String) -> Dictionary:
 ## every value until `end_param_run()` or another selection is the same step.
 ## False when the part has no such setting or refuses the value.
 func set_param(key: String, value: Variant, run: bool = false) -> bool:
-	_apply_pending_angle()
+	# Switching one-way off goes first: a steep angle typed with it fits only then.
+	var angle_last: bool = key == "one_way" and value == false
+	if not angle_last:
+		_apply_pending_angle()
 	var spec: Dictionary = _selected_spec(key)
 	if spec.is_empty():
 		return false
@@ -1006,6 +1009,8 @@ func set_param(key: String, value: Variant, run: bool = false) -> bool:
 		if run:
 			_last_action = run_key
 	_refresh()
+	if angle_last:
+		_apply_pending_angle()
 	return true
 
 ## A slider drag ended: the next change is a new undo step.
