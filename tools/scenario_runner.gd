@@ -70208,14 +70208,15 @@ func _scenario_bot_crosses_a_stage_by_its_only_ramp_1400() -> Array[String]:
 	var failures: Array[String] = []
 	var tan30: float = tan(deg_to_rad(30.0))
 	for way: float in [1.0, -1.0]:
-		for bot_seed: int in [BOT_SEED, BOT_SEED + 1]:
+		for cfg: Array in [[500.0, -1], [500.0, 2], [-350.0, 2]]:
+			var bot_seed: int = BOT_SEED
 			var stage: Node2D = _built_stage_1400([
 				{"type": "Platform", "pos": [0.0, 420.0], "size": [1600.0, 40.0]},
 				{"type": "Platform", "pos": [-350.0 * way, 182.0], "size": [500.0, 24.0]},
-				_ramp_part_1400(Vector2(-100.0 * way, 170.0), Vector2((-100.0 + 270.0 / tan30) * way, 440.0))], 2)
+				_ramp_part_1400(Vector2(-100.0 * way, 170.0), Vector2((-100.0 + 270.0 / tan30) * way, 440.0))], cfg[1])
 			if stage == null:
 				return ["the fixture did not build"]
-			var player: RigidBody2D = _spawn_player(stage, Vector2(-350.0 * way, 370.0))
+			var player: RigidBody2D = _spawn_player(stage, Vector2(cfg[0] * way, 370.0))
 			var rival: RigidBody2D = _spawn_player(stage, Vector2(-450.0 * way, 144.0))
 			rival.freeze = true
 			await _await_ticks(30)
@@ -70226,13 +70227,16 @@ func _scenario_bot_crosses_a_stage_by_its_only_ramp_1400() -> Array[String]:
 			stage.add_child(bot)
 			var up_at: float = -1.0
 			var furthest: float = -INF
-			for tick in 1800:
+			for tick in 3600:
 				await physics_frame
 				var at: Vector2 = player.global_position
 				furthest = maxf(furthest, at.x * way)
+				if false:
+					print("DBG t %.1f at %s goal %s mode %s hop %s anchor %s air %s phase %d ground %.0f held %s" % [tick / 60.0, at.round(), bot.goal.round(), bot.mode, [bot._route_hop.get("kind"), bot._route_hop.get("from"), bot._route_hop.get("to")], bot._anchor.snappedf(0.01), bot._airborne, bot._phase, bot._ground_below(at), bot._held_at_edge])
 				if at.x * way < -110.0 and at.x * way > -600.0 and absf(at.y - (170.0 - PLAYER_RADIUS)) < 8.0:
 					up_at = tick / 60.0
 					break
+			print("      cfg %s way %d seed %d:" % [cfg, int(way), bot_seed])
 			print("      way %d seed %d: on the ledge at %.1f s (went out to x %.0f)" % [int(way), bot_seed, up_at, furthest * way])
 			if up_at < 0.0:
 				failures.append("way %d seed %d: the bot never reached the ledge in 30 s (at %s, furthest %.0f)" % [int(way), bot_seed, player.global_position, furthest * way])

@@ -474,6 +474,12 @@ const ROUTE_AT_START: float = 30.0
 const ROUTE_LEAP_SEC: float = 0.6
 ## A bot with its body no more than this above standing height plans routes (#1299).
 const ROUTE_STANDING: float = 16.0
+## #1400: the slopes (radians) a travel vault turns with: past a level floor's
+## rounding, up to the steepest a route walks (`BotRoutes.MAX_WALK_SLOPE`).
+const MIN_SLOPE: float = deg_to_rad(5.0)
+const MAX_SLOPE: float = deg_to_rad(30.5)
+## The turn the travel anchor was last given (`_uphill_tilt`).
+var _anchor_tilt: float = 0.0
 ## The route link the bot is on, and whether it is crossing it (#1299).
 var _route_hop: Dictionary = {}
 var _route_taking: bool = false
@@ -1864,13 +1870,19 @@ func _unhook(delta: float) -> Vector2:
 	var trapped: bool = slow and head.y > me.y + BODY_RADIUS and _ray_hits(me, head) \
 			and _ray_hits(head, head + Vector2(0.0, -TRAPPED_HEAD_ROOF))
 	if not hooked and not trapped:
-		_hooked_for = 0.0
+		# #1400: on a ramp the stuck vault jitters, so the count only runs down.
+		_hooked_for = maxf(_hooked_for - delta, 0.0) if _anchor_tilt != 0.0 else 0.0
 		return Vector2.ZERO
 	_hooked_for += delta
 	if _hooked_for < HOOKED_SEC:
 		return Vector2.ZERO
 	_hooked_for = 0.0
 	_unhook_left = UNHOOK_SEC
+	if trapped and _anchor_tilt != 0.0:
+		# #1400: the head went under a one-way ramp the bot passed up through:
+		# it comes back up through it, straight out from the slope.
+		_unhook_dir = Vector2.UP.rotated(_anchor_tilt)
+		return _unhook_dir
 	if trapped:
 		# Out from under round the nearer end of the bot's own ledge, at the
 		# head's depth: the head cannot come up through the ledge, and swept
@@ -1939,7 +1951,8 @@ func _thin_anchor_cap(from: Vector2, dir: Vector2) -> float:
 	probe.collision_mask = LAYER_WORLD
 	probe.exclude = _player_rids()
 	for dx: float in [-THIN_FOOTPRINT, THIN_FOOTPRINT]:
-		probe.position = surface + Vector2(dx, THIN_PROBE)
+		# Along the slope on a ramp, or one end of the probe is in the ramp itself.
+		probe.position = surface + Vector2(dx, THIN_PROBE).rotated(_anchor_tilt)
 		if not space.intersect_point(probe, 1).is_empty():
 			return INF
 	return from.distance_to(surface) + THIN_PUSH_DEPTH
@@ -1966,6 +1979,11 @@ func _plan_anchor() -> void:
 	if _wiggle_left > 0.0:
 		side = _safe_side(-1.0 if rng.randf() < 0.5 else 1.0)
 		rising = rng.randf() < 0.5
+	# #1400: up a ramp the ground behind falls away under the shallow anchor, so
+	# the anchors turn with the slope, and it is walked up, not vaulted up.
+	var tilt: float = _uphill_tilt(side)
+	if tilt != 0.0:
+		rising = false
 	var candidates: Array[Vector2] = []
 	if side == 0.0:
 		if rising:
@@ -1993,13 +2011,15 @@ func _plan_anchor() -> void:
 	# without pogoing on it.
 	_airborne = true
 	_anchor_capped = false
-	for dir: Vector2 in candidates:
+	_anchor_tilt = tilt
+	for flat: Vector2 in candidates:
+		var dir: Vector2 = flat.rotated(tilt * float(OS.get_environment("EK") if OS.get_environment("EK") != "" else "1"))
 		if _floor_hit(me, me + dir * (_reach() + ANCHOR_SLACK)):
 			_anchor = dir
 			_anchor_length = AIM_LENGTH
 			_airborne = false
 			# A travel vault: a climb or pogo keeps its full push (#1296).
-			_anchor_capped = not rising
+			_anchor_capped = not rising and (tilt == 0.0 or OS.get_environment("EC") == "")
 			return
 	# Perched on an edge's corner, the body's middle over the drop and no
 	# ground behind to push off: fling the head up and in over the ground,
@@ -2014,6 +2034,25 @@ func _plan_anchor() -> void:
 			return
 	_anchor = Vector2(-side * 0.5, 1.0).normalized()
 	_anchor_length = AIR_LENGTH
+
+## #1400: the turn (radians) of the fixed ramp under the bot that rises along
+## `side`, or 0 on level ground, downhill, on parts that move or give way, and
+## on a face too steep to walk.
+func _uphill_tilt(side: float) -> float:
+	if side == 0.0:
+		return 0.0
+	var me: Vector2 = player.global_position
+	var space: PhysicsDirectSpaceState2D = player.get_world_2d().direct_space_state
+	var query := PhysicsRayQueryParameters2D.create(me, me + Vector2(0.0, BODY_RADIUS + ROUTE_STANDING * 2.0), LAYER_WORLD, _player_rids())
+	var hit: Dictionary = space.intersect_ray(query)
+	if hit.is_empty() or not (hit["collider"] is StaticBody2D) \
+			or (hit["collider"] as Object).get_script() in BotRoutesScript.SKIP_SCRIPTS \
+			or (hit["collider"] as Object).get_script() == BouncePadScript:
+		return 0.0
+	var tilt: float = Vector2.UP.angle_to(hit["normal"])
+	if tilt * side >= 0.0 or absf(tilt) < MIN_SLOPE or absf(tilt) > MAX_SLOPE:
+		return 0.0
+	return tilt
 
 ## Which way along x the bot heads: towards the goal, unless that is open air
 ## with nothing to land on, or the goal is up on something directly overhead,
@@ -2897,7 +2936,7 @@ func _take_route() -> bool:
 		if not _route_hop.is_empty() and _route_taking:
 			goal = _route_hop["land"]
 			return true
-		return false
+		return _keep_walk()
 	var goal_ground: float = _ground_below(goal)
 	if is_nan(goal_ground):
 		return _route_none()
@@ -2905,6 +2944,9 @@ func _take_route() -> bool:
 	var to: int = _routes.surface_at(goal.x, goal_ground)
 	var hop: Dictionary = _routes.next_hop(from, me.x, to, goal.x)
 	if hop.is_empty():
+		# #1400: inside a one-way ramp, passing up through it, is on no surface.
+		if from < 0 and _keep_walk():
+			return true
 		return _route_none()
 	# A leap over a hazard, or on to ground in one, is no way to go.
 	if hop["kind"] == BotRoutesScript.LEAP and not _leap_clear(hop["start"], hop["land"]):
@@ -2931,6 +2973,14 @@ func _take_route() -> bool:
 	if hop["kind"] == BotRoutesScript.LEAP or hop["kind"] == BotRoutesScript.DROP:
 		# Off the end on purpose: the edge checks would hold it there.
 		_leap_left = maxf(_leap_left, ROUTE_LEAP_SEC)
+	return true
+
+## #1400: a walk not yet taken is not dropped for a vault's moment in the air:
+## the goal flipping to the rival overhead walked the bot back off the ramp.
+func _keep_walk() -> bool:
+	if _route_hop.is_empty() or _route_hop["kind"] != BotRoutesScript.WALK:
+		return false
+	goal = _route_hop["start"]
 	return true
 
 ## No route this think: forget the last hop (#1299).
