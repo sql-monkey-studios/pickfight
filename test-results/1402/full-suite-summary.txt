@@ -1,0 +1,4 @@
+FAIL  cjk_subsets_cover_every_translated_character_849
+      - subset lacks glyphs (re-run tools/subset_cjk_font.py) -- zh_CN: 注
+      - subset lacks glyphs (re-run tools/subset_cjk_font.py) -- ja: 央注
+1423 passed, 1 failed, 1424 total
