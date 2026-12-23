@@ -1,6 +1,6 @@
 # PickFight: Steam store page text in the 8 shipped languages
 
-**DRAFT — needs owner approval and volunteer proofreading.** Nothing here is published.
+**DRAFT — needs owner approval and volunteer proofreading.** Nothing here is published. **Out of date:** the English short and long descriptions changed on Dec 23 (#1317). Retranslate them once the owner approves the new English text.
 
 These are machine translations (Claude) of the English text in [store-page.md](store-page.md): the short description, the long description ("About") and the feature bullets. Volunteers proofread them, and proofreaders are credited in-game (owner decision, Oct 18). The text falls under the AI-translation disclosure recorded in `owner-decisions.md` (translations only), so declare it on Steam.
 
