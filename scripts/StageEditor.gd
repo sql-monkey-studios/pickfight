@@ -14,7 +14,10 @@ extends Node2D
 ## Tools: Select/Move (V), Platform (P) and Spawn (S); positions snap to the
 ## grid unless Shift is held. A selected rotatable part turns (#1400) by the
 ## round handle above it (15 degree steps, Shift freely), by Q / E, or by the
-## card's angle field; its resize handles turn with it. The palette along the
+## card's angle field; its resize handles turn with it. A wind part (#1403) is
+## turned by the same three, with an arrow handle that sets its "direction"
+## setting instead of a rotation; a stage gust's is only ever left or right (the
+## handle takes the pointer's side, Q / E flip it). The palette along the
 ## bottom (#1398) picks any part StageDef.CATALOGUE marks placeable (or the
 ## spawn point), with a capacity meter; the card beside a selected part holds
 ## its settings, built from the catalogue's param specs.
@@ -753,6 +756,10 @@ func _is_rotatable(i: int) -> bool:
 static func _is_aimed(part: Dictionary) -> bool:
 	return StageDefScript.is_wind(part.get("type"))
 
+## A stage gust, which only blows left or right.
+static func _is_level(part: Dictionary) -> bool:
+	return StageDefScript.wind_kind(part.get("type")) == "gust"
+
 ## The angle the turning controls read and set: a wind part's direction, else
 ## the part's rotation.
 static func _aim_of(part: Dictionary) -> float:
@@ -815,7 +822,7 @@ func rotate_handle_point() -> Vector2:
 ## How far from a wind part's centre its arrow handle sits: past the tunnel's
 ## edge, at the end of a fan's column, a fixed screen length for a stage gust.
 func _arrow_reach(part: Dictionary) -> float:
-	match String(StageDefScript.CATALOGUE[part["type"]]["wind"]):
+	match StageDefScript.wind_kind(part["type"]):
 		"tunnel":
 			var half: Vector2 = (StageDefScript.part_geometry(part)["size"] as Vector2) * 0.5
 			var way: Vector2 = Vector2.from_angle(deg_to_rad(_aim_of(part))).abs()
@@ -897,7 +904,11 @@ func set_angle(degrees: float) -> bool:
 	_end_drag()
 	var before: Dictionary = working_def()
 	degrees = wrap_degrees(degrees)
-	if is_equal_approx(degrees, _aim_of(_parts()[_sel_index])):
+	var now: float = _aim_of(_parts()[_sel_index])
+	if _is_level(_parts()[_sel_index]):
+		degrees = StageDefScript.level_aim(degrees)
+		now = StageDefScript.level_aim(now)
+	if is_equal_approx(degrees, now):
 		return true
 	var done: bool = _turn_part(_sel_index, _parts()[_sel_index], degrees)
 	if done:
@@ -910,7 +921,10 @@ func rotate_selected(degrees: float) -> bool:
 	if _sel_kind != "part" or not _is_rotatable(_sel_index):
 		return false
 	_end_drag()
-	return set_angle(_aim_of(_parts()[_sel_index]) + degrees)
+	var aim: float = _aim_of(_parts()[_sel_index])
+	if _is_level(_parts()[_sel_index]): # either turn key flips it
+		return set_angle(180.0 - StageDefScript.level_aim(aim))
+	return set_angle(aim + degrees)
 
 # --- Shapes (#1401) ---------------------------------------------------------------
 
@@ -1434,8 +1448,12 @@ func _drag_rotate(p: Vector2, shift: bool) -> void:
 	var press: Vector2 = _drag["press"]
 	var target: float = start
 	if press.distance_to(p) * _zoom >= CLICK_PX:
-		var swept: float = rad_to_deg((press - centre).angle_to(p - centre))
-		target = wrap_degrees(snappedf(start + swept, 1.0 if shift else TURN_STEP))
+		if _is_level(from): # whichever side the pointer is on
+			var side: float = 180.0 if p.x < centre.x else 0.0
+			target = start if side == StageDefScript.level_aim(start) else side
+		else:
+			var swept: float = rad_to_deg((press - centre).angle_to(p - centre))
+			target = wrap_degrees(snappedf(start + swept, 1.0 if shift else TURN_STEP))
 	if is_equal_approx(target, start):
 		_parts()[_drag["index"]] = from.duplicate(true)
 		_clear_too_steep()
@@ -1695,6 +1713,8 @@ func set_param(key: String, value: Variant, run: bool = false) -> bool:
 	var part: Dictionary = _parts()[_sel_index]
 	var params: Dictionary = part.get("params", {})
 	var new_value: Variant = _json_value(checked["value"])
+	if key == "direction" and _is_level(part):
+		new_value = StageDefScript.level_aim(float(new_value))
 	if params.has(key) and params[key] == new_value:
 		return true
 	if key == "one_way" and new_value == true and StageDefScript.one_way_too_steep(_degrees_of(part)):
@@ -2179,8 +2199,8 @@ func _draw_part(i: int, hovered: Dictionary) -> void:
 		_world.draw_polyline(chevron, StageDefScript.CATALOGUE[part["type"]]["color"], 3.0 / _zoom)
 
 ## A wind part (#1403): the area it pushes (StageDef.wind_areas(), a fan's sweep
-## limits and travel end outlined, all it sweeps over filled faintly), arrows the way it pushes, and a fan's
-## housing or a gust's marker.
+## limits and travel end outlined, all it sweeps and travels over filled
+## faintly), arrows the way it pushes, and a fan's housing or a gust's marker.
 func _draw_wind(i: int, hovered: Dictionary) -> void:
 	var part: Dictionary = _parts()[i]
 	var selected: bool = _sel_kind == "part" and _sel_index == i
@@ -2209,8 +2229,9 @@ func _draw_wind(i: int, hovered: Dictionary) -> void:
 	var gap: float = WIND_ARROW_GAP * (2.5 if part["type"] == "StageGust" else 1.0)
 	if part["type"] == "Fan":
 		var length: float = float(StageDefScript.setting(part, "column_length"))
-		for k in maxi(1, int(length / 100.0)):
-			_draw_arrow(at + aim * (StageDefScript.FAN_NOZZLE_PX + (k + 0.5) * length / maxi(1, int(length / 100.0))), aim, Color(air, 0.9))
+		var count: int = maxi(1, int(length / 100.0))
+		for k in count:
+			_draw_arrow(at + aim * (StageDefScript.FAN_NOZZLE_PX + (k + 0.5) * length / count), aim, Color(air, 0.9))
 		var travel: Vector2 = _vec(StageDefScript.setting(part, "travel"))
 		if travel != Vector2.ZERO:
 			_world.draw_dashed_line(at, at + travel, rim, 2.0 / _zoom, 10.0 / _zoom)

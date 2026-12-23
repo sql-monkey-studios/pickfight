@@ -103,7 +103,7 @@ static func _build_part(i: int, part: Dictionary) -> Node2D:
 	node.position = geometry["pos"]
 	if entry.has("wind"): # custom wind, limited by direction and overlap (#1403)
 		node.set("capped", true)
-		if entry["wind"] == "gust": # the whole view, wherever its marker sits
+		if StageDefScript.wind_kind(part["type"]) == "gust": # the whole view, wherever its marker sits
 			node.set("size", StageDefScript.GUST_SIZE)
 			node.position = Vector2.ZERO
 	return node

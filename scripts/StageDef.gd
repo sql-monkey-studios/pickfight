@@ -34,10 +34,11 @@ extends RefCounted
 ##
 ## Wind parts (#1403) are the entries with a "wind": the sized "WindZone" tunnel
 ## and the unsized "Fan" and "StageGust". They push and are not terrain (no
-## outline for the fan and gust). Their "direction" is in degrees; what they
+## outline for the fan and gust). Their "direction" is in degrees (a stage
+## gust's is left or right only, `level_aim()`); what they
 ## really push with is limited by direction (WindLimits.gd), and
 ## `wind_fault()` holds the stage's wind to its limits. `wind_areas()` is where
-## each one pushes, `wind_swept()` all a sweeping fan passes over.
+## each one pushes, `wind_swept()` all a moving fan passes over.
 ##
 ## Weapon spawns (#1402) are optional points where pickups appear; without any
 ## they drop above the stage's centre. A normalised definition always has the
@@ -248,7 +249,17 @@ static func half_extents(size: Vector2, angle: float) -> Vector2:
 
 ## Whether `type` is a wind part (#1403): it pushes and is not terrain.
 static func is_wind(type: Variant) -> bool:
-	return (CATALOGUE.get(type, {}) as Dictionary).has("wind")
+	return wind_kind(type) != ""
+
+## "tunnel", "fan" or "gust" for a wind part's `type`, else "".
+static func wind_kind(type: Variant) -> String:
+	return String((CATALOGUE.get(type, {}) as Dictionary).get("wind", ""))
+
+## The direction a stage gust takes for `degrees`: 180 (left) or 0 (right).
+## Nobody can leave a gust, and side wind with any lift takes away the grip a
+## fighter walks against it with, so it only blows level.
+static func level_aim(degrees: float) -> float:
+	return 180.0 if absf(wrapf(degrees, -180.0, 180.0)) > 90.0 else 0.0
 
 ## A part's setting, or its catalogue default when the part leaves it out.
 static func setting(part: Dictionary, key: String) -> Variant:
@@ -262,7 +273,7 @@ static func setting(part: Dictionary, key: String) -> Variant:
 ## at the resting direction; "sweep" when only some sweep angle is held, "push"
 ## then being the least of them.
 static func wind_held(part: Dictionary) -> Dictionary:
-	var wind: String = String((CATALOGUE.get(part.get("type"), {}) as Dictionary).get("wind", ""))
+	var wind: String = wind_kind(part.get("type"))
 	if wind == "":
 		return {}
 	var gusting: bool = wind == "gust" or (wind == "tunnel" and not bool(setting(part, "steady")))
@@ -283,7 +294,7 @@ static func wind_held(part: Dictionary) -> Dictionary:
 ## None for any other part. The editor and the previews draw from this.
 static func wind_areas(part: Dictionary) -> Array[PackedVector2Array]:
 	var out: Array[PackedVector2Array] = []
-	match String((CATALOGUE.get(part.get("type"), {}) as Dictionary).get("wind", "")):
+	match wind_kind(part.get("type")):
 		"tunnel":
 			out.append(geometry_corners(part_geometry(part)))
 		"gust":
@@ -304,12 +315,40 @@ static func wind_areas(part: Dictionary) -> Array[PackedVector2Array]:
 					out.append(Transform2D(turn, place) * column)
 	return out
 
-## All a sweeping fan's column passes over, one polygon where it is placed and
-## one at its travel's far end. None for a part that does not sweep.
+## All a moving fan's column passes over, one polygon. A travelling fan's is
+## the convex hull of what it covers at both ends: exact without a sweep, a
+## little generous with one. None for a part that neither sweeps nor travels.
 static func wind_swept(part: Dictionary) -> Array[PackedVector2Array]:
 	var out: Array[PackedVector2Array] = []
-	if part.get("type") != "Fan" or float(setting(part, "sweep_deg")) <= 0.0:
+	if part.get("type") != "Fan":
 		return out
+	var travel: Vector2 = _point(setting(part, "travel"))
+	var sweeps: bool = float(setting(part, "sweep_deg")) > 0.0
+	if not sweeps and travel == Vector2.ZERO:
+		return out
+	var local: PackedVector2Array = _fan_swept(part) if sweeps \
+			else Transform2D(deg_to_rad(float(setting(part, "direction"))), Vector2.ZERO) * _fan_column(part)
+	var near: PackedVector2Array = Transform2D(0.0, _point(part["pos"])) * local
+	if travel == Vector2.ZERO:
+		out.append(near)
+		return out
+	near.append_array(Transform2D(0.0, _point(part["pos"]) + travel) * local)
+	var hull: PackedVector2Array = Geometry2D.convex_hull(near)
+	hull.resize(hull.size() - 1) # its last point repeats the first
+	out.append(hull)
+	return out
+
+## Swept columns by shape, so a redraw does not join them again.
+static var _swept_cache: Dictionary = {}
+const SWEPT_CACHE_CAP: int = 64
+
+## All a sweeping fan's column passes over, about the fan's centre. Not to be
+## changed: it is the cached copy.
+static func _fan_swept(part: Dictionary) -> PackedVector2Array:
+	var key: Array = [float(setting(part, "direction")), float(setting(part, "sweep_deg")),
+		float(setting(part, "column_length")), float(setting(part, "column_width"))]
+	if _swept_cache.has(key):
+		return _swept_cache[key]
 	var sweep: float = deg_to_rad(float(setting(part, "sweep_deg")))
 	var aim: float = deg_to_rad(float(setting(part, "direction")))
 	var column: PackedVector2Array = _fan_column(part)
@@ -323,11 +362,10 @@ static func wind_swept(part: Dictionary) -> Array[PackedVector2Array]:
 			if area > largest:
 				largest = area
 				swept = polygon
-	var travel: Vector2 = _point(setting(part, "travel"))
-	out.append(Transform2D(0.0, _point(part["pos"])) * swept)
-	if travel != Vector2.ZERO:
-		out.append(Transform2D(0.0, _point(part["pos"]) + travel) * swept)
-	return out
+	if _swept_cache.size() >= SWEPT_CACHE_CAP:
+		_swept_cache.clear()
+	_swept_cache[key] = swept
+	return swept
 
 ## A fan's air column about its centre, pointing along +x.
 static func _fan_column(part: Dictionary) -> PackedVector2Array:
@@ -335,15 +373,19 @@ static func _fan_column(part: Dictionary) -> PackedVector2Array:
 	var half: float = float(setting(part, "column_width")) * 0.5
 	return PackedVector2Array([Vector2(FAN_NOZZLE_PX, -half), Vector2(far, -half), Vector2(far, half), Vector2(FAN_NOZZLE_PX, half)])
 
-## Which wind limit `parts` break (JSON or normalised shape): "gusts", "count",
-## "area", "travel" (a fan leaving the bounds), or "".
+## Which wind limit `parts` break (JSON or normalised shape): "gust_aim" (a
+## stage gust not blowing left or right), "gusts", "count", "area", "travel" (a
+## fan leaving the bounds), or "".
 static func wind_fault(parts: Array) -> String:
 	var gusts: int = 0
 	var zones: int = 0
 	var area: float = 0.0
 	for part: Dictionary in parts:
-		match String((CATALOGUE.get(part.get("type"), {}) as Dictionary).get("wind", "")):
+		match wind_kind(part.get("type")):
 			"gust":
+				var aim: float = absf(float(setting(part, "direction")))
+				if aim != 0.0 and aim != 180.0:
+					return "gust_aim"
 				gusts += 1
 			"tunnel":
 				zones += 1
@@ -362,6 +404,8 @@ static func wind_fault(parts: Array) -> String:
 
 static func _wind_reason(fault: String) -> String:
 	match fault:
+		"gust_aim":
+			return "a stage gust blows left or right only (direction 0 or 180)"
 		"gusts":
 			return "more than one stage gust"
 		"count":

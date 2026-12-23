@@ -224,6 +224,10 @@ Solo Classic round on that stage alone and swaps back to the editor afterwards.
   (a fan's `travel`, whose far end must also be inside the stage bounds).
   A stage gust is built over `GUST_SIZE` (2400 x 1350, a custom stage's view
   x1.5) about the origin, wherever its marker is.
+- **The stage gust blows level.** Its `direction` is 0 (right, the default), 180
+  or -180; `validate()` refuses any other, and the editor's controls only give
+  left or right. Nobody can leave it, and side wind with any lift takes away the
+  grip that lets a fighter walk against it.
 - **Cost limits.** At most 8 tunnels and fans together, and 4,000,000 px² of
   tunnel and fan column area (the streaks drawn grow with area). The one stage
   gust has a fixed size and is not counted. `wind_fault()` checks them all, for
@@ -240,11 +244,14 @@ Solo Classic round on that stage alone and swaps back to the editor afterwards.
 - **Overlap cap.** `StageBuilder` marks custom wind `capped`. Per body per tick,
   before the umbrella multiplier: the steady pushes (each already limited) are
   summed and held to x in [-700, 700] and y <= 700; the gusting pushes are added
-  and the total held to x in [-1800, 1800] and y in [-3000, 1800]. Built-in
+  and the total held to x in [-1800, 1800] and y in [-3000, 1800], and its
+  length to 3000. Built-in
   stages and the Gale modifier's gust have no limit and take the unchanged path,
   so a Gale round adds to a custom stage as it does to a built-in one.
 - **Geometry.** `wind_areas()` gives each part's pushed areas and `wind_swept()`
-  all a sweeping fan passes over (at each travel end), which the editor draws.
+  all a moving fan passes over, which the editor draws: a travelling fan's is the
+  convex hull of both ends (exact without a sweep, generous with one). The
+  swept shapes are cached, so redrawing during a drag does not join them again.
 - **Defaults.** Tunnel: up, 2500, steady. Fan: sideways, 1800. Stage gust:
   sideways, 1500. A part's push acts on the fighter's body while the weapon's
   mass rides along, so a pickaxe fighter feels about 0.68 of it: standing in a
@@ -307,6 +314,15 @@ Solo Classic round on that stage alone and swaps back to the editor afterwards.
   800 fails, 1800 gusting passes, a 3000 updraft passes). An open umbrella's
   multiplier applies after the limits, and its holder is carried off. The probe
   is a blind swing, so a skilled player does better than it does.
+- **Tilted wind.** The walk-against-it limit holds for level wind only. Tunnels
+  and fans may be tilted, and a fighter does not walk upwind along the ground in
+  tilted wind: it carries them out of its area, as an updraft does. That is why
+  the stage gust, which covers everything, is level only. Measured in a 192 x 384
+  tunnel at 3000: aimed -30, -45 or -60, a fighter who does not move keeps their
+  footing and stays; one who swings is lifted off and is out within 3 s (mostly
+  downwind; at -45 the 0.9 s rhythm hopped out of the upwind side). Aimed -75, or
+  a side tunnel over an up tunnel, a standing fighter is out within 1 s.
+  `wind_strength_limit_1403` holds the -45 and overlapping cases.
 - **Online protocol 8.** A protocol 7 joiner refuses the new types, so the host
   refuses it when it joins. The parts move and gust on the joiner from the
   host's state (`NET_VARS`, #976).

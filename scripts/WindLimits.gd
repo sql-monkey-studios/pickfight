@@ -24,7 +24,8 @@ static func limited(push: Vector2, side: float) -> Vector2:
 	return push * keep
 
 ## What overlapping custom wind gives one body: the `steady` pushes summed and
-## held to the steady limit, then with the `gusting` ones held to the gust limit.
+## held to the steady limit, then with the `gusting` ones held to the gust limit,
+## and the whole no longer than UP.
 static func total(steady: Vector2, gusting: Vector2) -> Vector2:
 	var sum := Vector2(clampf(steady.x, -STEADY, STEADY), minf(steady.y, STEADY)) + gusting
-	return Vector2(clampf(sum.x, -GUST, GUST), clampf(sum.y, -UP, GUST))
+	return Vector2(clampf(sum.x, -GUST, GUST), clampf(sum.y, -UP, GUST)).limit_length(UP)

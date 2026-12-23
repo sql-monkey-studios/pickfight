@@ -12,7 +12,9 @@ extends Area2D
 ##
 ## **The gust cycle (owner, issue #52).** CALM, then TELL, then GUST, then
 ## CALM again, forever, timed in physics ticks like `KillZone.gd`'s rise so it
-## stays in step with the bodies it pushes:
+## stays in step with the bodies it pushes. A custom stage's zone (`capped`,
+## #1403) pushes with less than `strength` sideways or down past WindLimits.gd's
+## limits, and where zones overlap:
 ##   CALM -- no push. Faint tint, streaks drifting slowly.
 ##   TELL -- still no push. The tint brightens and the streaks speed up across
 ##           the whole of it, so a player who sees it has `tell_sec` to plant
@@ -44,7 +46,8 @@ enum Phase { CALM, TELL, GUST, STEADY }
 ## only the direction matters; a zero vector pushes nothing.
 @export var direction: Vector2 = Vector2.RIGHT
 ## Push during a gust (or always, when `steady`), as an acceleration in
-## px/s^2. Gravity on a player is 1470 px/s^2 for scale.
+## px/s^2; a `capped` zone may push with less. Gravity on a player is 1470
+## px/s^2 for scale.
 @export var strength: float = 1800.0
 ## Constant push with no cycle. The gust visual shows the whole time.
 @export var steady: bool = false

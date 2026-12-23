@@ -1487,11 +1487,6 @@ const SCENARIO_NAMES: PackedStringArray = [
 	"weapon_spawns_round_offline_1402",
 	"weapon_spawns_online_1402",
 	"stage_editor_weapon_spawns_1402",
-	"wind_strength_limit_1403",
-	"stage_def_wind_1403",
-	"wind_pushes_along_arrow_1403",
-	"stage_editor_wind_parts_1403",
-	"wind_parts_online_1403",
 	"dev_call_record_unticked_by_default_1412",
 	"dev_call_record_stop_and_pointer_ring_1412",
 	"dev_call_record_ends_with_the_call_1412",
@@ -1499,6 +1494,11 @@ const SCENARIO_NAMES: PackedStringArray = [
 	"dev_call_record_holds_uploads_online_1412",
 	"dev_call_record_panel_fits_1412",
 	"dev_call_record_without_the_addon_1412",
+	"wind_strength_limit_1403",
+	"stage_def_wind_1403",
+	"wind_pushes_along_arrow_1403",
+	"stage_editor_wind_parts_1403",
+	"wind_parts_online_1403",
 ]
 const ANGLE_TOLERANCE: float = 0.01
 const ROTATION_TOLERANCE: float = 0.001
@@ -4899,16 +4899,6 @@ func _run_scenario(name: String) -> Array[String]:
 			return await _scenario_weapon_spawns_round_offline_1402()
 		"weapon_spawns_online_1402":
 			return await _scenario_weapon_spawns_online_1402()
-		"stage_def_wind_1403":
-			return await _scenario_stage_def_wind_1403()
-		"wind_pushes_along_arrow_1403":
-			return await _scenario_wind_pushes_along_arrow_1403()
-		"stage_editor_wind_parts_1403":
-			return await _scenario_stage_editor_wind_parts_1403()
-		"wind_parts_online_1403":
-			return await _scenario_wind_parts_online_1403()
-		"wind_strength_limit_1403":
-			return await _scenario_wind_strength_limit_1403()
 		"stage_editor_weapon_spawns_1402":
 			return await _scenario_stage_editor_weapon_spawns_1402()
 		"dev_call_record_unticked_by_default_1412":
@@ -4925,6 +4915,16 @@ func _run_scenario(name: String) -> Array[String]:
 			return await _scenario_dev_call_record_panel_fits_1412()
 		"dev_call_record_without_the_addon_1412":
 			return await _scenario_dev_call_record_without_the_addon_1412()
+		"wind_strength_limit_1403":
+			return await _scenario_wind_strength_limit_1403()
+		"stage_def_wind_1403":
+			return await _scenario_stage_def_wind_1403()
+		"wind_pushes_along_arrow_1403":
+			return await _scenario_wind_pushes_along_arrow_1403()
+		"stage_editor_wind_parts_1403":
+			return await _scenario_stage_editor_wind_parts_1403()
+		"wind_parts_online_1403":
+			return await _scenario_wind_parts_online_1403()
 		_:
 			return ["unknown scenario '%s'" % name]
 ## AC-1: for a spread of input vectors, the weapon's world angle equals the
@@ -73155,6 +73155,11 @@ func _scenario_stage_def_wind_1403() -> Array[String]:
 		eight.append(_tunnel_1403([-700.0 + 200.0 * i, -300.0]))
 	var big: Array = [2000.0, 1000.0]
 	var cases: Array = [
+		["gust left", [{"type": "StageGust", "pos": [0.0, -300.0], "params": {"direction": 180.0}}], ""],
+		["gust left, the other way round", [{"type": "StageGust", "pos": [0.0, -300.0], "params": {"direction": -180.0}}], ""],
+		["gust tilted", [{"type": "StageGust", "pos": [0.0, -300.0], "params": {"direction": -45.0}}], "left or right only"],
+		["gust upward", [{"type": "StageGust", "pos": [0.0, -300.0], "params": {"direction": -90.0}}], "left or right only"],
+		["gust nearly level", [{"type": "StageGust", "pos": [0.0, -300.0], "params": {"direction": 179.0}}], "left or right only"],
 		["one gust", [gust], ""], ["two gusts", [gust, gust], "more than one stage gust"],
 		["8 zones", eight, ""], ["8 zones and a gust", eight + [gust], ""],
 		["9 zones", eight + [fan.call({})], "too many wind"],
@@ -73291,6 +73296,18 @@ func _scenario_wind_pushes_along_arrow_1403() -> Array[String]:
 	var column := func() -> PackedVector2Array:
 		var half: Vector2 = zone.size * 0.5
 		return zone.global_transform * PackedVector2Array([-half, Vector2(half.x, -half.y), half, Vector2(-half.x, half.y)])
+	# A travelling fan's whole reach is drawn, exactly so without a sweep: its
+	# 300x120 column moved by (320, -160) covers 300*120 + 320*120 + 160*300.
+	var reach: Array[PackedVector2Array] = StageDef1049.wind_swept({"type": "Fan", "pos": [0.0, -300.0], "params": {"travel": [320.0, -160.0]}})
+	var covered: float = 0.0
+	if reach.size() == 1:
+		for k in reach[0].size():
+			covered += reach[0][k].cross(reach[0][(k + 1) % reach[0].size()]) * 0.5
+	if absf(absf(covered) - 122400.0) > 1.0:
+		failures.append("a travelling fan's reach is %d polygons of %.0f px²" % [reach.size(), absf(covered)])
+	var whole_reach: Array[PackedVector2Array] = StageDef1049.wind_swept(moving["parts"][1])
+	if whole_reach.size() != 1:
+		failures.append("a sweeping travelling fan's reach is %d polygons" % whole_reach.size())
 	# [ticks in, the drawn area then]: sweep limit, travel end, other limit.
 	var ticked: int = 0
 	for case: Array in [[60, Vector2(320.0 * 0.5, -160.0 * 0.5), 2], [120, Vector2(320, -160), 0], [180, Vector2(160, -80), 1]]:
@@ -73299,6 +73316,10 @@ func _scenario_wind_pushes_along_arrow_1403() -> Array[String]:
 		var want: PackedVector2Array = areas[int(case[2])]
 		var shift: Vector2 = case[1]
 		var got: PackedVector2Array = column.call()
+		for x: float in [-0.48, 0.0, 0.48]:
+			for y: float in [-0.48, 0.0, 0.48]:
+				if whole_reach.size() == 1 and not Geometry2D.is_point_in_polygon(zone.global_transform * (zone.size * Vector2(x, y)), whole_reach[0]):
+					failures.append("fan at tick %d: its column lay outside the drawn reach" % case[0])
 		for k in 4:
 			if got[k].distance_to(want[k] + shift) > 12.0:
 				failures.append("fan at tick %d: corner %d at %s, drawn %s" % [case[0], k, got[k], want[k] + shift])
@@ -73347,6 +73368,7 @@ func _scenario_wind_strength_limit_1403() -> Array[String]:
 		["two down", [tunnel.call(90.0, 700.0), tunnel.call(90.0, 700.0)], Vector2(0.0, 1.0), 0],
 		["two updrafts", [tunnel.call(-90.0, 3000.0), tunnel.call(-90.0, 3000.0)], Vector2(0.0, -3000.0 / steady), 0],
 		["right and up", [right, tunnel.call(-90.0, 1900.0)], Vector2(1.0, -1900.0 / steady), 0],
+		["right and a full updraft, 3000 long at most", [right, tunnel.call(-90.0, 3000.0)], Vector2(steady, -3000.0).limit_length(3000.0) / steady, 0],
 		["steady and a gust", [right, gust.call(0.0)], Vector2(gusting / steady, 0.0), 190],
 		["two steady against a gust", [right, right, left_gust], Vector2(1.0 - 1500.0 / steady, 0.0), 190]]
 	for case: Array in cases:
@@ -73355,6 +73377,31 @@ func _scenario_wind_strength_limit_1403() -> Array[String]:
 		print("      %s: %s, wanted %s" % [case[0], got, want])
 		if got.distance_to(want) > maxf(6.0, want.length() * 0.03):
 			failures.append("%s gained %s, wanted %s" % [case[0], got, want])
+	# Tilted wind gets a fighter out of its area (ADR-0026). Over an updraft a
+	# standing one is carried out. A full tunnel aimed -45 leaves a still
+	# fighter their footing, so there they swing to walk upwind, in each rhythm.
+	for case: Array in [["a full tunnel aimed -45", [-45.0], WIND_PERIODS_1403], ["a side tunnel over an up tunnel", [0.0, -90.0], [0.0]]]:
+		var parts: Array = [{"type": "Platform", "pos": [0.0, 20.0], "size": [2000.0, 40.0]}]
+		for direction: float in case[1]:
+			parts.append(_tunnel_1403([0.0, -192.0], direction, [192.0, 384.0], {"strength": StageDef1049.WIND_MAX_STRENGTH}))
+		for period: float in case[2]:
+			var windy: Node2D = _built_stage_1400(parts)
+			var fighter: RigidBody2D = _spawn_player(windy, Vector2(0.0, -30.0))
+			var out_after: float = -1.0
+			for tick in 480:
+				if period > 0.0:
+					var swing: Vector2 = Vector2.from_angle(TAU * (tick / 60.0) / period)
+					fighter.set_input_vector(Vector2(-swing.x, swing.y))
+				await physics_frame
+				var now: Vector2 = fighter.global_position
+				if absf(now.x) > 96.0 + PLAYER_RADIUS or now.y < -384.0 - PLAYER_RADIUS:
+					out_after = tick / 60.0
+					break
+			var how: String = "standing" if period == 0.0 else "swinging every %.1f s" % period
+			print("      %s, %s: out after %.2f s, at %s" % [case[0], how, out_after, fighter.global_position])
+			if out_after < 0.0:
+				failures.append("%s, %s: still in the area after 8 s (at %s)" % [case[0], how, fighter.global_position])
+			await _teardown(windy, false)
 	var canopy: String = "res://resources/umbrella.tres"
 	var caught: Vector2 = (await _wind_push_1403(_wind_stage_1403([right, right]), [spot], 10, 0, canopy))[0]
 	if caught.x < unit * 3.0:
@@ -73459,6 +73506,22 @@ func _scenario_stage_editor_wind_parts_1403() -> Array[String]:
 		failures.append("the fan's sliders gave %s" % part.call(fan)["params"])
 	editor.pick_part("StageGust")
 	_editor_click_1398(editor, Vector2(400, -304))
+	# A stage gust only ever gives left or right.
+	var gusty: int = int(editor.selection().get("index", -1))
+	editor.set_tool("select")
+	var marker := Vector2(400, -304)
+	var turns: Array = [
+		["E", func() -> void: editor.rotate_selected(15.0), 180.0],
+		["Q", func() -> void: editor.rotate_selected(-15.0), 0.0],
+		["a typed 135", func() -> void: editor.set_angle(135.0), 180.0],
+		["a typed -80", func() -> void: editor.set_angle(-80.0), 0.0],
+		["the handle left of the marker", func() -> void: _drag_1401(editor, editor.rotate_handle_point(), marker + Vector2(-20, -300)), 180.0],
+		["the handle right of the marker", func() -> void: _drag_1401(editor, editor.rotate_handle_point(), marker + Vector2(20, 300)), 0.0],
+		["a set direction of 100", func() -> void: editor.set_param("direction", 100.0), 180.0]]
+	for case: Array in turns:
+		(case[1] as Callable).call()
+		if aim.call(gusty) != case[2]:
+			failures.append("%s turned the stage gust to %s, wanted %s" % [case[0], aim.call(gusty), case[2]])
 	var whole: Dictionary = editor.working_def()
 	if not bool(StageDef1049.validate(whole)["ok"]):
 		failures.append("the windy stage is invalid: %s" % StageDef1049.validate(whole)["reason"])
