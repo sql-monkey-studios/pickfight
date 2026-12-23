@@ -152,8 +152,9 @@ func send_text_to(peer: int, text: String) -> void:
 ## #1270: set by a parent that calls `pump_inbound` at the start of its own frame
 ## (ControllerServer). Then this node's _process only polls (which sends what
 ## the parent queued this frame) and leaves every incoming packet to the pump,
-## so relayed input is read at one point per frame, not at two: two drain points
-## handed a steady stream over two packets at a time.
+## so relayed input is read only where the server asks: on its physics tick,
+## ahead of the fighters (#1396), and again in its _process for what came since.
+## This node never reads a packet behind the server's back.
 var external_pump: bool = false
 
 ## #1270: polls the socket and hands every frame already waiting to the server,
