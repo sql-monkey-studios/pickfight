@@ -478,8 +478,6 @@ const ROUTE_STANDING: float = 16.0
 ## rounding, up to the steepest a route walks (`BotRoutes.MAX_WALK_SLOPE`).
 const MIN_SLOPE: float = deg_to_rad(5.0)
 const MAX_SLOPE: float = deg_to_rad(30.5)
-## The turn the travel anchor was last given (`_uphill_tilt`).
-var _anchor_tilt: float = 0.0
 ## The route link the bot is on, and whether it is crossing it (#1299).
 var _route_hop: Dictionary = {}
 var _route_taking: bool = false
@@ -1870,19 +1868,13 @@ func _unhook(delta: float) -> Vector2:
 	var trapped: bool = slow and head.y > me.y + BODY_RADIUS and _ray_hits(me, head) \
 			and _ray_hits(head, head + Vector2(0.0, -TRAPPED_HEAD_ROOF))
 	if not hooked and not trapped:
-		# #1400: on a ramp the stuck vault jitters, so the count only runs down.
-		_hooked_for = maxf(_hooked_for - delta, 0.0) if _anchor_tilt != 0.0 else 0.0
+		_hooked_for = 0.0
 		return Vector2.ZERO
 	_hooked_for += delta
 	if _hooked_for < HOOKED_SEC:
 		return Vector2.ZERO
 	_hooked_for = 0.0
 	_unhook_left = UNHOOK_SEC
-	if trapped and _anchor_tilt != 0.0:
-		# #1400: the head went under a one-way ramp the bot passed up through:
-		# it comes back up through it, straight out from the slope.
-		_unhook_dir = Vector2.UP.rotated(_anchor_tilt)
-		return _unhook_dir
 	if trapped:
 		# Out from under round the nearer end of the bot's own ledge, at the
 		# head's depth: the head cannot come up through the ledge, and swept
@@ -1951,8 +1943,7 @@ func _thin_anchor_cap(from: Vector2, dir: Vector2) -> float:
 	probe.collision_mask = LAYER_WORLD
 	probe.exclude = _player_rids()
 	for dx: float in [-THIN_FOOTPRINT, THIN_FOOTPRINT]:
-		# Along the slope on a ramp, or one end of the probe is in the ramp itself.
-		probe.position = surface + Vector2(dx, THIN_PROBE).rotated(_anchor_tilt)
+		probe.position = surface + Vector2(dx, THIN_PROBE)
 		if not space.intersect_point(probe, 1).is_empty():
 			return INF
 	return from.distance_to(surface) + THIN_PUSH_DEPTH
@@ -2011,7 +2002,6 @@ func _plan_anchor() -> void:
 	# without pogoing on it.
 	_airborne = true
 	_anchor_capped = false
-	_anchor_tilt = tilt
 	for flat: Vector2 in candidates:
 		var dir: Vector2 = flat.rotated(tilt)
 		if _floor_hit(me, me + dir * (_reach() + ANCHOR_SLACK)):
@@ -2941,14 +2931,9 @@ func _take_route() -> bool:
 	if is_nan(goal_ground):
 		return _route_none()
 	var from: int = _routes.surface_at(me.x, floor_y)
-	if _short_of_ramp(from):
-		return _keep_walk()
 	var to: int = _routes.surface_at(goal.x, goal_ground)
 	var hop: Dictionary = _routes.next_hop(from, me.x, to, goal.x)
 	if hop.is_empty():
-		# #1400: inside a one-way ramp, passing up through it, is on no surface.
-		if from < 0 and _keep_walk():
-			return true
 		return _route_none()
 	# A leap over a hazard, or on to ground in one, is no way to go.
 	if hop["kind"] == BotRoutesScript.LEAP and not _leap_clear(hop["start"], hop["land"]):
@@ -2987,16 +2972,6 @@ func _keep_walk() -> bool:
 	_route_taking = _route_taking or absf(_route_hop["start"].x - player.global_position.x) <= ROUTE_AT_START
 	goal = _route_hop["land" if _route_taking else "start"]
 	return true
-
-## #1400: coming from under a one-way ramp, passing up through it, the bot
-## reads as on the ramp before it is out past the foot: a climb begun there
-## drags its head along underneath.
-func _short_of_ramp(from: int) -> bool:
-	if from < 0 or _route_taking or _route_hop.get("kind") != BotRoutesScript.WALK or from != _route_hop["to"] \
-			or BotRoutesScript.is_level(_routes.surfaces[from]):
-		return false
-	var start_x: float = _route_hop["start"].x
-	return signf(start_x - player.global_position.x) == signf(start_x - _route_hop["land"].x)
 
 ## No route this think: forget the last hop (#1299).
 func _route_none() -> bool:
