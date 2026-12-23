@@ -1494,6 +1494,12 @@ const SCENARIO_NAMES: PackedStringArray = [
 	"dev_call_record_holds_uploads_online_1412",
 	"dev_call_record_panel_fits_1412",
 	"dev_call_record_without_the_addon_1412",
+	"relay_link_first_refused_then_relay_up_goes_online_1428",
+	"relay_link_first_failure_retries_are_bounded_1428",
+	"relay_link_accepted_but_silent_is_a_failure_1428",
+	"online_off_or_left_during_retry_stays_offline_1428",
+	"online_says_connecting_while_retrying_and_new_try_is_at_once_1428",
+	"relay_tcp_timeout_leaves_time_for_a_second_address_1428",
 ]
 const ANGLE_TOLERANCE: float = 0.01
 const ROTATION_TOLERANCE: float = 0.001
@@ -4910,6 +4916,18 @@ func _run_scenario(name: String) -> Array[String]:
 			return await _scenario_dev_call_record_panel_fits_1412()
 		"dev_call_record_without_the_addon_1412":
 			return await _scenario_dev_call_record_without_the_addon_1412()
+		"relay_link_first_refused_then_relay_up_goes_online_1428":
+			return await _scenario_relay_link_first_refused_then_relay_up_goes_online_1428()
+		"relay_link_first_failure_retries_are_bounded_1428":
+			return await _scenario_relay_link_first_failure_retries_are_bounded_1428()
+		"relay_link_accepted_but_silent_is_a_failure_1428":
+			return await _scenario_relay_link_accepted_but_silent_is_a_failure_1428()
+		"online_off_or_left_during_retry_stays_offline_1428":
+			return await _scenario_online_off_or_left_during_retry_stays_offline_1428()
+		"online_says_connecting_while_retrying_and_new_try_is_at_once_1428":
+			return await _scenario_online_says_connecting_while_retrying_and_new_try_is_at_once_1428()
+		"relay_tcp_timeout_leaves_time_for_a_second_address_1428":
+			return _scenario_relay_tcp_timeout_leaves_time_for_a_second_address_1428()
 		_:
 			return ["unknown scenario '%s'" % name]
 ## AC-1: for a spread of input vectors, the weapon's world angle equals the
@@ -43218,6 +43236,7 @@ func _scenario_online_bots_only_match_starts_offline_and_says_so() -> Array[Stri
 	var server: Node = rig["server"]
 	var screen: CanvasLayer = rig["screen"]
 	var rm: Node = rig["rm"]
+	server.relay_link.retry_backoff_sec = [] as Array[float] # #1428: what it says once the retries are spent
 	if not await _wait_for_239(func() -> bool: return server.online_status() == "unreachable", 10000):
 		failures.append("the link never reported unreachable ('%s')" % server.online_status())
 	screen.press_control("bots")
@@ -66919,6 +66938,7 @@ func _firewall_fake_1268(firewall: RefCounted, fake: Dictionary) -> void:
 			rules.append({"action": "Allow", "profile": "Any", "protocol": "TCP"})
 		return JSON.stringify(_firewall_report_1268("Public", rules, "True", ["203.0.113.7"]))
 	firewall.fix_runner = func(_script: String) -> int:
+		OS.delay_msec(50) # the press polls at once: an instant answer could skip "fixing" (#1428's CI)
 		fake["fixes"] = int(fake.get("fixes", 0)) + 1
 		if int(fake["fix_exit"]) == 0:
 			fake["blocked"] = false
@@ -72990,5 +73010,204 @@ func _scenario_remote_seat_full_of_input_still_takes_a_press_1419() -> Array[Str
 	var total: int = seat.get_available_packet_count()
 	if total != 64 + ControllerServerScript.TEXT_FRAMES_PER_SEC:
 		failures.append("a flood of presses left %d frames queued, wanted %d" % [total, 64 + ControllerServerScript.TEXT_FRAMES_PER_SEC])
+	_scenario_completed = true
+	return failures
+## Issue #1428: a first connection that fails is retried. These use a local fake
+## or the local relay, never the live one.
+const RelayLinkScript1428 := preload("res://scripts/RelayLink.gd")
+## A port nothing listens on right now.
+func _free_port_1428() -> int:
+	var probe := TCPServer.new()
+	probe.listen(0, "127.0.0.1")
+	var port: int = probe.get_local_port()
+	probe.stop()
+	return port
+## A bad relay on a free port.
+func _fake_relay_1428() -> TCPServer:
+	var fake := TCPServer.new()
+	fake.listen(0, "127.0.0.1")
+	return fake
+## Runs the fake for `msec`; `held` gets one entry per connection it accepted. "hang_up" drops each connection at once, "tcp_silent"
+## never answers the handshake, "ws_silent" upgrades and then says nothing (the
+## #1428 outage).
+func _fake_run_1428(fake: TCPServer, mode: String, held: Array, msec: int) -> void:
+	var deadline: int = Time.get_ticks_msec() + msec
+	while Time.get_ticks_msec() < deadline:
+		while fake.is_connection_available():
+			var stream: StreamPeerTCP = fake.take_connection()
+			if mode == "hang_up":
+				stream.disconnect_from_host()
+				held.append(stream)
+			elif mode == "ws_silent":
+				var ws := WebSocketPeer.new()
+				ws.accept_stream(stream)
+				held.append(ws)
+			else:
+				held.append(stream)
+		for peer: Variant in held:
+			if peer is WebSocketPeer:
+				peer.poll()
+		await process_frame
+func _link_1428(backoff: Array[float]) -> Node:
+	var link: Node = RelayLinkScript1428.new()
+	link.set("retry_backoff_sec", backoff)
+	root.add_child(link)
+	return link
+func _scenario_relay_link_first_refused_then_relay_up_goes_online_1428() -> Array[String]:
+	var failures: Array[String] = []
+	var port: int = _free_port_1428()
+	var link: Node = _link_1428([0.4, 0.4, 0.4, 0.4, 0.4, 0.4, 0.4, 0.4])
+	link.go_online("ws://127.0.0.1:%d" % port)
+	if not await _wait_for_239(func() -> bool: return link.link_state() == "error", 5000):
+		failures.append("the refused first connection never failed (%s)" % link.link_state())
+	var relay: Node = RelayScript238.new()
+	root.add_child(relay)
+	if relay.start(port) != OK:
+		failures.append("the relay could not take port %d" % port)
+	elif not await _wait_for_239(func() -> bool: return link.link_state() == "online", 6000):
+		failures.append("the relay came up but the link stayed '%s'" % link.link_state())
+	elif (link.room_code() as String).length() != 4:
+		failures.append("online with room code '%s'" % link.room_code())
+	elif link.get("_retry_count") != 0:
+		# A drop soon after must still have every retry.
+		failures.append("%s retries already spent once online" % link.get("_retry_count"))
+	link.go_offline()
+	link.queue_free()
+	relay.stop()
+	relay.queue_free()
+	_scenario_completed = true
+	return failures
+func _scenario_relay_link_first_failure_retries_are_bounded_1428() -> Array[String]:
+	var failures: Array[String] = []
+	var fake: TCPServer = _fake_relay_1428()
+	var link: Node = _link_1428([0.1, 0.1, 0.1])
+	var told: Array = [] # [state, retrying] at each signal
+	link.link_state_changed.connect(func(st: String) -> void:
+		told.append([st, link.has_method("retrying") and link.call("retrying")]))
+	link.go_online("ws://127.0.0.1:%d" % fake.get_local_port())
+	var held: Array = []
+	await _fake_run_1428(fake, "hang_up", held, 2500)
+	if held.size() != 4:
+		failures.append("%d connection attempts, wanted 4 (the first and 3 retries)" % held.size())
+	if link.link_state() != "error":
+		failures.append("link '%s' after the retries ran out, wanted error" % link.link_state())
+	if told.is_empty() or told.back() != ["error", false]:
+		failures.append("listeners were last told %s, wanted the error with no retry left" % [told])
+	link.go_offline()
+	link.queue_free()
+	fake.stop()
+	_scenario_completed = true
+	return failures
+func _scenario_relay_link_accepted_but_silent_is_a_failure_1428() -> Array[String]:
+	var failures: Array[String] = []
+	for mode: String in ["ws_silent", "tcp_silent"]:
+		var fake: TCPServer = _fake_relay_1428()
+		var link: Node = _link_1428([0.1])
+		link.set("connect_timeout_sec", 0.6)
+		link.go_online("ws://127.0.0.1:%d" % fake.get_local_port())
+		var held: Array = []
+		await _fake_run_1428(fake, mode, held, 2500)
+		if held.size() != 2:
+			failures.append("%s: %d attempts, wanted 2 (the first and 1 retry)" % [mode, held.size()])
+		if link.link_state() != "error":
+			failures.append("%s: link '%s', wanted error" % [mode, link.link_state()])
+		if link.has_method("retrying") and link.call("retrying"):
+			failures.append("%s: the retry itself was never timed out" % mode)
+		link.go_offline()
+		link.queue_free()
+		fake.stop()
+	_scenario_completed = true
+	return failures
+## Every way of leaving while a retry is pending or in flight: nothing dials again.
+func _scenario_online_off_or_left_during_retry_stays_offline_1428() -> Array[String]:
+	var failures: Array[String] = []
+	var fake: TCPServer = _fake_relay_1428()
+	var old_setting: Variant = _relay_setting_239(fake.get_local_port())
+	var rig: Dictionary = await _label_rig_239(2)
+	var server: Node = rig["server"]
+	var leaves: Dictionary = {
+		"online off": func() -> void: server.apply_host_command("online", false),
+		"leaving": func() -> void: server.go_offline(),
+		"back to Couch": func() -> void: server.set_match_kind("local"),
+		"internet join off": func() -> void: server.close_internet_join(),
+	}
+	for way: String in leaves:
+		for mode: String in ["hang_up", "ws_silent"]:
+			if way == "internet join off":
+				server.set_match_kind("local")
+				server.open_internet_join()
+			elif way == "back to Couch":
+				server.set_match_kind("online")
+			else:
+				server.apply_host_command("online", true)
+			server.relay_link.set("retry_backoff_sec", [0.2, 0.2, 0.2, 0.2, 0.2, 0.2] as Array[float])
+			server.relay_link.set("connect_timeout_sec", 0.4)
+			var held: Array = []
+			# "hang_up" leaves with a retry pending; "ws_silent" with one in flight.
+			var until: int = Time.get_ticks_msec() + 4000
+			while held.size() < 2 and Time.get_ticks_msec() < until:
+				await _fake_run_1428(fake, mode, held, 20)
+			if held.size() < 2:
+				failures.append("%s/%s: no retry was ever made" % [way, mode])
+			leaves[way].call()
+			await _fake_run_1428(fake, mode, held, 50) # whatever was already dialled
+			var before: int = held.size()
+			await _fake_run_1428(fake, mode, held, 900)
+			if held.size() != before:
+				failures.append("%s/%s: dialled %d more times after leaving" % [way, mode, held.size() - before])
+			if server.relay_state() != "offline":
+				failures.append("%s/%s: link '%s', wanted offline" % [way, mode, server.relay_state()])
+			server.go_offline()
+			if server.online_requested():
+				server.apply_host_command("online", false)
+	ProjectSettings.set_setting("pickfight/relay_url", old_setting)
+	fake.stop()
+	await _teardown(rig["stage"])
+	_scenario_completed = true
+	return failures
+func _scenario_online_says_connecting_while_retrying_and_new_try_is_at_once_1428() -> Array[String]:
+	var failures: Array[String] = []
+	var fake: TCPServer = _fake_relay_1428()
+	var old_setting: Variant = _relay_setting_239(fake.get_local_port())
+	var rig: Dictionary = await _label_rig_239(2)
+	var server: Node = rig["server"]
+	server.apply_host_command("online", true)
+	server.relay_link.set("retry_backoff_sec", [30.0] as Array[float])
+	var held: Array = []
+	await _fake_run_1428(fake, "hang_up", held, 700)
+	if server.online_status() != "connecting":
+		failures.append("status '%s' with a retry pending, wanted connecting" % server.online_status())
+	# Asking again does not wait out the 30 s backoff.
+	server.apply_host_command("online", true)
+	await _fake_run_1428(fake, "hang_up", held, 700)
+	if held.size() != 2:
+		failures.append("%d attempts after asking again, wanted 2 at once" % held.size())
+	server.apply_host_command("online", false)
+	server.relay_link.set("retry_backoff_sec", [0.1] as Array[float])
+	server.apply_host_command("online", true)
+	await _fake_run_1428(fake, "hang_up", held, 1000)
+	if server.online_status() != "unreachable":
+		failures.append("status '%s' with no retry left, wanted unreachable" % server.online_status())
+	server.go_offline()
+	ProjectSettings.set_setting("pickfight/relay_url", old_setting)
+	fake.stop()
+	await _teardown(rig["stage"])
+	_scenario_completed = true
+	return failures
+## Godot leaves an address that never answers only when its TCP connect times out,
+## so both the host's and the joiner's limit must outlast that with time to spare,
+## or a network that drops IPv6 never reaches the relay over IPv4.
+func _scenario_relay_tcp_timeout_leaves_time_for_a_second_address_1428() -> Array[String]:
+	var failures: Array[String] = []
+	var tcp_sec: float = float(ProjectSettings.get_setting("network/limits/tcp/connect_timeout_seconds"))
+	var link: Node = RelayLinkScript1428.new()
+	var limits: Dictionary = {
+		"host": link.connect_timeout_sec,
+		"joiner": load("res://scripts/RemoteClient.gd").JOIN_TIMEOUT_MSEC / 1000.0,
+	}
+	link.free()
+	for who: String in limits:
+		if limits[who] < tcp_sec + 3.0:
+			failures.append("%s gives up after %.0f s, one silent address takes %.0f s: no time for the next" % [who, limits[who], tcp_sec])
 	_scenario_completed = true
 	return failures
