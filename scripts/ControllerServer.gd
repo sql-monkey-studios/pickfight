@@ -2688,7 +2688,7 @@ func _link_status(wanted: bool) -> String:
 			return "online"
 		"connecting", "reconnecting":
 			return "connecting"
-	return "unreachable"
+	return "connecting" if relay_link.retrying() else "unreachable" # #1428
 
 ## The fallback room's code, or "" until the relay has given one.
 func internet_join_room() -> String:

@@ -71,11 +71,11 @@ The dates in bold are the ones Valve enforces. The playtest (Feb 2027) runs firs
 ### 2. Store page
 | # | Item | Who | Blocked on | Status |
 |---|---|---|---|---|
-| 2.1 | Short description, long description, tags, feature list. Draft from `docs/FEATURES.md` | agent drafts, owner approves | name | partial (draft in `docs/launch/store-page.md`, needs owner approval, #712) |
+| 2.1 | Short description, long description, tags, feature list. Draft from `docs/FEATURES.md` | agent drafts, owner approves | name | done (text in `docs/launch/store-page.md` approved Dec 23, #1317; still to be entered in Steamworks, with 2.7) |
 | 2.2 | Capsule and library art (sizes below, all **verify**) | owner or commissioned artist; agent can lay out from `docs/art/` | art budget (#685) | partial (logo and six capsule exports in `art/logo/capsules/`; page background and client/community icons made in-house in `art/store/`, #1318; the Steamworks upload is still the owner's) |
 | 2.3 | At least 5 screenshots, 1920x1080 (**verify** minimum). Capture with the existing screenshot tools (`tools/`) and playtest footage | agent | none | done (9 shots in `docs/launch/screenshots/`, regenerate with `tools/capture_store_screenshots.gd`, #723) |
 | 2.4 | Trailer: cut from playtest footage; the game has an F9 instant replay that saves ~10 s PNG sequences to `user://clips/` (#329, ADR-0020, 256x144, too small for a trailer). Record the trailer with a screen recorder (OBS) at 1080p or higher during playtests instead; use F9 clips only as a reference for moments worth re-capturing | owner (edits) | none | todo (owner edits it from Claude's shot list, `docs/launch/trailer-shot-list.md`, #728; Next Fest trailer due May 3 2027) |
-| 2.5 | System requirements, supported languages (English plus 8, #688), controller support flag (partial/full, see section 6) | agent | 6.x | partial (draft in `docs/launch/store-page.md`, needs owner approval, #712) |
+| 2.5 | System requirements, supported languages (English plus 8, #688), controller support flag (partial/full, see section 6) | agent | 6.x | done (in `docs/launch/store-page.md`, approved Dec 23, #1317; still to be entered in Steamworks, with 2.7; system requirements are estimates, still to be checked on a weak PC before publishing) |
 | 2.6 | Legal links: privacy policy URL (the game talks to our relay and files feedback issues, so say so), support contact | owner | none | partial (text in `docs/launch/privacy-policy.md` approved Dec 23, #1389; still to publish at a URL and date it) |
 | 2.7 | Submit store page for Valve review, then set "Coming soon" public | owner | 2.1-2.6, 1.3 | todo |
 
@@ -182,7 +182,7 @@ Existing online work this builds on: relay with room codes (#238, ADR-0019), hos
 | 7.5 | Deck Verified submission | owner | 7.2, 7.3, store page live | todo |
 
 ### 8. Localization
-All in-game text is translatable (#367) and ships in English plus the 8 languages in the decisions table (#688). The translations are machine-made and not yet proofread: volunteer proofreaders get credited in-game, and every language in the `CREDITS.md` Translations table is still open. Store page text in all 8 languages is drafted in `docs/launch/store-page-l10n.md` (#740), needing owner approval and proofreading. AI disclosure on Steam: the AI-assisted translations only (owner, `docs/launch/owner-decisions.md`). Status: partial.
+All in-game text is translatable (#367) and ships in English plus the 8 languages in the decisions table (#688). The translations are machine-made and not yet proofread: volunteer proofreaders get credited in-game, and every language in the `CREDITS.md` Translations table is still open. Store page text in all 8 languages is in `docs/launch/store-page-l10n.md` (#740), translated from the English approved Dec 23 (#1317); it still needs volunteer proofreading. AI disclosure on Steam: the AI-assisted translations only (owner, `docs/launch/owner-decisions.md`). Status: partial.
 
 ### 9. Release gates (owner)
 | # | Item | Who | Status |

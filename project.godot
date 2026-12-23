@@ -58,6 +58,12 @@ theme/custom="res://art/ui/pickfight_theme.tres"
 
 locale/translations=PackedStringArray("res://translations/strings.en.translation", "res://translations/strings.de.translation", "res://translations/strings.fr.translation", "res://translations/strings.es.translation", "res://translations/strings.pt_BR.translation", "res://translations/strings.zh_CN.translation", "res://translations/strings.ja.translation", "res://translations/strings.ko.translation", "res://translations/strings.ru.translation")
 
+[network]
+
+; Godot tries a host's addresses one at a time and leaves a silent one only at this limit (30 by
+; default). It must leave time for a second address inside RelayLink's 15 s and RemoteClient's 8 s (#1428).
+limits/tcp/connect_timeout_seconds=4
+
 [physics]
 
 common/physics_interpolation=true
