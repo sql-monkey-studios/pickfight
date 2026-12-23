@@ -3,7 +3,7 @@
 **DRAFT — needs owner approval.** Not legal advice; have it read before it goes on the store page. Facts come from `docs/FEATURES.md`, `docs/steam-readiness.md` (telemetry paragraph), `docs/crash-reporting.md`, the in-game notice text and the sender scripts. Re-check each statement against the code before publishing.
 
 Effective date: [effective date]
-Contact: [contact email]
+Contact: tommy@sqlmonkeystudios.com
 
 PickFight is made by SQL Monkey Studios. We want to know as little about you as we can. This page says what the game sends, what it keeps on your device, and how to turn things off.
 
@@ -55,10 +55,6 @@ Steam's own privacy policy applies to what Steam does with this. We do not send 
 
 "user://" is the game's own folder in your operating system's application data. Delete it to remove all of this.
 
-## Children
-
-PickFight is not aimed at children under 13 and we do not knowingly collect data from them. The game collects no personal data beyond what you choose to type in the feedback box and your player name.
-
 ## How to opt out
 
 | What | How |
@@ -72,4 +68,4 @@ PickFight is not aimed at children under 13 and we do not knowingly collect data
 
 ## Changes and contact
 
-If we change what the game sends, we will update this page and the in-game notice. Questions or deletion requests: [contact email].
+If we change what the game sends, we will update this page and the in-game notice. Questions or deletion requests: tommy@sqlmonkeystudios.com.
