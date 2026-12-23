@@ -839,6 +839,8 @@ const SCENARIO_NAMES: PackedStringArray = [
 	"remote_loaded_weapon_art_976",
 	"remote_client_removed_body_is_gone_after_one_snapshot",
 	"hud_top_gap_reclaimed_kill_feed_and_score_line",
+	"hud_score_line_names_players_1397",
+	"hud_score_line_names_reach_online_joiner_1397",
 	"bot_stays_on_stage_over_jittered_starts",
 	"match_kind_online_refuses_phone_and_shows_no_qr",
 	"match_kind_couch_refuses_remote_seat",
@@ -3536,6 +3538,10 @@ func _run_scenario(name: String) -> Array[String]:
 			return await _scenario_remote_effects_edge_arrows_976()
 		"remote_client_host_hud_mirror_976":
 			return await _scenario_remote_client_host_hud_mirror_976()
+		"hud_score_line_names_players_1397":
+			return await _scenario_hud_score_line_names_players_1397()
+		"hud_score_line_names_reach_online_joiner_1397":
+			return await _scenario_hud_score_line_names_reach_online_joiner_1397()
 		"remote_client_mode_huds_976":
 			return await _scenario_remote_client_mode_huds_976()
 		"remote_client_victory_awards_976":
@@ -40804,6 +40810,90 @@ func _scenario_hud_top_gap_reclaimed_kill_feed_and_score_line() -> Array[String]
 			failures.append("%s: feed %s or score line %s is off-screen" % [size, feed_rect, score_rect])
 	get_root().size = was_size
 	await _teardown(main)
+	return failures
+## Issue #1397: the top-left score line names each player, over a real Couch
+## room of eight phones: a nickname as typed, P<n> for a phone that sent none,
+## a long one cut with an ellipsis, and the whole list still in the top left.
+func _scenario_hud_score_line_names_players_1397() -> Array[String]:
+	var failures: Array[String] = []
+	var built: Dictionary = _new_bot_main()
+	var main: Node = built["main"]
+	var rm: Node = built["rm"]
+	get_root().add_child(main)
+	await _await_ticks(5)
+	_phone_ws_port = (built["server"] as Node).ws_port
+	var phones: Array[WebSocketPeer] = await _join_phones(8, "hud-names-1397", failures)
+	for i in phones.size():
+		var nickname: String = "Alice" if i == 0 else ("" if i == 1 else "WWWWWWWWWWWW")
+		if not nickname.is_empty():
+			phones[i].send_text(JSON.stringify({"t": "name", "v": nickname}))
+	await _poll_phones(phones, 5)
+	for phone: WebSocketPeer in phones:
+		phone.send_text(JSON.stringify({"t": "ready", "v": true}))
+	var deadline: int = Time.get_ticks_msec() + ROUND_LOOP_TIMEOUT_MSEC * 2
+	while Time.get_ticks_msec() < deadline and int(rm.get("_state")) != 1:
+		await _poll_phones(phones, 1)
+	if int(rm.get("_state")) != 1:
+		failures.append("eight ready phones never started a round (phase '%s')" % rm.lobby_phase())
+	await _poll_phones(phones, 3)
+	var score: Label = main.get_node("UI/ScoreLabel") as Label
+	var line: String = score.text.replace("\n", "  ")
+	var want: String = "Alice: 0  P2: 0" + "  WWWWWWWWW…: 0".repeat(6)
+	var rect: Rect2 = score.get_global_rect()
+	print("      score line '%s', rect %s" % [score.text.replace("\n", " / "), rect])
+	if line != want:
+		failures.append("the score line reads '%s', expected '%s'" % [line, want])
+	if rect.position.x > 20.0 or rect.end.x > 640.0 or rect.end.y > 300.0:
+		failures.append("eight long names spread the score line out of the top left: %s" % rect)
+	# A name that arrives after its seat was claimed (a late joiner, a rename)
+	# shows without waiting for a score to change.
+	phones[1].send_text(JSON.stringify({"t": "name", "v": "Bea"}))
+	await _poll_phones(phones, 5)
+	if not score.text.replace("\n", "  ").begins_with("Alice: 0  Bea: 0  "):
+		failures.append("a name sent mid-round never reached the score line: '%s'" % score.text)
+	await _close_phones(phones)
+	await _teardown(main)
+	return failures
+## Issue #1397: an Online room's score line names the host and every joiner, and
+## the joiner's copy of the HUD reads the same.
+func _scenario_hud_score_line_names_reach_online_joiner_1397() -> Array[String]:
+	var failures: Array[String] = []
+	var rig: Dictionary = await _rc_rig_241(0, failures)
+	if rig.is_empty():
+		return failures
+	var server: Node = rig["server"]
+	var rm: Node = rig["rm"]
+	# Picking Online in the lobby is what seats the host PC.
+	var old_relay: Variant = _relay_setting_239(_relay_port_next)
+	server.apply_host_command("kind", "online")
+	server.set_host_pc_name("Hosty")
+	if not await _wait_for_239(func() -> bool: return server.is_online() and not server.online_room_code().is_empty()):
+		failures.append("Online never went online (%s)" % server.online_status())
+	rig["code"] = server.online_room_code()
+	var alice: Node = await _rc_client_241(rig)
+	var long_name: Node = await _rc_client_241(rig)
+	if not await _rc_joined_241(rig, alice, failures, "Alice") or not await _rc_joined_241(rig, long_name, failures, "Maximilianus"):
+		ProjectSettings.set_setting("pickfight/relay_url", old_relay)
+		await _rc_close_241(rig)
+		return failures
+	alice._ready_button.button_pressed = true
+	long_name._ready_button.button_pressed = true
+	server.set_slot_ready(server.host_pc_slot(), true)
+	if not await _wait_for_239(func() -> bool: return int(rm.get("_state")) == 1, 20000):
+		failures.append("the round never started (state %d)" % int(rm.get("_state")))
+		ProjectSettings.set_setting("pickfight/relay_url", old_relay)
+		await _rc_close_241(rig)
+		return failures
+	var score: Label = rig["main"].get_node("UI/ScoreLabel") as Label
+	var line: String = score.text.replace("\n", "  ")
+	if line != "Hosty: 0  Alice: 0  Maximilia…: 0":
+		failures.append("the host's score line reads '%s', expected 'Hosty: 0  Alice: 0  Maximilia…: 0'" % line)
+	var mine: Label = alice.host_hud().get_node("ScoreLabel") as Label
+	if not await _wait_for_239(func() -> bool: return alice.host_hud().visible and mine.visible and mine.text == score.text and mine.text.contains("Alice: 0"), 4000):
+		failures.append("the joiner's score line reads '%s', host '%s'" % [mine.text, score.text])
+	print("      host '%s', joiner '%s'" % [score.text.replace("\n", " / "), mine.text.replace("\n", " / ")])
+	ProjectSettings.set_setting("pickfight/relay_url", old_relay)
+	await _rc_close_241(rig)
 	return failures
 # --- Couch or Online, never mixed (#435, ADR-0021) ------------------------------
 const LobbyScreenScript435 := preload("res://scripts/LobbyScreen.gd")
