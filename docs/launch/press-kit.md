@@ -23,7 +23,7 @@
 
 ## One-line hook
 
-Eight players, one screen, no controllers: scan a QR code and fight with your phone.
+Fight your friends online, or in one room with your phones as controllers.
 
 ## Short description
 
@@ -37,9 +37,9 @@ You drag your weapon with your thumb, mouse or stick, and that weapon is your ar
 
 ## Features
 
-- Up to 8 players on one screen, joined by QR code from any phone browser. No app, no controllers.
+- Up to 8 players, online on their own computers or in one room with phones joined by QR code.
 - Your weapon is your arm. Drag to swing, climb and fling yourself around.
-- 43 rotating stages with lava, spikes, saws, moving platforms, bounce pads and wind.
+- 47 rotating stages with lava, spikes, saws, moving platforms, bounce pads and wind.
 - 13 weapons in rotation. Everyone starts with the pickaxe, and the rest drop on the stage as pickups: staff, sword, dagger, axe, shield, umbrella, boomstick, grappling hook, flail, boomerang, fishing rod, magnet.
 - 6 game modes: Classic, King of the Hill, Sudden Death, Stock, Soccer and Capture the Flag, with Free-for-all or Red vs Blue teams.
 - Round modifiers now and then, such as low gravity, double damage, meteor shower and slippery floors.

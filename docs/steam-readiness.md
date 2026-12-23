@@ -101,7 +101,7 @@ Art in the repo today: the logo (`art/logo/logo.svg`, and `art/logo/logo_1024.pn
 ### 3. Ratings and compliance
 | # | Item | Who | Blocked on | Status |
 |---|---|---|---|---|
-| 3.1 | Steam content survey (mature content questionnaire) and the IARC-based age rating questionnaire for the store (**verify** current form names). Cartoon violence only (ragdoll-ish melee, no blood, no gambling, no in-app purchases, no user-generated content shared beyond the feedback text box) | owner (agent supplies answers) | 1.1 | done (answers in `docs/launch/content-survey.md` approved Dec 23, #1390; entered in Steamworks with 2.7) |
+| 3.1 | Steam content survey (mature content questionnaire) and the IARC-based age rating questionnaire for the store (**verify** current form names). Cartoon violence only (ragdoll-ish melee, no blood, no gambling, no in-app purchases, no user-generated content shared beyond the feedback text box) | owner (agent supplies answers) | 1.1 | done (answers in `docs/launch/content-survey.md` approved Dec 23, #1390; still to be entered in Steamworks, with 2.7) |
 | 3.2 | Declare the online features and data the game sends (relay, feedback button #262, opt-out crash reports #681) in the privacy policy | owner | 2.6 | done (in `docs/launch/privacy-policy.md`, approved Dec 23, #1389) |
 | 3.3 | Tax/export compliance questions in the app wizard | owner | 1.2 | todo |
 

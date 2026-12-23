@@ -40,7 +40,7 @@ A match is Couch or Online, never mixed. If your Wi-Fi blocks phones from reachi
 
 ## Feature bullets
 
-- Up to 8 players on one screen, joined by QR code from any phone browser: no app, no controllers.
+- Up to 8 players, online on their own computers or in one room with phones joined by QR code.
 - Your weapon is your arm: drag to swing, climb and fling yourself around.
 - 47 stages with lava, spikes, saws, moving platforms, bounce pads and wind.
 - 13 weapons, from the pickaxe everyone starts with to the grappling hook, boomerang, fishing rod and magnet.

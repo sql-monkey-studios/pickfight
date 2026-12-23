@@ -43,6 +43,6 @@ Expected result: an everyone-or-ten-plus style rating (ESRB E10+ and PEGI 7 are 
 
 ## Notes for the owner
 
-- **User text:** the only free text is a player name (shown on screen to the room and in online rooms) and the feedback box. No name filter was found in the code; if you want a name filter, that is a separate ticket.
+- **User text:** the only free text is a player name (shown on screen to the room and in online rooms) and the feedback box. Clearly offensive words in a nickname are shown as asterisks ("Filter player names", on by default, #732).
 - **Age-gated store page:** none needed with these answers.
 - **Photosensitivity:** if the live form has no flashing-light field, add one line in the store page's "About this game" noting the Reduce flashes option.
