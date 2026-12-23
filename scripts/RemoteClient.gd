@@ -138,6 +138,8 @@ var _deadline_msec: int = 0
 var _mouse: RefCounted = HostMouseScript.new()
 var _world: Dictionary = {}
 var _samples: Array[Dictionary] = []
+## The process frame the newest sample was pushed in (issue #1396).
+var _sample_frame: int = -1
 var _stage_id: int = -1
 var _stage: Node = null
 ## Issue #1049: the host's custom stage definitions, checked and normalised
@@ -1083,7 +1085,16 @@ func _push_sample() -> void:
 	for prop: Variant in _world.get("props", []):
 		if prop is Dictionary:
 			sample["props"][int(prop.get("prop_id", 0))] = [int(prop.get("kind", 0)), prop.get("state", [])]
-	_samples.append(sample)
+	# Issue #1396: several snapshots can arrive in one frame (a slow frame here,
+	# or a burst from the network or the relay). They would share one arrival
+	# time, and the blend would then run towards the OLDEST of them, drawing a
+	# stale world that jumps a moment later. Only the newest is kept.
+	var frame: int = Engine.get_process_frames()
+	if frame == _sample_frame and not _samples.is_empty():
+		_samples[_samples.size() - 1] = sample
+	else:
+		_samples.append(sample)
+		_sample_frame = frame
 	while _samples.size() > MAX_SAMPLES:
 		_samples.pop_front()
 

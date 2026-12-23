@@ -533,6 +533,7 @@ const SCENARIO_NAMES: PackedStringArray = [
 	"snapshot_parts_and_props_hostile_976",
 	"online_client_merges_v2_deltas_976",
 	"remote_client_interpolates_100ms_behind",
+	"remote_client_draws_newest_of_burst_1396",
 	"remote_client_esc_menu_resume_and_leave",
 	"remote_client_bad_code_returns_to_join",
 	"remote_client_unreachable_relay_returns_to_join",
@@ -2940,6 +2941,8 @@ func _run_scenario(name: String) -> Array[String]:
 			return await _scenario_snapshot_parts_and_props_hostile_976()
 		"online_client_merges_v2_deltas_976":
 			return await _scenario_online_client_merges_v2_deltas_976()
+		"remote_client_draws_newest_of_burst_1396":
+			return await _scenario_remote_client_draws_newest_of_burst_1396()
 		"remote_client_interpolates_100ms_behind":
 			return await _scenario_remote_client_interpolates_100ms_behind()
 		"remote_client_esc_menu_resume_and_leave":
@@ -32013,6 +32016,33 @@ func _scenario_remote_client_interpolates_100ms_behind() -> Array[String]:
 	if client.player_puppet(0).position != Vector2(900, 0):
 		failures.append("the first full snapshot of a round must snap the puppet, not glide it (x %.1f)" % client.player_puppet(0).position.x)
 	await _rc_close_241(rig)
+	return failures
+## Issue #1396: snapshots that arrive together (a slow frame here, or a burst
+## from the network or the relay) are one moment to the client: 100 ms late, it
+## blends toward the newest of them, not the oldest.
+func _scenario_remote_client_draws_newest_of_burst_1396() -> Array[String]:
+	var failures: Array[String] = []
+	var rig: Dictionary = {"nodes": [], "relay": null}
+	var client: Node = await _rc_client_241(rig, "ws://127.0.0.1:1")
+	client.set_process(false)
+	var base: Dictionary = _rc_world_241(0, 1, Vector2(0, 0))
+	client.apply_snapshot(_rc_codec_241(base))
+	var at_first: int = Time.get_ticks_msec() # after the first one built the stage
+	while Time.get_ticks_msec() < at_first + 200:
+		await process_frame
+	var at_burst: int = Time.get_ticks_msec()
+	var sent: Dictionary = base
+	for step in range(1, 6):
+		var next: Dictionary = _rc_world_241(0, 1, Vector2(20 * step, 0))
+		client.apply_snapshot(_rc_codec_241(SnapshotCaptureScript251.delta(next, sent)))
+		sent = next
+	client._render()
+	var want: float = float(at_burst - RemoteClientScript241.INTERP_MSEC - at_first) / float(at_burst - at_first) * 100.0
+	var got: float = client.player_puppet(0).position.x
+	if absf(got - want) > 8.0:
+		failures.append("after a burst of 5 snapshots the puppet is at x %.1f, expected %.1f (blending toward the newest)" % [got, want])
+	await _rc_close_241(rig)
+	_scenario_completed = true
 	return failures
 func _scenario_remote_client_esc_menu_resume_and_leave() -> Array[String]:
 	var failures: Array[String] = []
