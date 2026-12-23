@@ -56,8 +56,9 @@ var _attempt: int = 0
 const KEEPALIVE_PEER: int = 255
 var keepalive_interval_sec: float = 60.0
 var _next_keepalive_msec: int = 0
-## Retry after a link failure (#519): quiet, bounded, fresh room (the relay has
-## already closed the old one). Seconds before each successive attempt.
+## Retry after a link failure (#519), a first connection included (#1428):
+## quiet, bounded, fresh room (the relay has already closed the old one).
+## Seconds before each successive attempt.
 var retry_backoff_sec: Array[float] = [2.0, 5.0, 10.0, 20.0, 30.0]
 var _was_online: bool = false
 var _retrying: bool = false
@@ -66,6 +67,11 @@ var _retry_count: int = 0
 var retry_reset_sec: float = 120.0
 var _online_since_msec: int = 0
 var _retry_at_msec: int = 0
+## How long one attempt may take to get its room code (#1428). WebSocketPeer has
+## no limit on the TLS or WebSocket handshake, nor on a relay that accepts and
+## then says nothing. A reclaim is bounded by `host_grace_sec` instead.
+var connect_timeout_sec: float = 15.0
+var _attempt_deadline_msec: int = 0
 
 ## Connects to the relay at `url` (ws://host:port); returns an Error code.
 ## Online once the relay answers with the room code.
@@ -74,7 +80,7 @@ func go_online(url: String) -> int:
 	_url = url
 	var err: int = _open_socket()
 	if err != OK:
-		_set_state(STATE_ERROR)
+		_fail()
 		return err
 	_set_state(STATE_CONNECTING)
 	return OK
@@ -87,6 +93,7 @@ func _open_socket() -> int:
 		return err
 	_socket = socket
 	_sent_host = false
+	_attempt_deadline_msec = Time.get_ticks_msec() + int(connect_timeout_sec * 1000.0)
 	return OK
 
 ## Test hook: kills only this host's socket, as a network blip would.
@@ -113,6 +120,10 @@ func room_code() -> String:
 ## "offline", "connecting", "online" or "error" (the STATE_ constants).
 func link_state() -> String:
 	return _state
+
+## Whether a failed link still has a retry to make (its state stays "error").
+func retrying() -> bool:
+	return _retrying
 
 ## The relay peer ids currently in the room.
 func peers() -> Array[int]:
@@ -218,21 +229,31 @@ func _process(_delta: float) -> void:
 			_schedule_attempt()
 		else:
 			_fail()
+	# #1428: no room code in time. A packet still unread may be that answer.
+	if _socket != null and _state != STATE_ONLINE and _state != STATE_RECONNECTING \
+			and Time.get_ticks_msec() > _attempt_deadline_msec \
+			and _socket.get_available_packet_count() == 0:
+		_socket.close()
+		_socket = null
+		_fail()
 
-## The link is down for good (until a retry brings it back): report the error,
-## and when it had been online, retry quietly a bounded number of times.
+## The link is down (until a retry brings it back): report the error and retry
+## quietly a bounded number of times.
 func _fail() -> void:
 	_drop_room()
+	if _was_online and not _retrying \
+			and Time.get_ticks_msec() - _online_since_msec >= int(retry_reset_sec * 1000.0):
+		_retry_count = 0
+	_retrying = true
+	_schedule_retry() # before the signal, so listeners read `retrying()` right
 	_set_state(STATE_ERROR)
-	if _was_online:
-		if not _retrying and Time.get_ticks_msec() - _online_since_msec >= int(retry_reset_sec * 1000.0):
-			_retry_count = 0
-		_retrying = true
-		_schedule_retry()
 
 func _schedule_retry() -> void:
 	if _retry_count >= retry_backoff_sec.size():
 		_retrying = false
+		# Already "error" between retries, so say again: there are none left.
+		if _state == STATE_ERROR:
+			link_state_changed.emit(_state)
 		return
 	_retry_at_msec = Time.get_ticks_msec() + int(retry_backoff_sec[_retry_count] * 1000.0)
 	_retry_count += 1
