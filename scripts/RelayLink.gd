@@ -69,7 +69,9 @@ var _online_since_msec: int = 0
 var _retry_at_msec: int = 0
 ## How long one attempt may take to get its room code (#1428). WebSocketPeer has
 ## no limit on the TLS or WebSocket handshake, nor on a relay that accepts and
-## then says nothing. A reclaim is bounded by `host_grace_sec` instead.
+## then says nothing. A reclaim is bounded by `host_grace_sec` instead. Keep it well
+## above `network/limits/tcp/connect_timeout_seconds` (project.godot): a silent
+## IPv6 address must time out in time for the IPv4 one to be tried.
 var connect_timeout_sec: float = 15.0
 var _attempt_deadline_msec: int = 0
 

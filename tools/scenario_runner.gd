@@ -1499,6 +1499,7 @@ const SCENARIO_NAMES: PackedStringArray = [
 	"relay_link_accepted_but_silent_is_a_failure_1428",
 	"online_off_or_left_during_retry_stays_offline_1428",
 	"online_says_connecting_while_retrying_and_new_try_is_at_once_1428",
+	"relay_tcp_timeout_leaves_time_for_a_second_address_1428",
 ]
 const ANGLE_TOLERANCE: float = 0.01
 const ROTATION_TOLERANCE: float = 0.001
@@ -4925,6 +4926,8 @@ func _run_scenario(name: String) -> Array[String]:
 			return await _scenario_online_off_or_left_during_retry_stays_offline_1428()
 		"online_says_connecting_while_retrying_and_new_try_is_at_once_1428":
 			return await _scenario_online_says_connecting_while_retrying_and_new_try_is_at_once_1428()
+		"relay_tcp_timeout_leaves_time_for_a_second_address_1428":
+			return _scenario_relay_tcp_timeout_leaves_time_for_a_second_address_1428()
 		_:
 			return ["unknown scenario '%s'" % name]
 ## AC-1: for a spread of input vectors, the weapon's world angle equals the
@@ -66935,6 +66938,7 @@ func _firewall_fake_1268(firewall: RefCounted, fake: Dictionary) -> void:
 			rules.append({"action": "Allow", "profile": "Any", "protocol": "TCP"})
 		return JSON.stringify(_firewall_report_1268("Public", rules, "True", ["203.0.113.7"]))
 	firewall.fix_runner = func(_script: String) -> int:
+		OS.delay_msec(50) # the press polls at once: an instant answer could skip "fixing" (#1428's CI)
 		fake["fixes"] = int(fake.get("fixes", 0)) + 1
 		if int(fake["fix_exit"]) == 0:
 			fake["blocked"] = false
@@ -73188,5 +73192,22 @@ func _scenario_online_says_connecting_while_retrying_and_new_try_is_at_once_1428
 	ProjectSettings.set_setting("pickfight/relay_url", old_setting)
 	fake.stop()
 	await _teardown(rig["stage"])
+	_scenario_completed = true
+	return failures
+## Godot leaves an address that never answers only when its TCP connect times out,
+## so both the host's and the joiner's limit must outlast that with time to spare,
+## or a network that drops IPv6 never reaches the relay over IPv4.
+func _scenario_relay_tcp_timeout_leaves_time_for_a_second_address_1428() -> Array[String]:
+	var failures: Array[String] = []
+	var tcp_sec: float = float(ProjectSettings.get_setting("network/limits/tcp/connect_timeout_seconds"))
+	var link: Node = RelayLinkScript1428.new()
+	var limits: Dictionary = {
+		"host": link.connect_timeout_sec,
+		"joiner": load("res://scripts/RemoteClient.gd").JOIN_TIMEOUT_MSEC / 1000.0,
+	}
+	link.free()
+	for who: String in limits:
+		if limits[who] < tcp_sec + 3.0:
+			failures.append("%s gives up after %.0f s, one silent address takes %.0f s: no time for the next" % [who, limits[who], tcp_sec])
 	_scenario_completed = true
 	return failures
