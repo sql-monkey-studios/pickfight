@@ -33,7 +33,7 @@ signal peer_left(peer: int)
 ## A remote client sent an envelope: `kind` and its `payload` bytes.
 signal frame_received(peer: int, kind: int, payload: PackedByteArray)
 ## The relay answered the host's {"t":"echo","n":N} (issue #1195, the host leg).
-signal echo_received(n: int)
+signal echo_received(n: int, stall_msec: int)
 
 var _socket: WebSocketPeer = null
 var _state: String = STATE_OFFLINE
@@ -152,8 +152,9 @@ func send_text_to(peer: int, text: String) -> void:
 ## #1270: set by a parent that calls `pump_inbound` at the start of its own frame
 ## (ControllerServer). Then this node's _process only polls (which sends what
 ## the parent queued this frame) and leaves every incoming packet to the pump,
-## so relayed input is read at one point per frame, not at two: two drain points
-## handed a steady stream over two packets at a time.
+## so relayed input is read only where the server asks: on its physics tick,
+## ahead of the fighters (#1396), and again in its _process for what came since.
+## This node never reads a packet behind the server's back.
 var external_pump: bool = false
 
 ## #1270: polls the socket and hands every frame already waiting to the server,
@@ -296,7 +297,9 @@ func _handle_control(text: String) -> void:
 		"echo":
 			var n: Variant = msg.get("n")
 			if n is float or n is int:
-				echo_received.emit(int(n))
+				# #1396: the relay's own longest pause; -1 from an older relay.
+				var stall: Variant = msg.get("stall")
+				echo_received.emit(int(n), int(stall) if (stall is float or stall is int) and stall >= 0 else -1)
 
 func _handle_frame(pkt: PackedByteArray) -> void:
 	if pkt.size() < 2:

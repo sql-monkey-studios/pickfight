@@ -492,6 +492,13 @@ class RemoteSeat extends RefCounted:
 	var rtt_samples: PackedInt32Array = PackedInt32Array()
 	var felt_msec: int = -1
 	var share: bool = false
+	## Issue #1396: the client's frame rate and the longest wait between two
+	## snapshots it saw, from its last pong (-1 unknown), and the worst wait
+	## since the last "lag:" log line.
+	var fps: int = -1
+	var gap_msec: int = -1
+	var gap_max_msec: int = -1
+	var pong_msec: int = -1 # when its last pong arrived; -1 before one
 	var _last_was_text: bool = false
 
 	func push(kind: int, payload: PackedByteArray) -> void:
@@ -648,6 +655,8 @@ func _ready() -> void:
 	_log_input = OS.get_cmdline_user_args().has("--log-input")
 	# The host phone's Resume has to reach a paused game (issue #149).
 	process_mode = Node.PROCESS_MODE_ALWAYS
+	# #1396: relayed input is applied before the fighters' physics runs.
+	process_physics_priority = -1
 
 	for path in player_paths:
 		_players.append(get_node_or_null(path))
@@ -762,6 +771,7 @@ func _process(delta: float) -> void:
 	_process_remote()
 	_ping_remote_seats()
 	_relay_echo_tick()
+	_lag_log_tick()
 	_weak_link_tick()
 	_check_host_pc_seat()
 	_lapse_remote_holds()
@@ -933,10 +943,32 @@ func _apply_smoothed_input(delta: float) -> void:
 	for slot in _slot_peers.size():
 		if (_slot_peers[slot] == null and _slot_virtual[slot] == 0) or _players[slot] == null:
 			continue
-		_reset_release_on_respawn(slot)
-		_reset_release_on_unlock(slot)
-		_players[slot].set_input_vector(_respawn_gated_input(slot, _smoothers[slot].step(delta)))
-		_players[slot].set_input_released(slot_released(slot))
+		if _slot_peers[slot] is RemoteSeat:
+			continue # _play_remote_input already did, before this frame's physics
+		_apply_slot_input(slot, delta)
+
+func _apply_slot_input(slot: int, delta: float) -> void:
+	_reset_release_on_respawn(slot)
+	_reset_release_on_unlock(slot)
+	_players[slot].set_input_vector(_respawn_gated_input(slot, _smoothers[slot].step(delta)))
+	_players[slot].set_input_released(slot_released(slot))
+
+## Issue #1396: relayed input is read and applied on the physics tick, ahead of
+## the fighters, so the snapshot of the frame it arrived in already shows it.
+## Applied in _process (after physics) it cost one host frame: 17 ms at 60 fps,
+## 100 ms on a host at 10. `_process` still drains what arrives in between.
+func _play_remote_input(delta: float) -> void:
+	if relay_link == null or _remote_seats.is_empty():
+		return
+	relay_link.pump_inbound()
+	for slot in _slot_peers.size():
+		var seat: Variant = _slot_peers[slot]
+		if not seat is RemoteSeat:
+			continue
+		if seat.open:
+			_drain(slot, seat)
+		if _slot_peers[slot] == seat and _players[slot] != null:
+			_apply_slot_input(slot, delta)
 
 ## Weapon diagnostics run on the physics tick because that is the rate the weapon is
 ## actually integrated at, which makes "held steady for N frames" meaningful.
@@ -945,6 +977,7 @@ func _apply_smoothed_input(delta: float) -> void:
 ## has settled back to rest -- otherwise the easing that follows a disconnect
 ## would happen entirely off the record.
 func _physics_process(delta: float) -> void:
+	_play_remote_input(delta)
 	_push_pad_sticks()
 	_step_pad_pickers(delta)
 	# Diagnostics only: `_log_weapon` does nothing with logging off.
@@ -3471,6 +3504,7 @@ func _on_pong(slot: int, msg: Dictionary) -> void:
 		return
 	seat.rtt_msec = maxi(0, Time.get_ticks_msec() - int(seat.ping_sent[int(msg["n"])]))
 	seat.ping_sent.erase(int(msg["n"])) # a replayed pong adds no second sample
+	seat.pong_msec = Time.get_ticks_msec()
 	# #1195: keep the round trip for the match statistics; read the client's
 	# felt delay and sharing flag, never trusting either (a hostile or older
 	# client's value becomes -1 / false, so it can never break the record).
@@ -3480,6 +3514,9 @@ func _on_pong(slot: int, msg: Dictionary) -> void:
 	var felt: Variant = msg.get("felt")
 	seat.felt_msec = int(felt) if _is_number(felt) and float(felt) >= -1.0 and float(felt) <= MatchStatsScript.PING_MAX_MSEC else -1
 	seat.share = msg.get("share") is bool and bool(msg["share"])
+	seat.fps = _pong_count(msg.get("fps"))
+	seat.gap_msec = _pong_count(msg.get("gap"))
+	seat.gap_max_msec = maxi(seat.gap_max_msec, seat.gap_msec)
 
 # --- Weak-connection chip (issue #777) ---------------------------------------
 #
@@ -3624,6 +3661,16 @@ const PING_SAMPLES_MAX: int = 4096
 ## RoundManager; relay/Relay.gd keeps its own equal STATS_MAX_PING_MSEC).
 ## The last host-to-relay round trip in ms; -1 until the relay answers an echo.
 var relay_rtt_msec: int = -1
+## Issue #1396: the relay's longest pause between two of its own loops, as its
+## last echo reported it (-1 unknown).
+var relay_stall_msec: int = -1
+## Issue #1396: a "lag:" line in the host's log this often during an Online
+## match, splitting the delay into host, relay and network.
+var lag_log_interval_msec: int = 5000
+var _lag_log_last_msec: int = 0
+var _lag_log_frame_msec: int = 0
+var _lag_frame_max_msec: int = 0
+var _lag_stall_max_msec: int = -1
 var relay_echo_interval_msec: int = 1000
 var _relay_echo_n: int = 0
 var _relay_echo_sent_msec: int = 0
@@ -3637,6 +3684,7 @@ const RELAY_ECHO_STALE_INTERVALS: int = 5
 
 func _forget_relay_leg() -> void:
 	relay_rtt_msec = -1
+	relay_stall_msec = -1
 	_relay_echo_sent.clear()
 
 func _relay_echo_tick() -> void:
@@ -3646,6 +3694,7 @@ func _relay_echo_tick() -> void:
 		return
 	if relay_rtt_msec >= 0 and now - _relay_echo_answered_msec > RELAY_ECHO_STALE_INTERVALS * relay_echo_interval_msec:
 		relay_rtt_msec = -1
+		relay_stall_msec = -1
 	if _relay_echo_n != 0 and now - _relay_echo_sent_msec < relay_echo_interval_msec:
 		return
 	_relay_echo_n += 1
@@ -3654,9 +3703,11 @@ func _relay_echo_tick() -> void:
 	_relay_echo_sent.erase(_relay_echo_n - 10)
 	relay_link.send_control(JSON.stringify({"t": "echo", "n": _relay_echo_n}))
 
-func _on_relay_echo(n: int) -> void:
+func _on_relay_echo(n: int, stall_msec: int) -> void:
 	if not _relay_echo_sent.has(n):
 		return
+	relay_stall_msec = clampi(stall_msec, -1, MatchStatsScript.PING_MAX_MSEC)
+	_lag_stall_max_msec = maxi(_lag_stall_max_msec, relay_stall_msec)
 	relay_rtt_msec = clampi(Time.get_ticks_msec() - int(_relay_echo_sent[n]), 0, MatchStatsScript.PING_MAX_MSEC)
 	_relay_echo_sent.erase(n)
 	_relay_echo_answered_msec = Time.get_ticks_msec()
@@ -3715,6 +3766,57 @@ func reset_ping_stats() -> void:
 		seat.rtt_samples = PackedInt32Array()
 		seat.felt_msec = -1 # the readout must not show the last match's felt delay
 		seat.share = false
+		seat.fps = -1
+		seat.gap_msec = -1
+		seat.gap_max_msec = -1
+
+## A pong's optional number from an untrusted client: -1 when missing or junk.
+static func _pong_count(v: Variant) -> int:
+	return int(v) if _is_number(v) and float(v) >= 0.0 and float(v) <= MatchStatsScript.PING_MAX_MSEC else -1
+
+## Issue #1396: the remote PC seat in `slot`: its frame rate and the longest
+## wait between two snapshots it saw, {"fps","gap"}, -1 where unknown.
+func slot_client_lag(slot: int) -> Dictionary:
+	if not slot_is_online_pc(slot):
+		return {"fps": -1, "gap": -1}
+	return {"fps": _slot_peers[slot].fps, "gap": _slot_peers[slot].gap_msec}
+
+## Issue #1396: the host's own frame rate.
+func host_fps() -> int:
+	return int(Engine.get_frames_per_second())
+
+## Issue #1396: one log line splitting the delay of every remote PC seat into
+## host, relay and network, the worst waits since the last one; "" with none.
+func lag_log_line() -> String:
+	var seats: PackedStringArray = []
+	for slot in _slot_peers.size():
+		if not slot_is_online_pc(slot):
+			continue
+		var seat: RemoteSeat = _slot_peers[slot]
+		# `quiet` is the time since its last pong: a freeze in progress shows
+		# here while the other numbers are still the ones from before it.
+		var quiet: int = -1 if seat.pong_msec < 0 else Time.get_ticks_msec() - seat.pong_msec
+		seats.append("slot %d ping=%d felt=%d fps=%d snapshot_gap=%d quiet=%d" % [slot, seat.rtt_msec, seat.felt_msec, seat.fps, seat.gap_max_msec, quiet])
+		seat.gap_max_msec = -1
+	var line: String = ""
+	if not seats.is_empty():
+		line = "lag: host_fps=%d host_frame_max=%d host_leg=%d relay_stall=%d | %s" % [
+			host_fps(), _lag_frame_max_msec, relay_rtt_msec, _lag_stall_max_msec, " | ".join(seats)]
+	_lag_frame_max_msec = 0
+	_lag_stall_max_msec = -1
+	return line
+
+func _lag_log_tick() -> void:
+	var now: int = Time.get_ticks_msec()
+	if _lag_log_frame_msec > 0:
+		_lag_frame_max_msec = maxi(_lag_frame_max_msec, now - _lag_log_frame_msec)
+	_lag_log_frame_msec = now
+	if now - _lag_log_last_msec < lag_log_interval_msec:
+		return
+	_lag_log_last_msec = now
+	var line: String = lag_log_line()
+	if not line.is_empty():
+		print(line)
 
 ## `a` then `b`, keeping only the newest PING_SAMPLES_MAX.
 static func _joined_samples(a: PackedInt32Array, b: PackedInt32Array) -> PackedInt32Array:

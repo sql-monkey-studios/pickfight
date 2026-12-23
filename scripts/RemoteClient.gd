@@ -138,6 +138,8 @@ var _deadline_msec: int = 0
 var _mouse: RefCounted = HostMouseScript.new()
 var _world: Dictionary = {}
 var _samples: Array[Dictionary] = []
+## The process frame the newest sample was pushed in (issue #1396).
+var _sample_frame: int = -1
 var _stage_id: int = -1
 var _stage: Node = null
 ## Issue #1049: the host's custom stage definitions, checked and normalised
@@ -768,7 +770,11 @@ func _on_host_text(text: String) -> void:
 			_on_looks(msg)
 		"ping":
 			# #1195: the felt delay and whether this joiner shares stats ride along.
-			_send_json({"t": "pong", "n": msg.get("n", 0), "felt": felt_msec(), "share": shares_stats()})
+			# #1396: and this PC's frame rate and longest snapshot wait, so the
+			# host can tell a slow PC or a stalling link from a slow host.
+			_send_json({"t": "pong", "n": msg.get("n", 0), "felt": felt_msec(), "share": shares_stats(),
+				"fps": int(Engine.get_frames_per_second()), "gap": _gap_worst_msec})
+			_gap_worst_msec = -1
 		"release":
 			pass # the host owns the toggle now (#481)
 		"recentre":
@@ -1028,9 +1034,22 @@ func apply_snapshot(snap: Dictionary) -> void:
 		_apply_delta(snap.get("delta_entities", []))
 	frames_applied += 1
 	_last_snapshot_msec = Time.get_ticks_msec()
+	# Issue #1396: the worst wait the host is told of. `_clear_world` forgets the
+	# previous arrival, so time spent away from a match is not counted.
+	if _stall_prev_msec >= 0:
+		_gap_worst_msec = maxi(_gap_worst_msec, _last_snapshot_msec - _stall_prev_msec)
 	_note_stall(_last_snapshot_msec)
+	# A lump the link held back longer than any delay can cover is one arrival:
+	# the zeros behind it would pull the delay down while the link is lumpy. A
+	# shorter wait is just this machine's frame, and its zeros still count, or a
+	# 30 fps player would be drawn later for no gain.
 	if _gap_prev_msec >= 0:
-		_note_snapshot_gap(_last_snapshot_msec - _gap_prev_msec)
+		var gap: int = _last_snapshot_msec - _gap_prev_msec
+		var burst: bool = not _samples.is_empty() and Engine.get_process_frames() == _sample_frame
+		if not burst:
+			_held_lump = gap > INTERP_MSEC
+		if not (burst and _held_lump):
+			_note_snapshot_gap(gap)
 	_gap_prev_msec = _last_snapshot_msec
 	_push_sample()
 	_refresh_hud()
@@ -1087,7 +1106,16 @@ func _push_sample() -> void:
 	for prop: Variant in _world.get("props", []):
 		if prop is Dictionary:
 			sample["props"][int(prop.get("prop_id", 0))] = [int(prop.get("kind", 0)), prop.get("state", [])]
-	_samples.append(sample)
+	# Issue #1396: several snapshots can arrive in one frame (a slow frame here,
+	# or a burst from the network or the relay). They would share one arrival
+	# time, and the blend would then run towards the OLDEST of them, drawing a
+	# stale world that jumps a moment later. Only the newest is kept.
+	var frame: int = Engine.get_process_frames()
+	if frame == _sample_frame and not _samples.is_empty():
+		_samples[_samples.size() - 1] = sample
+	else:
+		_samples.append(sample)
+		_sample_frame = frame
 	while _samples.size() > MAX_SAMPLES:
 		_samples.pop_front()
 
@@ -1264,6 +1292,7 @@ func _fit_camera() -> void:
 func _clear_world() -> void:
 	_world.clear()
 	_stall_prev_msec = -1
+	_gap_worst_msec = -1
 	_samples.clear()
 	_sync_stage()
 	for key: String in _puppets.keys():
@@ -1360,6 +1389,9 @@ func _modifier_id() -> String:
 
 var _gaps: PackedInt32Array = PackedInt32Array()
 var _gap_prev_msec: int = -1
+var _held_lump: bool = false # this frame's snapshots waited past INTERP_MSEC
+## Issue #1396: the longest wait between two snapshots since the last pong.
+var _gap_worst_msec: int = -1
 var _interp_live: float = float(INTERP_MSEC)
 var _interp_slewed_at: int = -1
 
