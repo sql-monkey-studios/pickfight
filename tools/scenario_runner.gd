@@ -1413,6 +1413,25 @@ const SCENARIO_NAMES: PackedStringArray = [
 	"rtt_bucket_edges_and_record_shape_1376",
 	"relay_validates_rtt_bucket_1376",
 	"every_mood_platform_edge_stands_out_1367",
+	"dev_call_batching_rules_1411",
+	"dev_call_sends_nothing_without_a_code_1411",
+	"dev_call_host_reports_a_match_1411",
+	"dev_call_reports_mode_and_stage_changes_1411",
+	"dev_call_backs_off_1411",
+	"dev_call_ended_and_unknown_code_1411",
+	"dev_call_stub_never_answers_1411",
+	"dev_call_state_keys_host_and_joiner_1411",
+	"dev_call_custom_stage_is_custom_1411",
+	"dev_call_joiner_rejoin_repeats_nothing_1411",
+	"dev_call_saves_nothing_about_the_call_1411",
+	"dev_call_leaves_on_quit_1411",
+	"dev_call_typing_never_moves_the_host_1411",
+	"dev_call_typing_never_moves_the_joiner_1411",
+	"dev_call_title_ignores_typing_1411",
+	"dev_call_panel_stays_on_screen_1411",
+	"dev_call_joiner_drops_unknown_strings_1411",
+	"dev_call_scene_change_is_reported_1411",
+	"dev_call_leave_while_joining_1411",
 ]
 const ANGLE_TOLERANCE: float = 0.01
 const ROTATION_TOLERANCE: float = 0.001
@@ -4667,6 +4686,44 @@ func _run_scenario(name: String) -> Array[String]:
 			return await _scenario_relay_validates_rtt_bucket_1376()
 		"every_mood_platform_edge_stands_out_1367":
 			return await _scenario_every_mood_platform_edge_stands_out_1367()
+		"dev_call_batching_rules_1411":
+			return await _scenario_dev_call_batching_rules_1411()
+		"dev_call_sends_nothing_without_a_code_1411":
+			return await _scenario_dev_call_sends_nothing_without_a_code_1411()
+		"dev_call_host_reports_a_match_1411":
+			return await _scenario_dev_call_host_reports_a_match_1411()
+		"dev_call_reports_mode_and_stage_changes_1411":
+			return await _scenario_dev_call_reports_mode_and_stage_changes_1411()
+		"dev_call_backs_off_1411":
+			return await _scenario_dev_call_backs_off_1411()
+		"dev_call_ended_and_unknown_code_1411":
+			return await _scenario_dev_call_ended_and_unknown_code_1411()
+		"dev_call_stub_never_answers_1411":
+			return await _scenario_dev_call_stub_never_answers_1411()
+		"dev_call_state_keys_host_and_joiner_1411":
+			return await _scenario_dev_call_state_keys_host_and_joiner_1411()
+		"dev_call_custom_stage_is_custom_1411":
+			return await _scenario_dev_call_custom_stage_is_custom_1411()
+		"dev_call_joiner_rejoin_repeats_nothing_1411":
+			return await _scenario_dev_call_joiner_rejoin_repeats_nothing_1411()
+		"dev_call_saves_nothing_about_the_call_1411":
+			return await _scenario_dev_call_saves_nothing_about_the_call_1411()
+		"dev_call_leaves_on_quit_1411":
+			return await _scenario_dev_call_leaves_on_quit_1411()
+		"dev_call_typing_never_moves_the_host_1411":
+			return await _scenario_dev_call_typing_never_moves_the_host_1411()
+		"dev_call_typing_never_moves_the_joiner_1411":
+			return await _scenario_dev_call_typing_never_moves_the_joiner_1411()
+		"dev_call_title_ignores_typing_1411":
+			return await _scenario_dev_call_title_ignores_typing_1411()
+		"dev_call_panel_stays_on_screen_1411":
+			return await _scenario_dev_call_panel_stays_on_screen_1411()
+		"dev_call_joiner_drops_unknown_strings_1411":
+			return await _scenario_dev_call_joiner_drops_unknown_strings_1411()
+		"dev_call_scene_change_is_reported_1411":
+			return await _scenario_dev_call_scene_change_is_reported_1411()
+		"dev_call_leave_while_joining_1411":
+			return await _scenario_dev_call_leave_while_joining_1411()
 		_:
 			return ["unknown scenario '%s'" % name]
 ## AC-1: for a spread of input vectors, the weapon's world angle equals the
@@ -67418,4 +67475,956 @@ func _scenario_soccer_ball_cannot_cross_floor_roof_or_walls_1368() -> Array[Stri
 	ball.gravity_scale = mode.BALL_GRAVITY_SCALE
 	await _teardown(rig["stage"])
 	_scenario_completed = true
+	return failures
+
+# --- Dev call (#1411) ----------------------------------------------------------------
+# Every scenario here talks to a local stub (tools/dev_call_stub.gd): the panel's
+# CallLink has no hub url in a `-s` run, so nothing can reach the real hub.
+const DevCallScript1411 := preload("res://scripts/DevCall.gd")
+const CallLinkScript1411 := preload("res://scripts/CallLink.gd")
+const DevCallStub1411 := preload("res://tools/dev_call_stub.gd")
+const DEV_CALL_CODE_1411: String = "Q7WX9K"
+const DEV_CALL_KINDS_1411: PackedStringArray = ["join", "scene", "round_start", "round_end", "knockout", "stage", "mode", "snapshot", "leave"]
+const DEV_CALL_KEYS_1411: PackedStringArray = ["build", "screen", "role", "stage", "mode", "mods", "round", "score", "alive", "weapon", "fps", "delay_ms", "snap_hz", "stalls"]
+
+## A stub listening, or null (with a failure).
+func _dev_stub_1411(failures: Array[String]) -> Node:
+	var stub: Node = DevCallStub1411.new()
+	get_root().add_child(stub)
+	stub.set_meta("url", stub.start())
+	if stub.get_meta("url") == "":
+		failures.append("the stub could not listen")
+		stub.queue_free()
+		return null
+	return stub
+
+## The Settings layer with the Feedback box open, its Dev call pointed at `stub` and `source`.
+func _dev_panel_1411(stub: Node, source: Node) -> CanvasLayer:
+	var ui: CanvasLayer = _sfx().build_settings_ui()
+	await physics_frame
+	if not ui.is_open():
+		ui.toggle_panel()
+	if not ui.feedback_open():
+		ui.toggle_feedback()
+	var dev: Node = ui.dev_call()
+	dev.set_expanded(true)
+	dev.source = source
+	dev.link.hub_url = stub.get_meta("url")
+	dev.fps_reader = func() -> int: return 60
+	return ui
+
+## Types a name and the code and presses Join.
+func _dev_join_1411(dev: Node, player: String = "Casey") -> void:
+	dev.name_edit.text = player
+	dev.code_edit.text = DEV_CALL_CODE_1411.to_lower()
+	dev.join_button.pressed.emit()
+
+## Puts the shared panel back as it was, for the next scenario.
+func _dev_reset_1411(ui: CanvasLayer) -> void:
+	var dev: Node = ui.dev_call()
+	dev.leave_call()
+	dev.link.hub_url = ""
+	dev.link.now_ms_override = -1
+	dev.source = null
+	dev.snapshot_every_sec = DevCallScript1411.SNAPSHOT_SEC
+	dev.fps_reader = func() -> int: return int(Engine.get_frames_per_second())
+	dev.name_edit.text = ""
+	dev.code_edit.text = ""
+	dev._on_status("")
+	dev.set_expanded(false)
+	if ui.is_open():
+		ui.toggle_panel()
+
+## Frames until `condition`, ticking the links so no batch waits for the 5 s timer.
+func _dev_wait_1411(links: Array, condition: Callable, msec: int = 8000) -> bool:
+	var deadline: int = Time.get_ticks_msec() + msec
+	var frame: int = 0
+	while not condition.call() and Time.get_ticks_msec() < deadline:
+		await process_frame
+		frame += 1
+		if frame % 10 == 0:
+			for link: Node in links:
+				link.tick()
+	return condition.call()
+
+func _dev_first_1411(stub: Node, kind: String) -> Dictionary:
+	for event: Dictionary in stub.events():
+		if event["kind"] == kind:
+			return event
+	return {}
+
+## What the hub would drop, plus what must never be sent (`secrets`).
+func _dev_wire_problems_1411(stub: Node, secrets: Array) -> Array[String]:
+	var problems: Array[String] = []
+	var kind_re := RegEx.create_from_string("^[a-z_]{1,24}$")
+	for request: Dictionary in stub.requests:
+		var body: Dictionary = request["body"]
+		var text: String = request["text"]
+		if request["path"] != "/calls/game/" + DEV_CALL_CODE_1411:
+			problems.append("posted to %s" % request["path"])
+		if body.get("game") != "pickfight" or str(body.get("version", "")).length() > 40 or str(body.get("player", "")).is_empty():
+			problems.append("bad envelope %s" % text.left(120))
+		if RegEx.create_from_string("\"sentAt\":\\d+[,}]").search(text) == null:
+			problems.append("sentAt is not an integer")
+		var events: Array = body.get("events", [])
+		if events.size() > 50 or text.to_utf8_buffer().size() > 15000:
+			problems.append("batch over the limit (%d events, %d bytes)" % [events.size(), text.to_utf8_buffer().size()])
+		for event: Dictionary in events:
+			if event["at"] > body["sentAt"] or event["at"] < body["sentAt"] - 600000.0:
+				problems.append("event time outside the hub's window")
+			if kind_re.search(event["kind"]) == null or not DEV_CALL_KINDS_1411.has(event["kind"]):
+				problems.append("unknown kind %s" % event["kind"])
+			var state: Dictionary = event["state"]
+			if state.size() > 16:
+				problems.append("%d state keys" % state.size())
+			for key: String in state:
+				if not DEV_CALL_KEYS_1411.has(key):
+					problems.append("state key '%s' is not allowed" % key)
+				var value: Variant = state[key]
+				if not (value is float or (value is String and value.length() <= 80 and not value.is_empty())):
+					problems.append("the hub would drop %s=%s" % [key, value])
+		for secret: String in secrets:
+			if text.contains(secret):
+				problems.append("a batch holds '%s'" % secret)
+		if text.contains(DEV_CALL_CODE_1411):
+			problems.append("a batch holds the call code")
+	return problems
+
+func _scenario_dev_call_batching_rules_1411() -> Array[String]:
+	var failures: Array[String] = []
+	var now: int = 1_800_000_000_000
+	var events: Array = []
+	for i in 260:
+		events.append({"id": i, "at": now - 1000, "kind": "snapshot", "state": {"screen": "playing"}})
+	if CallLinkScript1411.next_batch(events, "Casey", "dev", now).size() != 50:
+		failures.append("a batch of small events is not 50")
+	var fat: Array = []
+	for i in 60:
+		var state: Dictionary = {}
+		for k in 8:
+			state["k%d" % k] = "x".repeat(80)
+		fat.append({"id": i, "at": now, "kind": "snapshot", "state": state})
+	var batch: Array = CallLinkScript1411.next_batch(fat, "Casey", "dev", now)
+	var bytes: int = CallLinkScript1411.body_text("dev", "Casey", now, batch).to_utf8_buffer().size()
+	if batch.is_empty() or batch.size() >= 50 or bytes > 15000:
+		failures.append("a big batch was %d events, %d bytes" % [batch.size(), bytes])
+	if CallLinkScript1411.prune(events, now).size() != 200:
+		failures.append("the queue is not capped at 200")
+	var old: Array = [{"id": 0, "at": now - 9 * 60 * 1000 - 1, "kind": "join", "state": {}}]
+	if not CallLinkScript1411.prune(old, now).is_empty():
+		failures.append("an event over 9 minutes old was kept")
+	for bad: String in ["", "ABC12", "ABC1234", "ABCDE0", "ABCDEO", "AB CDE"]:
+		if CallLinkScript1411.normalize_code(bad) != "":
+			failures.append("'%s' passed as a code" % bad)
+	if CallLinkScript1411.normalize_code(" q7wx9k ") != DEV_CALL_CODE_1411:
+		failures.append("a lower-case code was refused")
+	_scenario_completed = true
+	return failures
+
+func _scenario_dev_call_sends_nothing_without_a_code_1411() -> Array[String]:
+	var failures: Array[String] = []
+	var stub: Node = _dev_stub_1411(failures)
+	if stub == null:
+		return failures
+	var built: Dictionary = await _snap_main_251(2)
+	var ui: CanvasLayer = await _dev_panel_1411(stub, built["main"])
+	var dev: Node = ui.dev_call()
+	await _await_condition(func() -> bool: return int(built["rm"]._round_number) >= 1, 5000)
+	# [name, code, the status it should say]
+	var cases: Array = [["", "", "DEVCALL_NEED_NAME"], ["", DEV_CALL_CODE_1411, "DEVCALL_NEED_NAME"],
+		["Casey", "", "DEVCALL_NOT_FOUND"], ["Casey", "ABC", "DEVCALL_NOT_FOUND"]]
+	for case: Array in cases:
+		dev.name_edit.text = case[0]
+		dev.code_edit.text = case[1]
+		dev.join_button.pressed.emit()
+		if dev.link.is_joined() or dev.status_label.text != ui.tr(case[2]) or dev.status_label.text == case[2]:
+			failures.append("name '%s' code '%s': joined %s, status '%s'" % [case[0], case[1], dev.link.is_joined(), dev.status_label.text])
+	dev.link.tick()
+	await _await_ticks(60)
+	if not stub.requests.is_empty():
+		failures.append("%d requests went out with no code joined" % stub.requests.size())
+	if dev.link.queued_count() != 0:
+		failures.append("events were queued with no code joined")
+	_dev_reset_1411(ui)
+	stub.queue_free()
+	await _teardown(built["main"])
+	return failures
+
+func _scenario_dev_call_host_reports_a_match_1411() -> Array[String]:
+	var failures: Array[String] = []
+	var stub: Node = _dev_stub_1411(failures)
+	if stub == null:
+		return failures
+	var built: Dictionary = await _snap_main_251(3)
+	var rm: Node = built["rm"]
+	rm.round_end_pause_sec = 1.0
+	var ui: CanvasLayer = await _dev_panel_1411(stub, built["main"])
+	var dev: Node = ui.dev_call()
+	_dev_join_1411(dev)
+	if not await _dev_wait_1411([dev.link], func() -> bool: return dev.link.is_confirmed()):
+		failures.append("the join was never confirmed")
+	if dev.join_button.text != ui.tr("DEVCALL_LEAVE") or dev.status_label.text != ui.tr("DEVCALL_IN_CALL") or dev.code_edit.editable:
+		failures.append("the panel does not show the call: '%s' '%s'" % [dev.join_button.text, dev.status_label.text])
+	var box: Rect2 = (dev.get_parent().get_parent() as Control).get_global_rect()
+	if not get_root().get_visible_rect().encloses(box):
+		failures.append("the Feedback box does not fit on screen: %s" % box)
+	ui.toggle_panel()
+	if not await _dev_wait_1411([dev.link], func() -> bool: return stub.kinds().has("round_start")):
+		failures.append("no round_start (kinds %s)" % [stub.kinds()])
+	# Three events while a request is out: they go together in the next one.
+	await _dev_wait_1411([dev.link], func() -> bool: return dev.link.queued_count() == 0)
+	stub.hold = true
+	var before: int = stub.requests.size()
+	dev.snapshot_every_sec = 0.2
+	await _await_ticks(80)
+	dev.snapshot_every_sec = DevCallScript1411.SNAPSHOT_SEC
+	if stub.requests.size() > before + 1:
+		failures.append("%d requests went out while one was unanswered" % (stub.requests.size() - before))
+	stub.release()
+	if not await _dev_wait_1411([dev.link], func() -> bool: return dev.link.queued_count() == 0):
+		failures.append("the held events never went out")
+	var biggest: int = 0
+	for request: Dictionary in stub.requests:
+		biggest = maxi(biggest, (request["body"]["events"] as Array).size())
+	if biggest < 3:
+		failures.append("events were never batched (largest batch %d)" % biggest)
+	# End the round: knockouts, then round_end.
+	await _await_condition(func() -> bool: return int(rm.get("_state")) == 1, 8000)
+	await _await_ticks(20)
+	var players: Array = rm.get("_players")
+	for slot in [1, 2]:
+		if players[slot].alive:
+			players[slot].eliminate()
+			await _await_ticks(12)
+	if not await _dev_wait_1411([dev.link], func() -> bool: return stub.kinds().has("round_end")):
+		failures.append("no round_end (kinds %s)" % [stub.kinds()])
+	for kind: String in ["join", "knockout", "snapshot"]:
+		if not stub.kinds().has(kind):
+			failures.append("no %s event (kinds %s)" % [kind, stub.kinds()])
+	if stub.kinds()[0] != "join" or stub.kinds().count("join") != 1:
+		failures.append("join is not first and once: %s" % [stub.kinds()])
+	var started: Dictionary = _dev_first_1411(stub, "round_start")
+	if not started.is_empty():
+		var state: Dictionary = started["state"]
+		if state.get("role") != "host" or state.get("screen") != "playing" or state.get("stage") != BOT_FLATLANDS_PATH.get_file().get_basename() or int(state.get("round", 0)) < 1:
+			failures.append("round_start state %s" % state)
+	dev.join_button.pressed.emit() # Leave
+	if dev.link.is_joined() or dev.join_button.text != ui.tr("DEVCALL_JOIN") or not dev.code_edit.editable:
+		failures.append("Leave did not leave")
+	if not await _dev_wait_1411([dev.link], func() -> bool: return stub.kinds().has("leave") and not dev.link.is_busy()):
+		failures.append("the leave event never arrived")
+	var after: int = stub.requests.size()
+	dev.link.tick()
+	await _await_ticks(60)
+	if stub.requests.size() != after or stub.kinds()[stub.kinds().size() - 1] != "leave":
+		failures.append("something went out after leave: %s" % [stub.kinds()])
+	failures.append_array(_dev_wire_problems_1411(stub, ["Bot "]))
+	_dev_reset_1411(ui)
+	stub.queue_free()
+	await _teardown(built["main"])
+	return failures
+
+func _scenario_dev_call_reports_mode_and_stage_changes_1411() -> Array[String]:
+	var failures: Array[String] = []
+	var stub: Node = _dev_stub_1411(failures)
+	if stub == null:
+		return failures
+	var built: Dictionary = await _snap_main_251(0)
+	var rm: Node = built["rm"]
+	var server: Node = built["server"]
+	var other: String = "res://scenes/stages/Battlefield.tscn"
+	var scenes: Array[PackedScene] = [load(BOT_FLATLANDS_PATH) as PackedScene, load(other) as PackedScene]
+	rm.stage_scenes = scenes
+	var ui: CanvasLayer = await _dev_panel_1411(stub, built["main"])
+	var dev: Node = ui.dev_call()
+	_dev_join_1411(dev)
+	ui.toggle_panel()
+	await _await_ticks(30)
+	server.apply_host_command("gamemode", GameModesType.KING_OF_THE_HILL)
+	if not await _dev_wait_1411([dev.link], func() -> bool: return stub.kinds().has("mode")):
+		failures.append("no mode event (kinds %s)" % [stub.kinds()])
+	elif _dev_first_1411(stub, "mode")["state"].get("mode") != GameModesType.KING_OF_THE_HILL:
+		failures.append("mode event state %s" % _dev_first_1411(stub, "mode"))
+	server.apply_host_command("gamemode", GameModesType.CLASSIC)
+	# A second Main with bots, for a round to change the stage of.
+	await _teardown(built["main"], false)
+	built = await _snap_main_251(2)
+	rm = built["rm"]
+	rm.stage_scenes = scenes
+	dev.source = built["main"]
+	if not await _await_condition(func() -> bool: return int(rm.get("_state")) == 1 and rm.get("_current_stage") != null, 8000):
+		failures.append("no round started")
+	await _await_ticks(30)
+	var shown: String = str(rm.get("_current_stage").name)
+	rm.change_stage_mid_round()
+	if not await _dev_wait_1411([dev.link], func() -> bool: return stub.kinds().has("stage")):
+		failures.append("no stage event after %s changed (kinds %s)" % [shown, stub.kinds()])
+	failures.append_array(_dev_wire_problems_1411(stub, ["Bot "]))
+	_dev_reset_1411(ui)
+	stub.queue_free()
+	await _teardown(built["main"])
+	return failures
+
+func _scenario_dev_call_backs_off_1411() -> Array[String]:
+	var failures: Array[String] = []
+	var stub: Node = _dev_stub_1411(failures)
+	if stub == null:
+		return failures
+	var link: Node = CallLinkScript1411.new()
+	get_root().add_child(link)
+	link.hub_url = stub.get_meta("url")
+	link.now_ms_override = 1_800_000_000_000
+	var answers: Array = []
+	link.batch_answered.connect(func(_k: String, status: int, action: String, _a: int) -> void: answers.append([status, action]))
+	stub.status = 429
+	stub.retry_after = 7
+	link.join(DEV_CALL_CODE_1411, "Casey", "dev", {"screen": "lobby"})
+	await _dev_wait_1411([], func() -> bool: return answers.size() == 1)
+	# [wait in ms before the next send may go, the status the stub answers it with]
+	var steps: Array = [[7000, 500], [5000, 500], [10000, 500], [20000, 200]]
+	stub.retry_after = 0
+	for step: Array in steps:
+		stub.status = step[1]
+		var sent: int = stub.requests.size()
+		link.now_ms_override += int(step[0]) - 1
+		link.tick()
+		for i in 20:
+			await process_frame
+		if stub.requests.size() != sent:
+			failures.append("sent before the %d ms wait was over" % step[0])
+		var expected: int = answers.size() + 1
+		link.now_ms_override += 1
+		link.tick()
+		if not await _dev_wait_1411([], func() -> bool: return answers.size() == expected, 4000):
+			failures.append("no resend after the %d ms wait (answers %s)" % [step[0], answers])
+			break
+	if link.queued_count() != 0 or not link.is_confirmed():
+		failures.append("the join never got through (queued %d)" % link.queued_count())
+	# A hub that cannot be reached: the batch is kept and tried later.
+	var gone := TCPServer.new()
+	gone.listen(0, "127.0.0.1")
+	link.hub_url = "http://127.0.0.1:%d" % gone.get_local_port()
+	gone.stop()
+	var total: int = answers.size()
+	link.queue_event("snapshot", {"screen": "lobby"}, true)
+	if not await _dev_wait_1411([], func() -> bool: return answers.size() > total, 20000):
+		failures.append("an unreachable hub gave no answer")
+	elif answers[-1][1] != "backoff" or link.queued_count() != 1:
+		failures.append("unreachable hub: %s, %d queued" % [answers[-1], link.queued_count()])
+	link.queue_free()
+	stub.queue_free()
+	await process_frame
+	_scenario_completed = true
+	return failures
+
+func _scenario_dev_call_ended_and_unknown_code_1411() -> Array[String]:
+	var failures: Array[String] = []
+	var stub: Node = _dev_stub_1411(failures)
+	if stub == null:
+		return failures
+	var built: Dictionary = await _snap_main_251(0)
+	var ui: CanvasLayer = await _dev_panel_1411(stub, built["main"])
+	var dev: Node = ui.dev_call()
+	# [status on the join, status after it was confirmed, the line shown]
+	for case: Array in [[404, 0, "DEVCALL_NOT_FOUND"], [200, 410, "DEVCALL_ENDED"], [200, 404, "DEVCALL_ENDED"]]:
+		stub.status = case[0]
+		_dev_join_1411(dev)
+		if case[1] != 0:
+			if not await _dev_wait_1411([dev.link], func() -> bool: return dev.link.is_confirmed()):
+				failures.append("%s: never confirmed" % [case])
+			stub.status = case[1]
+			dev.link.queue_event("snapshot", {"screen": "lobby"}, true)
+		if not await _dev_wait_1411([dev.link], func() -> bool: return not dev.link.is_joined()):
+			failures.append("%s: still joined" % [case])
+		if dev.status_label.text != ui.tr(case[2]) or dev.join_button.text != ui.tr("DEVCALL_JOIN") or not dev.code_edit.editable:
+			failures.append("%s: status '%s', button '%s'" % [case, dev.status_label.text, dev.join_button.text])
+		var sent: int = stub.requests.size()
+		dev.link.tick()
+		await _await_ticks(60)
+		if stub.requests.size() != sent or dev.link.queued_count() != 0:
+			failures.append("%s: still sending" % [case])
+	_dev_reset_1411(ui)
+	stub.queue_free()
+	await _teardown(built["main"])
+	return failures
+
+func _scenario_dev_call_stub_never_answers_1411() -> Array[String]:
+	var failures: Array[String] = []
+	var stub: Node = _dev_stub_1411(failures)
+	if stub == null:
+		return failures
+	stub.hold = true
+	var built: Dictionary = await _snap_main_251(2)
+	var rm: Node = built["rm"]
+	var ui: CanvasLayer = await _dev_panel_1411(stub, built["main"])
+	var dev: Node = ui.dev_call()
+	_dev_join_1411(dev)
+	ui.toggle_panel()
+	if not await _await_condition(func() -> bool: return int(rm.get("_state")) == 1, 8000):
+		failures.append("the match never started with a silent hub")
+	for i in 500:
+		dev.link.queue_event("snapshot", {"screen": "playing"}, true)
+		dev.link.tick()
+	# The match moves on: a knockout ends this round and the next one starts.
+	var first: int = int(rm.get("_round_number"))
+	await _await_ticks(20)
+	(rm.get("_players")[1] as RigidBody2D).eliminate()
+	if not await _await_condition(func() -> bool: return int(rm.get("_round_number")) > first, 8000):
+		failures.append("round %d never gave way to the next with a silent hub" % first)
+	if dev.link.queued_count() > CallLinkScript1411.MAX_QUEUE:
+		failures.append("the queue grew to %d" % dev.link.queued_count())
+	if stub.requests.size() != 1:
+		failures.append("%d requests to a silent hub" % stub.requests.size())
+	_dev_reset_1411(ui)
+	stub.queue_free()
+	await _teardown(built["main"])
+	return failures
+
+## A host (with its own PC seat) and an Online joiner, each in the dev call on its own
+## stub. {} on failure. "host" and "joiner" are their DevCall sections.
+func _dev_pair_1411(failures: Array[String]) -> Dictionary:
+	var stubs: Array[Node] = [_dev_stub_1411(failures), _dev_stub_1411(failures)]
+	var rig: Dictionary = await _rc_rig_241(1, failures)
+	if rig.is_empty():
+		return {}
+	var rm: Node = rig["rm"]
+	rm.round_end_pause_sec = 1.5
+	rm.spawn_protection_sec = 600.0 # rounds end only when a scenario eliminates someone
+	rig["stubs"] = stubs
+	rig["server"]._set_host_pc_seat(true)
+	var client: Node = await _rc_client_241(rig)
+	rig["client"] = client
+	if not await _rc_joined_241(rig, client, failures):
+		return rig
+	var ui: CanvasLayer = await _dev_panel_1411(stubs[0], rig["main"])
+	rig["ui"] = ui
+	var host: Node = ui.dev_call()
+	ui.toggle_panel()
+	var joiner: Node = DevCallScript1411.new()
+	get_root().add_child(joiner)
+	rig["nodes"].append(joiner)
+	joiner.source = client
+	joiner.link.hub_url = stubs[1].get_meta("url")
+	joiner.fps_reader = func() -> int: return 60
+	rig["host"] = host
+	rig["joiner"] = joiner
+	_dev_join_1411(host, "Casey")
+	_dev_join_1411(joiner, "Robin")
+	return rig
+
+func _dev_pair_close_1411(rig: Dictionary) -> void:
+	if rig.has("ui"):
+		_dev_reset_1411(rig["ui"])
+	for stub: Node in rig.get("stubs", []):
+		stub.queue_free()
+	await _rc_close_241(rig)
+
+func _scenario_dev_call_state_keys_host_and_joiner_1411() -> Array[String]:
+	var failures: Array[String] = []
+	var rig: Dictionary = await _dev_pair_1411(failures)
+	if rig.is_empty() or not rig.has("host"):
+		return failures
+	var client: Node = rig["client"]
+	var rm: Node = rig["rm"]
+	var host: Node = rig["host"]
+	var joiner: Node = rig["joiner"]
+	var links: Array = [host.link, joiner.link]
+	if not await _rc_start_round_241(rig, client, failures):
+		await _dev_pair_close_1411(rig)
+		return failures
+	# Pings and a full second of snapshots before the numbers exist.
+	var full: bool = await _dev_wait_1411(links, func() -> bool:
+		return host.call_state().has_all(["delay_ms", "snap_hz", "weapon"]) and joiner.call_state().has_all(["delay_ms", "snap_hz", "weapon", "stalls"]), 15000)
+	if not full:
+		failures.append("never measured: host %s joiner %s" % [host.call_state(), joiner.call_state()])
+	host.snapshot_every_sec = 0.2
+	joiner.snapshot_every_sec = 0.2
+	await _await_ticks(20)
+	host.snapshot_every_sec = 30.0
+	joiner.snapshot_every_sec = 30.0
+	var players: Array = rm.get("_players")
+	for slot in players.size():
+		if slot != int(client.slot) and players[slot] != null and players[slot].alive:
+			players[slot].eliminate()
+			await _await_ticks(12)
+	await _dev_wait_1411(links, func() -> bool: return rig["stubs"][0].kinds().has("round_end") and rig["stubs"][1].kinds().has("round_end"))
+	var base: Array = ["alive", "build", "delay_ms", "fps", "mode", "mods", "role", "round", "score", "screen", "snap_hz", "stage", "weapon"]
+	for i in 2:
+		var role: String = ["host", "joiner"][i]
+		var stub: Node = rig["stubs"][i]
+		var want: Array = base.duplicate()
+		if role == "joiner":
+			want.append("stalls")
+		want.sort()
+		for kind: String in ["round_start", "snapshot", "round_end", "knockout"]:
+			if not stub.kinds().has(kind):
+				failures.append("%s: no %s (kinds %s)" % [role, kind, stub.kinds()])
+		var checked: int = 0
+		for event: Dictionary in stub.events():
+			var state: Dictionary = event["state"]
+			if state.get("role") != role:
+				failures.append("%s: an event says role %s" % [role, state.get("role")])
+			if event["kind"] == "snapshot" and state.get("screen") == "playing" and state.has("delay_ms"):
+				var keys: Array = state.keys()
+				keys.sort()
+				checked += 1
+				if keys != want:
+					failures.append("%s snapshot keys %s, expected %s" % [role, keys, want])
+				break
+		if checked == 0:
+			failures.append("%s: no snapshot in play with the online numbers" % role)
+		var ended: Dictionary = _dev_first_1411(stub, "round_end")
+		if not ended.is_empty() and not (ended["state"].has("delay_ms") and ended["state"].has("score")):
+			failures.append("%s: round_end lacks the numbers %s" % [role, ended["state"]])
+		# The room code, and both players' in-game names.
+		failures.append_array(_dev_wire_problems_1411(stub, [rig["code"], "Tester", "Bot "]))
+	var scored: Array = []
+	for stub: Node in rig["stubs"]:
+		scored.append(str(_dev_first_1411(stub, "round_end").get("state", {}).get("score", "")))
+	if scored[0] != scored[1] or not scored[0].contains("1"):
+		failures.append("round_end scores differ: host '%s', joiner '%s'" % scored)
+	await _dev_pair_close_1411(rig)
+	return failures
+
+func _scenario_dev_call_custom_stage_is_custom_1411() -> Array[String]:
+	var failures: Array[String] = []
+	var def: Dictionary = _stage_def_1049("Robins Secret Base")
+	def.erase("modes") # an untagged stage plays in Classic
+	var built: Dictionary = StageBuilder1049.build(def)
+	var custom: PackedScene = StageBuilder1049.pack(built["stage"])
+	(built["stage"] as Node).free()
+	# Saved and switched on, as CustomStages hands the rotation a player's stage.
+	custom.take_over_path("user://stages/robins_secret_base.json")
+	var settings: RefCounted = HostSettingsScript352.shared()
+	settings.custom_stages = PackedStringArray(["robins_secret_base"])
+	settings.custom_stages_on = {settings.mode_key(""): PackedStringArray(["robins_secret_base"])}
+	var rig: Dictionary = await _dev_pair_1411(failures)
+	if rig.is_empty() or not rig.has("host"):
+		return failures
+	var rm: Node = rig["rm"]
+	var stubs: Array = rig["stubs"]
+	var links: Array = [rig["host"].link, rig["joiner"].link]
+	if await _rc_start_round_241(rig, rig["client"], failures):
+		await _dev_wait_1411(links, func() -> bool: return stubs[0].kinds().has("round_start") and stubs[1].kinds().has("round_start"))
+		# As in a real rotation the customs come after every built-in stage, so the
+		# joiner is sent the definition; then the round moves onto one.
+		var builtins: int = RemoteClientScript241.stage_paths().size()
+		var scenes: Array[PackedScene] = []
+		for path: String in RemoteClientScript241.stage_paths():
+			scenes.append(load(path) as PackedScene)
+		scenes.append(custom)
+		scenes.append(custom)
+		rm.stage_scenes = scenes
+		rm.large_stage_min_players = 1 # the test stage is a large one
+		rm._stage_rotation.demo = true
+		rm._stage_rotation.stage_index = builtins
+		rm.change_stage_mid_round()
+		if int(rm._stage_rotation.stage_index) < builtins:
+			failures.append("the host never moved to the custom stage, so this proves nothing")
+		if not await _dev_wait_1411(links, func() -> bool: return stubs[0].kinds().has("stage") and stubs[1].kinds().has("stage"), 10000):
+			failures.append("no stage event for a custom stage: %s %s" % [stubs[0].kinds(), stubs[1].kinds()])
+		for i in 2:
+			var moved: String = str(_dev_first_1411(stubs[i], "stage").get("state", {}).get("stage", ""))
+			if moved != "custom":
+				failures.append("%s reported the custom stage as '%s'" % [["host", "joiner"][i], moved])
+			failures.append_array(_dev_wire_problems_1411(stubs[i], ["Secret", "secret"]))
+	await _dev_pair_close_1411(rig)
+	return failures
+
+func _scenario_dev_call_joiner_rejoin_repeats_nothing_1411() -> Array[String]:
+	var failures: Array[String] = []
+	var rig: Dictionary = await _dev_pair_1411(failures)
+	if rig.is_empty() or not rig.has("host"):
+		return failures
+	var client: Node = rig["client"]
+	var joiner: Node = rig["joiner"]
+	var stub: Node = rig["stubs"][1]
+	var links: Array = [rig["host"].link, joiner.link]
+	if await _rc_start_round_241(rig, client, failures):
+		await _dev_wait_1411(links, func() -> bool: return stub.kinds().has("round_start"))
+		var before: PackedStringArray = stub.kinds()
+		client._socket.close()
+		if not await _dev_wait_1411(links, func() -> bool: return client.state != RcState241.PLAYING):
+			failures.append("the client never dropped")
+		if not await _dev_wait_1411(links, func() -> bool: return client.state == RcState241.PLAYING and not client.world().is_empty(), 15000):
+			failures.append("the client never came back")
+		for i in 90:
+			await process_frame
+		joiner.link.tick()
+		await _dev_wait_1411(links, func() -> bool: return joiner.link.queued_count() == 0)
+		var added: PackedStringArray = stub.kinds().slice(before.size())
+		if stub.kinds().count("round_start") != 1 or added.has("round_start") or added.has("scene") or added.has("join"):
+			failures.append("a rejoin repeated events: before %s, after %s" % [before, added])
+	await _dev_pair_close_1411(rig)
+	return failures
+
+func _scenario_dev_call_saves_nothing_about_the_call_1411() -> Array[String]:
+	var failures: Array[String] = []
+	var stub: Node = _dev_stub_1411(failures)
+	if stub == null:
+		return failures
+	var started: int = int(Time.get_unix_time_from_system()) - 1
+	var sfx: Node = _sfx()
+	var host: RefCounted = HostSettingsScript352.shared()
+	var path: String = OS.get_temp_dir().path_join("pickfight_dev_call_%d.cfg" % OS.get_process_id())
+	DirAccess.remove_absolute(path)
+	var built: Dictionary = await _snap_main_251(0)
+	var ui: CanvasLayer = await _dev_panel_1411(stub, built["main"])
+	var dev: Node = ui.dev_call()
+	sfx.settings_path = path
+	sfx.persist_settings = true
+	_dev_join_1411(dev, "Zebedee")
+	if not await _dev_wait_1411([dev.link], func() -> bool: return dev.link.is_confirmed()):
+		failures.append("the join was never confirmed")
+	sfx.save_settings()
+	ui.toggle_panel()
+	sfx.persist_settings = false
+	var saved: Array[String] = [FileAccess.get_file_as_string(path)]
+	if saved[0].is_empty():
+		failures.append("the settings file was never written, so this proves nothing")
+	# Anything else under user:// written while joined.
+	var folders: Array[String] = ["user://"]
+	while not folders.is_empty():
+		var folder: String = folders.pop_back()
+		for sub: String in DirAccess.get_directories_at(folder):
+			if sub != "logs":
+				folders.append(folder.path_join(sub))
+		for file: String in DirAccess.get_files_at(folder):
+			if FileAccess.get_modified_time(folder.path_join(file)) >= started:
+				saved.append(FileAccess.get_file_as_bytes(folder.path_join(file)).get_string_from_ascii())
+	for text: String in saved:
+		for secret: String in [DEV_CALL_CODE_1411, DEV_CALL_CODE_1411.to_lower(), "Zebedee"]:
+			if text.contains(secret):
+				failures.append("a saved file holds '%s'" % secret)
+	for prop: Dictionary in host.get_property_list():
+		if str(host.get(prop["name"])).contains(DEV_CALL_CODE_1411):
+			failures.append("HostSettings.%s holds the code" % prop["name"])
+	DirAccess.remove_absolute(path)
+	_dev_reset_1411(ui)
+	stub.queue_free()
+	await _teardown(built["main"])
+	return failures
+
+func _scenario_dev_call_leaves_on_quit_1411() -> Array[String]:
+	var failures: Array[String] = []
+	var stub: Node = _dev_stub_1411(failures)
+	if stub == null:
+		return failures
+	var built: Dictionary = await _snap_main_251(0)
+	var ui: CanvasLayer = await _dev_panel_1411(stub, built["main"])
+	var dev: Node = ui.dev_call()
+	_dev_join_1411(dev)
+	if not await _dev_wait_1411([dev.link], func() -> bool: return dev.link.is_confirmed()):
+		failures.append("the join was never confirmed")
+	stub.hold = true
+	var quit: Array = [false]
+	QuitGameScript718.quit_action = func() -> void: quit[0] = true
+	QuitGameScript718.quit_game(self, null)
+	if not quit[0] or dev.link.is_joined():
+		failures.append("quitting did not leave the call")
+	if not dev.link.is_busy() or not dev.link.is_in_group("telemetry_sender"):
+		failures.append("the quit wait would not see the leave going out")
+	await _dev_wait_1411([], func() -> bool: return stub.kinds().has("leave"))
+	stub.release()
+	if not await _dev_wait_1411([], func() -> bool: return not dev.link.is_busy()):
+		failures.append("the leave request never finished")
+	if not stub.kinds().has("leave"):
+		failures.append("no leave event (kinds %s)" % [stub.kinds()])
+	_dev_reset_1411(ui)
+	stub.queue_free()
+	await _teardown(built["main"])
+	return failures
+
+## Mouse motion, a held click and a Space tap, as the player's hands would.
+func _dev_hands_1411() -> void:
+	for i in 6:
+		var motion := InputEventMouseMotion.new()
+		motion.relative = Vector2(120.0, -80.0)
+		Input.parse_input_event(motion)
+		await physics_frame
+	await _key_event(KEY_SPACE, true)
+	await _key_event(KEY_SPACE, false)
+	await _await_ticks(5)
+
+func _scenario_dev_call_typing_never_moves_the_host_1411() -> Array[String]:
+	var failures: Array[String] = []
+	var stub: Node = _dev_stub_1411(failures)
+	if stub == null:
+		return failures
+	var built: Dictionary = await _snap_main_251(1)
+	var rm: Node = built["rm"]
+	var server: Node = built["server"]
+	var ui: CanvasLayer = await _dev_panel_1411(stub, built["main"])
+	var dev: Node = ui.dev_call()
+	server._set_host_pc_seat(true)
+	var slot: int = server.host_pc_slot()
+	dev.code_edit.grab_focus()
+	dev.code_edit.edit()
+	await _tap_key(KEY_ENTER) # no name typed: the join is refused
+	await _await_ticks(3)
+	if dev.link.is_joined() or not dev.code_edit.is_editing():
+		failures.append("after a refused join the field stopped taking the keys")
+	if not dev.code_edit.has_focus() or int(rm.get("_state")) == 1:
+		failures.append("the check needs a focused field before the round")
+	if not await _await_condition(func() -> bool: return int(rm.get("_state")) == 1, 10000):
+		failures.append("the round never started")
+	await _await_ticks(200) # past any round-start hold
+	await _dev_hands_1411()
+	var player: RigidBody2D = rm.get("_players")[slot]
+	if server.get("_mouse_captured"):
+		failures.append("the round took the mouse while a field had focus")
+	if player.input_vector != Vector2.ZERO:
+		failures.append("typing moved the host's fighter: %s" % player.input_vector)
+	# Focus gone but the panel still open: still nothing, the pointer stays free.
+	dev.code_edit.release_focus()
+	await _await_ticks(5)
+	await _dev_hands_1411()
+	if server.get("_mouse_captured") or player.input_vector != Vector2.ZERO:
+		failures.append("with the panel still open the mouse steered: %s" % player.input_vector)
+	ui.toggle_panel()
+	await _await_ticks(5)
+	if not server.get("_mouse_captured"):
+		failures.append("closing the panel did not give the mouse back")
+	await _dev_hands_1411()
+	if player.input_vector == Vector2.ZERO:
+		failures.append("the mouse does not steer after typing, so the check is void")
+	_dev_reset_1411(ui)
+	stub.queue_free()
+	await _teardown(built["main"])
+	return failures
+
+func _scenario_dev_call_typing_never_moves_the_joiner_1411() -> Array[String]:
+	var failures: Array[String] = []
+	var rig: Dictionary = await _rc_rig_241(1, failures)
+	if rig.is_empty():
+		return failures
+	var client: Node = await _rc_client_241(rig)
+	var stub: Node = _dev_stub_1411(failures)
+	if await _rc_joined_241(rig, client, failures):
+		var ui: CanvasLayer = await _dev_panel_1411(stub, client)
+		var dev: Node = ui.dev_call()
+		dev.name_edit.grab_focus()
+		if await _rc_start_round_241(rig, client, failures):
+			await _wait_for_239(func() -> bool: return str(client.lobby.get("phase", "")) == "playing")
+			await _await_ticks(30)
+			await _dev_hands_1411()
+			if client.mouse_captured:
+				failures.append("the round took the joiner's mouse while a field had focus")
+			if client.input_vector != Vector2.ZERO or client.action_presses != 0:
+				failures.append("typing steered the joiner: %s, %d presses" % [client.input_vector, client.action_presses])
+			# Focus gone (as after Join) but the panel still open: still no action.
+			dev.name_edit.release_focus()
+			await _await_ticks(5)
+			await _tap_key(KEY_SPACE)
+			await _key_event(KEY_SPACE, true)
+			await _await_ticks(30) # past a tap: a held Space
+			if client.input_released():
+				failures.append("a held Space releases with the panel open")
+			await _key_event(KEY_SPACE, false)
+			for button: int in [JOY_BUTTON_LEFT_STICK, JOY_BUTTON_RIGHT_STICK, JOY_BUTTON_LEFT_SHOULDER, JOY_BUTTON_RIGHT_SHOULDER]:
+				for down: bool in [true, false]:
+					var pad := InputEventJoypadButton.new() # straight to the client: the host here would seat the pad
+					pad.button_index = button as JoyButton
+					pad.pressed = down
+					client._input(pad)
+					if down and client.input_released():
+						failures.append("pad button %d releases with the panel open" % button)
+					await _await_ticks(3)
+			if client.action_presses != 0:
+				failures.append("with the panel still open the joiner acted: %d presses" % client.action_presses)
+			await _tap_key(KEY_ESCAPE)
+			if not client.menu_open:
+				failures.append("Esc no longer passes while the panel holds the input")
+			await _tap_key(KEY_ESCAPE)
+			if client.menu_open:
+				failures.append("the second Esc did not close the joiner's menu")
+			ui.toggle_panel()
+			await _await_ticks(5)
+			if not client.mouse_captured:
+				failures.append("closing the panel did not give the joiner's mouse back")
+			await _dev_hands_1411()
+			if client.input_vector == Vector2.ZERO:
+				failures.append("the joiner's mouse does not steer after typing, so the check is void")
+		_dev_reset_1411(ui)
+	stub.queue_free()
+	await _rc_close_241(rig)
+	return failures
+
+func _scenario_dev_call_title_ignores_typing_1411() -> Array[String]:
+	var failures: Array[String] = []
+	var rig: Dictionary = await _kind_rig_435(failures)
+	if rig.is_empty():
+		return failures
+	var stub: Node = _dev_stub_1411(failures)
+	var server: Node = rig["server"]
+	var screen: CanvasLayer = rig["screen"]
+	screen.show_title(true)
+	var ui: CanvasLayer = await _dev_panel_1411(stub, rig["main"])
+	var dev: Node = ui.dev_call()
+	var quit: Array = [false]
+	var was_quit: Callable = QuitGameScript718.quit_action
+	QuitGameScript718.quit_action = func() -> void: quit[0] = true
+	for field: LineEdit in [dev.name_edit, dev.code_edit]:
+		for key: Key in [KEY_SPACE, KEY_ENTER, KEY_UP, KEY_DOWN, KEY_LEFT, KEY_RIGHT, KEY_C, KEY_O, KEY_S, KEY_Q]:
+			field.grab_focus()
+			await _tap_key(key)
+			var focused: Control = get_root().gui_get_focus_owner()
+			var on_card: bool = focused != null and screen.title_panel().is_ancestor_of(focused)
+			if on_card or not screen.title_visible() or screen.title_fork_open() or server.match_kind() != "" or quit[0]:
+				failures.append("%s in the %s field reached the title (card focused %s, title %s, fork %s, kind '%s', quit %s)" % [
+					OS.get_keycode_string(key), field.name, on_card, screen.title_visible(), screen.title_fork_open(), server.match_kind(), quit[0]])
+				break
+		if not failures.is_empty():
+			break
+	# With no field focused the title answers again.
+	var held: Control = get_root().gui_get_focus_owner()
+	if held != null:
+		held.release_focus()
+	if failures.is_empty():
+		await _tap_key(KEY_DOWN)
+		if get_root().gui_get_focus_owner() != screen.title_button("local"):
+			failures.append("the title ignores keys with no field focused, so the check is void")
+	QuitGameScript718.quit_action = was_quit
+	_dev_reset_1411(ui)
+	stub.queue_free()
+	await _kind_close_435(rig)
+	return failures
+
+func _scenario_dev_call_panel_stays_on_screen_1411() -> Array[String]:
+	var failures: Array[String] = []
+	var rig: Dictionary = await _online_host_rig_458(failures, 6)
+	if rig.is_empty():
+		return failures
+	var server: Node = rig["server"]
+	var rm: Node = rig["rm"]
+	rm.spawn_protection_sec = 600.0
+	var stub: Node = _dev_stub_1411(failures)
+	if await _rc_start_round_241(rig, rig["client"], failures):
+		var ui: CanvasLayer = await _dev_panel_1411(stub, rig["main"])
+		var dev: Node = ui.dev_call()
+		var menu: VBoxContainer = ui.host_match_menu()
+		var panel: Control = ui.get_node("Corner/Panel")
+		menu.refresh()
+		var seat: int = int((server.virtual_slots() as Array)[0])
+		if server.claimed_slots().size() != 8 or not menu.visible or menu.kick_button(seat) == null:
+			failures.append("not an 8 player match with its rows (%d seated)" % server.claimed_slots().size())
+		dev.set_expanded(false)
+		await _await_ticks(20)
+		if dev.code_edit.is_visible_in_tree() or not dev.section_button.is_visible_in_tree():
+			failures.append("the section is not shut behind its button")
+		if panel.get_global_rect().position.y < 0.0:
+			failures.append("shut: the panel's top is off screen: %s" % panel.get_global_rect())
+		dev.section_button.pressed.emit()
+		for more: bool in [false, true]:
+			ui.more_box().button_pressed = more
+			await _await_ticks(20)
+			if not dev.join_button.is_visible_in_tree() or not get_root().get_visible_rect().encloses(dev.join_button.get_global_rect()):
+				failures.append("open (more options %s): the Join button is not on screen" % more)
+			if panel.get_global_rect().position.y < 0.0:
+				failures.append("open (more options %s): the panel's top is off screen: %s" % [more, panel.get_global_rect()])
+			if ui.feedback_edit().is_visible_in_tree():
+				failures.append("open: the feedback message still takes the room")
+			if not menu.pause_button().is_visible_in_tree():
+				failures.append("Pause is gone while the section is open")
+		ui.more_box().button_pressed = false
+		dev.section_button.pressed.emit()
+		if dev.code_edit.is_visible_in_tree() or not ui.feedback_edit().is_visible_in_tree():
+			failures.append("shutting the section did not give the feedback message back")
+		ui.toggle_feedback()
+		await _await_ticks(20)
+		if not menu.kick_button(seat).is_visible_in_tree():
+			failures.append("the Kick rows did not come back")
+		_dev_reset_1411(ui)
+	stub.queue_free()
+	await _rc_close_241(rig)
+	return failures
+
+func _scenario_dev_call_joiner_drops_unknown_strings_1411() -> Array[String]:
+	var failures: Array[String] = []
+	var rig: Dictionary = {"nodes": [], "relay": null}
+	var client: Node = await _rc_client_241(rig, "ws://127.0.0.1:1")
+	var dev: Node = DevCallScript1411.new()
+	get_root().add_child(dev)
+	rig["nodes"].append(dev)
+	dev.source = client
+	var odd: String = "Robins secret"
+	var gravity: String = RoundModifiersScript.LOW_GRAVITY
+	# [phase, game mode, modifier names, the screen, mode and mods that may be sent]
+	var cases: Array = [
+		["playing", GameModesType.KING_OF_THE_HILL, [gravity], "playing", GameModesType.KING_OF_THE_HILL, gravity],
+		["playing", "", ["night"], "playing", "classic", "none"],
+		[odd, odd, [odd], null, null, null],
+		["playing", odd, [odd], "playing", null, null],
+		["playing", "", [odd, gravity], "playing", "classic", gravity],
+	]
+	for case: Array in cases:
+		client.state = RcState241.PLAYING
+		client.lobby = {"phase": case[0], "game_mode": case[1], "players": []}
+		client._world = {"modifiers": (case[2] as Array).map(func(n: String) -> Dictionary: return {"name": n}), "players": []}
+		var state: Dictionary = dev.call_state()
+		client.state = RcState241.JOIN
+		var got: Array = [state.get("screen"), state.get("mode"), state.get("mods")]
+		if got != case.slice(3) or str(state).contains("secret"):
+			failures.append("lobby %s gave %s, expected screen/mode/mods %s" % [case.slice(0, 3), state, case.slice(3)])
+	client.lobby = {}
+	client._world = {}
+	await _rc_close_241(rig)
+	return failures
+
+func _scenario_dev_call_scene_change_is_reported_1411() -> Array[String]:
+	var failures: Array[String] = []
+	var stub: Node = _dev_stub_1411(failures)
+	if stub == null:
+		return failures
+	var rig: Dictionary = {"nodes": [], "relay": null}
+	var clients: Array = [await _rc_client_241(rig, "ws://127.0.0.1:1"), await _rc_client_241(rig, "ws://127.0.0.1:1")]
+	var built: Dictionary = await _snap_main_251(0)
+	var ui: CanvasLayer = await _dev_panel_1411(stub, built["main"])
+	var dev: Node = ui.dev_call()
+	_dev_join_1411(dev)
+	if not await _dev_wait_1411([dev.link], func() -> bool: return dev.link.is_confirmed()):
+		failures.append("the join was never confirmed")
+	await _await_ticks(30)
+	# The screen changes under the watch, as a scene change does: [the new scene, the scenes reported so far].
+	var steps: Array = [[clients[0], ["join"]], [built["main"], ["join", "lobby"]], [clients[0], ["join", "lobby", "join"]],
+		[clients[1], ["join", "lobby", "join"]]]
+	for step: Array in steps:
+		dev.source = step[0]
+		var seen := func() -> Array:
+			return stub.events().filter(func(e: Dictionary) -> bool: return e["kind"] == "scene").map(func(e: Dictionary) -> String: return str(e["state"].get("screen")))
+		await _dev_wait_1411([dev.link], func() -> bool: return (seen.call() as Array).size() >= (step[1] as Array).size(), 3000)
+		await _await_ticks(30)
+		dev.link.tick()
+		await _dev_wait_1411([dev.link], func() -> bool: return dev.link.queued_count() == 0)
+		if seen.call() != step[1]:
+			failures.append("scene events %s, expected %s" % [seen.call(), step[1]])
+			break
+	_dev_reset_1411(ui)
+	for node: Node in rig["nodes"]:
+		node.queue_free()
+	stub.queue_free()
+	await _teardown(built["main"])
+	return failures
+
+func _scenario_dev_call_leave_while_joining_1411() -> Array[String]:
+	var failures: Array[String] = []
+	var stub: Node = _dev_stub_1411(failures)
+	if stub == null:
+		return failures
+	stub.hold = true
+	var built: Dictionary = await _snap_main_251(0)
+	var ui: CanvasLayer = await _dev_panel_1411(stub, built["main"])
+	var dev: Node = ui.dev_call()
+	_dev_join_1411(dev)
+	if not await _dev_wait_1411([], func() -> bool: return stub.requests.size() == 1):
+		failures.append("the join never reached the hub")
+	dev.join_button.pressed.emit() # Leave, the join still unanswered
+	if not await _dev_wait_1411([], func() -> bool: return stub.kinds().has("leave"), 4000):
+		failures.append("no leave was sent (kinds %s)" % [stub.kinds()])
+	stub.release()
+	if not await _dev_wait_1411([], func() -> bool: return not dev.link.is_busy()):
+		failures.append("the leave request never finished")
+	_dev_reset_1411(ui)
+	stub.queue_free()
+	await _teardown(built["main"])
 	return failures

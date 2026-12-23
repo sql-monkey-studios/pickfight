@@ -476,6 +476,9 @@ func _input(event: InputEvent) -> void:
 			if not idle: # an idle back swaps the scene; do not starve a host sharing this tree of its Esc
 				get_viewport().set_input_as_handled()
 		return
+	var typed := event as InputEventKey
+	if (typing_hold or _typing()) and not (typed != null and typed.physical_keycode == KEY_ESCAPE):
+		return # #1411: while a text field holds the input, only Esc presses anything
 	if _victory_input(event) or _replay_input(event):
 		get_viewport().set_input_as_handled()
 		return
@@ -828,7 +831,7 @@ func _send_json(data: Dictionary) -> void:
 
 ## One input frame: the phone format, float32 x then y, little-endian.
 func _send_input() -> void:
-	var v: Vector2 = Vector2.ZERO if menu_open else input_vector
+	var v: Vector2 = Vector2.ZERO if menu_open or typing_hold or _typing() else input_vector
 	var released: bool = input_released() and not menu_open
 	var body := PackedByteArray()
 	# Issue #660: raw mouse motion rides along (two int16 px) for a KO'd seat's ghost.
@@ -981,7 +984,7 @@ func resume() -> void:
 ## the podium where Ready must be clickable (#518).
 func _sync_capture() -> void:
 	var phase: String = str(lobby.get("phase", ""))
-	_set_captured(state == State.PLAYING and not menu_open and (phase == "playing" or phase == "round_end"))
+	_set_captured(state == State.PLAYING and not menu_open and not typing_hold and not _typing() and (phase == "playing" or phase == "round_end"))
 
 func _set_captured(on: bool) -> void:
 	mouse_captured = on
@@ -1025,6 +1028,7 @@ func apply_snapshot(snap: Dictionary) -> void:
 		_apply_delta(snap.get("delta_entities", []))
 	frames_applied += 1
 	_last_snapshot_msec = Time.get_ticks_msec()
+	_note_stall(_last_snapshot_msec)
 	if _gap_prev_msec >= 0:
 		_note_snapshot_gap(_last_snapshot_msec - _gap_prev_msec)
 	_gap_prev_msec = _last_snapshot_msec
@@ -1259,6 +1263,7 @@ func _fit_camera() -> void:
 
 func _clear_world() -> void:
 	_world.clear()
+	_stall_prev_msec = -1
 	_samples.clear()
 	_sync_stage()
 	for key: String in _puppets.keys():
@@ -2402,3 +2407,40 @@ func _attach_pad_keyboard(edit: Control) -> void:
 	var steam: Node = get_node_or_null(^"/root/SteamPlatform")
 	if steam != null:
 		steam.call("attach_text_input", edit)
+
+# --- Dev call (#1411) ---------------------------------------------------------------
+
+## A gap between received snapshots longer than this counts as one stall.
+const STALL_MSEC: int = 250
+## Stalls so far; the dev call reports how many since its last event.
+var stall_count: int = 0
+var _stall_prev_msec: int = -1
+## True while a text field holds the input: nothing steers and the mouse stays free.
+var typing_hold: bool = false
+
+func _note_stall(now_msec: int) -> void:
+	if _stall_prev_msec >= 0 and now_msec - _stall_prev_msec > STALL_MSEC:
+		stall_count += 1
+	_stall_prev_msec = now_msec
+
+func _typing() -> bool:
+	var focused: Control = get_viewport().gui_get_focus_owner() if is_inside_tree() else null
+	return focused != null and focused.is_in_group(&"typing_fields")
+
+func hold_for_typing(on: bool) -> void:
+	if on == typing_hold:
+		return
+	typing_hold = on
+	if not on:
+		_sync_capture()
+		return
+	_let_go_held()
+	_mouse.reset()
+	input_vector = Vector2.ZERO
+	_set_captured(false)
+	if state == State.PLAYING:
+		_send_input()
+
+## The stage on screen, or null.
+func shown_stage() -> Node:
+	return _stage

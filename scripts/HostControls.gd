@@ -651,6 +651,8 @@ func unhandled_key_input(event: InputEvent) -> void:
 	if _screen.popup_open() != "":
 		return # a popup is up: the lobby's keys wait
 	if _screen.title_visible():
+		if _screen._title_screen.typing():
+			return # #1411: what goes into a text field picks nothing
 		if _screen.title_fork_open():
 			# The Online fork (#1075): H hosts, J joins a friend, Esc goes back; the other title keys wait.
 			if key.physical_keycode == KEY_ESCAPE:
