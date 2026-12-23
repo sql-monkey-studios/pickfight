@@ -533,6 +533,9 @@ const SCENARIO_NAMES: PackedStringArray = [
 	"snapshot_parts_and_props_hostile_976",
 	"online_client_merges_v2_deltas_976",
 	"remote_client_interpolates_100ms_behind",
+	"remote_client_draws_newest_of_burst_1396",
+	"online_lag_split_names_host_relay_network_1396",
+	"online_remote_input_reaches_physics_same_tick_1396",
 	"remote_client_esc_menu_resume_and_leave",
 	"remote_client_bad_code_returns_to_join",
 	"remote_client_unreachable_relay_returns_to_join",
@@ -2973,6 +2976,12 @@ func _run_scenario(name: String) -> Array[String]:
 			return await _scenario_snapshot_parts_and_props_hostile_976()
 		"online_client_merges_v2_deltas_976":
 			return await _scenario_online_client_merges_v2_deltas_976()
+		"remote_client_draws_newest_of_burst_1396":
+			return await _scenario_remote_client_draws_newest_of_burst_1396()
+		"online_remote_input_reaches_physics_same_tick_1396":
+			return await _scenario_online_remote_input_reaches_physics_same_tick_1396()
+		"online_lag_split_names_host_relay_network_1396":
+			return await _scenario_online_lag_split_names_host_relay_network_1396()
 		"remote_client_interpolates_100ms_behind":
 			return await _scenario_remote_client_interpolates_100ms_behind()
 		"remote_client_esc_menu_resume_and_leave":
@@ -32112,6 +32121,186 @@ func _scenario_remote_client_interpolates_100ms_behind() -> Array[String]:
 	if client.player_puppet(0).position != Vector2(900, 0):
 		failures.append("the first full snapshot of a round must snap the puppet, not glide it (x %.1f)" % client.player_puppet(0).position.x)
 	await _rc_close_241(rig)
+	return failures
+## Issue #1396: snapshots that arrive together (a slow frame here, or a burst
+## from the network or the relay) are one moment to the client: 100 ms late, it
+## blends toward the newest of them, not the oldest.
+func _scenario_remote_client_draws_newest_of_burst_1396() -> Array[String]:
+	var failures: Array[String] = []
+	var rig: Dictionary = {"nodes": [], "relay": null}
+	var client: Node = await _rc_client_241(rig, "ws://127.0.0.1:1")
+	client.set_process(false)
+	var base: Dictionary = _rc_world_241(0, 1, Vector2(0, 0))
+	client.apply_snapshot(_rc_codec_241(base))
+	var at_first: int = Time.get_ticks_msec() # after the first one built the stage
+	while Time.get_ticks_msec() < at_first + 200:
+		await process_frame
+	var at_burst: int = Time.get_ticks_msec()
+	var sent: Dictionary = base
+	for step in range(1, 6):
+		var next: Dictionary = _rc_world_241(0, 1, Vector2(20 * step, 0))
+		client.apply_snapshot(_rc_codec_241(SnapshotCaptureScript251.delta(next, sent)))
+		sent = next
+	client._render()
+	var want: float = float(at_burst - RemoteClientScript241.INTERP_MSEC - at_first) / float(at_burst - at_first) * 100.0
+	var got: float = client.player_puppet(0).position.x
+	if absf(got - want) > 8.0:
+		failures.append("after a burst of 5 snapshots the puppet is at x %.1f, expected %.1f (blending toward the newest)" % [got, want])
+	# The adaptive delay counts the burst as one arrival: zeros for the other
+	# four would shorten the delay just when the link delivers in lumps.
+	if client._gaps.count(0) > 0:
+		failures.append("a burst of 5 snapshots recorded %d gaps of 0 ms" % client._gaps.count(0))
+	# Two in one ordinary frame is a slow PC, not a held link: both still count,
+	# so its delay is what it was.
+	await process_frame
+	var before: int = client._gaps.size()
+	for step in range(6, 8):
+		var next: Dictionary = _rc_world_241(0, 1, Vector2(20 * step, 0))
+		client.apply_snapshot(_rc_codec_241(SnapshotCaptureScript251.delta(next, sent)))
+		sent = next
+	if client._gaps.size() != before + 2:
+		failures.append("two snapshots in an ordinary frame recorded %d gaps, expected 2" % (client._gaps.size() - before))
+	await _rc_close_241(rig)
+	_scenario_completed = true
+	return failures
+## Records, on each physics tick, the input `player` holds as its physics runs.
+class InputProbe1396 extends Node:
+	var player: RigidBody2D
+	var seen: Array[Vector2] = []
+	func _physics_process(_delta: float) -> void:
+		seen.append(player.input_vector)
+## Issue #1396: relayed input that has reached the host by the start of a frame
+## moves the fighter in that frame's physics, so its snapshot shows it. It was
+## applied after physics, costing one host frame (100 ms on a host at 10 fps).
+func _scenario_online_remote_input_reaches_physics_same_tick_1396() -> Array[String]:
+	var failures: Array[String] = []
+	var rig: Dictionary = await _online_rig_239(2, failures)
+	if rig.is_empty():
+		return failures
+	var server: Node = rig["server"]
+	var relay: Node = rig["relay"]
+	var remote: WebSocketPeer = await _online_remote_239(rig, "same-tick-remote")
+	var slot_msg: Dictionary = await _online_wait_239(rig, remote, "slot") if remote != null else {}
+	if not slot_msg.has("slot"):
+		await _online_close_239(rig)
+		return ["the remote never got a slot"]
+	var probe := InputProbe1396.new()
+	probe.player = server.player_in_slot(int(slot_msg["slot"])) as RigidBody2D
+	root.add_child(probe)
+	var rest := PackedByteArray()
+	rest.resize(8)
+	_online_send_239(remote, 0, rest)
+	await _online_frames_239(10)
+	var drag := PackedByteArray()
+	drag.resize(8)
+	drag.encode_float(0, 1.0)
+	await physics_frame # before any node's physics of this tick
+	probe.seen.clear()
+	_online_send_239(remote, 0, drag)
+	for i in 4: # joiner -> relay -> host socket, all before the host's nodes run
+		remote.poll()
+		OS.delay_msec(5)
+		relay._process(0.016)
+	OS.delay_msec(5)
+	await physics_frame
+	if probe.seen.is_empty():
+		failures.append("the probe saw no physics tick")
+	elif probe.seen[0].distance_to(Vector2.RIGHT) > 0.01:
+		failures.append("the fighter's physics ran with input %s; the relayed %s had already arrived" % [probe.seen[0], Vector2.RIGHT])
+	probe.queue_free()
+	await _online_close_239(rig)
+	_scenario_completed = true
+	return failures
+## Issue #1396: a playtest names its own culprit. The host's readout and its
+## "lag:" log line split the delay into the host (its frame rate), the relay (its
+## longest pause) and each player's PC and link (frame rate, longest wait between
+## snapshots). A relay paused for 300 ms shows up as exactly that.
+func _scenario_online_lag_split_names_host_relay_network_1396() -> Array[String]:
+	var failures: Array[String] = []
+	var rig: Dictionary = await _rc_rig_241(1, failures)
+	if rig.is_empty():
+		return failures
+	var server: Node = rig["server"]
+	var relay: Node = rig["relay"]
+	var rm: Node = rig["rm"]
+	server.ping_interval_msec = 200
+	server.relay_echo_interval_msec = 200
+	server.lag_log_interval_msec = 600000 # read by hand below
+	var client: Node = await _rc_client_241(rig)
+	if not await _rc_joined_241(rig, client, failures) or not await _rc_start_round_241(rig, client, failures):
+		await _rc_close_241(rig)
+		return failures
+	var slot: int = client.slot
+	if not await _wait_for_239(func() -> bool: return int(server.slot_client_lag(slot)["fps"]) >= 0 and server.relay_stall_msec >= 0, 5000):
+		failures.append("no client frame rate (%s) or relay pause (%d) arrived" % [server.slot_client_lag(slot), server.relay_stall_msec])
+		await _rc_close_241(rig)
+		return failures
+	await _wait_for_239(func() -> bool: return false, 600)
+	server.lag_log_line() # starts a fresh window
+	relay.set_process(false)
+	await _wait_for_239(func() -> bool: return false, 300)
+	relay.set_process(true)
+	await _wait_for_239(func() -> bool: return false, 800)
+	var line: String = server.lag_log_line()
+	print("      %s" % line)
+	var shape := RegEx.create_from_string("^lag: host_fps=(\\d+) host_frame_max=\\d+ host_leg=\\d+ relay_stall=(\\d+) \\| slot %d ping=\\d+ felt=-?\\d+ fps=\\d+ snapshot_gap=(\\d+) quiet=(\\d+)$" % slot)
+	var found: RegExMatch = shape.search(line)
+	if found == null:
+		failures.append("the log line reads '%s'" % line)
+	else:
+		if int(found.get_string(2)) < 250:
+			failures.append("a relay paused 300 ms reported a stall of %s ms" % found.get_string(2))
+		if int(found.get_string(3)) < 250:
+			failures.append("a 300 ms hole in the snapshots reported as %s ms" % found.get_string(3))
+	# A seat that has stopped answering says so: its other numbers are old ones.
+	server.ping_interval_msec = 600000
+	await _wait_for_239(func() -> bool: return false, 1200)
+	var silent: String = server.lag_log_line()
+	var quiet: RegExMatch = RegEx.create_from_string("quiet=(\\d+)").search(silent)
+	if quiet == null or int(quiet.get_string(1)) < 900:
+		failures.append("a seat silent for 1.2 s reads '%s'" % silent)
+	server.ping_interval_msec = 200
+	# The same numbers on screen, under each player and on the host's line.
+	var readout := preload("res://scripts/PingReadout.gd")
+	await _wait_for_239(func() -> bool: return server.relay_rtt_msec >= 0, 3000)
+	rm.set("_ping_readout_next_msec", 0)
+	rm.call("_ping_readout_tick")
+	var lag: Dictionary = server.slot_client_lag(slot)
+	var label: Label = rm.get_node(rm.score_label_path).get_parent().get_node_or_null(readout.NODE_NAME) as Label
+	var text: String = label.text if label != null else ""
+	for want: String in [tr("HOST_LEG_MS") % server.relay_rtt_msec, tr("HOST_FPS") % server.host_fps(),
+			tr("RELAY_STALL_MS") % server.relay_stall_msec, tr("FPS_VALUE") % int(lag["fps"]),
+			tr("SNAPSHOT_GAP_MS") % int(lag["gap"])]:
+		if not text.contains(want):
+			failures.append("the readout '%s' lacks '%s'" % [text, want])
+	# The time a player spent away is not a gap in their link.
+	client.leave()
+	await _wait_for_239(func() -> bool: return false, 1500)
+	if not await _rc_joined_241(rig, client, failures):
+		await _rc_close_241(rig)
+		return failures
+	await _wait_for_239(func() -> bool: return false, 800) # a few pongs
+	var back: String = server.lag_log_line() # the worst gap the new seat ever reported
+	var after: RegExMatch = RegEx.create_from_string("snapshot_gap=(-?\\d+)").search(back)
+	if after == null or int(after.get_string(1)) < 0:
+		failures.append("no snapshot gap arrived after a rejoin ('%s')" % back)
+	elif int(after.get_string(1)) >= 1000:
+		failures.append("1.5 s away and back reported as a %s ms hole in the snapshots" % after.get_string(1))
+	# An older client sends neither number, and junk is never believed.
+	var remote: WebSocketPeer = await _online_remote_239(rig, "old-build-1396")
+	var seat: Dictionary = await _online_wait_239(rig, remote, "slot")
+	var old_slot: int = int(seat.get("slot", -1))
+	for case: Array in [[{}, -1, -1], [{"fps": 30, "gap": 90}, 30, 90], [{"fps": "x", "gap": 1.0e12}, -1, -1]]:
+		if not await _ping_answer_1195(rig, remote, 0, case[0]):
+			failures.append("the second remote was never pinged")
+			break
+		var got: Dictionary = server.slot_client_lag(old_slot)
+		if got["fps"] != case[1] or got["gap"] != case[2]:
+			failures.append("a pong with %s left %s" % [case[0], got])
+	if readout.line("Old", 40, -1) != "Old  " + tr("PING_MS") % 40 or readout.host_line(-1, -1, -1) != "":
+		failures.append("unknown numbers are not left out of the readout")
+	await _rc_close_241(rig)
+	_scenario_completed = true
 	return failures
 func _scenario_remote_client_esc_menu_resume_and_leave() -> Array[String]:
 	var failures: Array[String] = []

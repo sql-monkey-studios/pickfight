@@ -200,6 +200,10 @@ PAUSED,PAUSED,PAUSIERT,PAUSE,PAUSA,PAUSADO,已暂停,一時停止,일시정지,�
 PHONE_STOCK_RANDOM,Random,Zufällig,Aléatoire,Al azar,Aleatório,随机,ランダム,무작위,Случайно
 PING_MS,%d ms,%d ms,%d ms,%d ms,%d ms,%d 毫秒,%d ms,%d ms,%d мс
 FELT_MS,delay %d ms,Verzögerung %d ms,délai %d ms,retardo %d ms,atraso %d ms,输入响应 %d 毫秒,遅延 %d ms,지연 %d ms,задержка %d мс
+FPS_VALUE,%d fps,%d fps,%d i/s,%d fps,%d fps,%d fps,%d fps,%d fps,%d к/с
+SNAPSHOT_GAP_MS,gap %d ms,Lücke %d ms,trou %d ms,pausa %d ms,pausa %d ms,断流 %d 毫秒,途切れ %d ms,끊김 %d ms,пауза %d мс
+HOST_FPS,host %d fps,Host %d fps,hôte %d i/s,anfitrión %d fps,anfitrião %d fps,主机 %d fps,ホスト %d fps,호스트 %d fps,хост %d к/с
+RELAY_STALL_MS,relay stall %d ms,Relay-Stocken %d ms,blocage du relais %d ms,parón del relé %d ms,engasgo do relay %d ms,中转卡顿 %d 毫秒,中継の停止 %d ms,중계 멈춤 %d ms,затык реле %d мс
 HOST_LEG_MS,host leg %d ms,Host-Strecke %d ms,trajet de l'hôte %d ms,tramo del anfitrión %d ms,trecho do anfitrião %d ms,主机到中转 %d 毫秒,ホスト Ping %d ms,호스트 구간 %d ms,участок хоста %d мс
 REPLAY_NOTHING,Replay: nothing recorded yet,Replay: noch nichts aufgenommen,Replay : rien d'enregistré,Repetición: aún no hay nada grabado,Replay: nada gravado ainda,回放:还没有录到内容,リプレイ: まだ記録がありません,리플레이: 아직 녹화된 게 없어요,Повтор: пока ничего не записано
 REPLAY_SAVED,Replay saved: %s,Replay gespeichert: %s,Replay enregistré : %s,Repetición guardada: %s,Replay salvo: %s,回放已保存:%s,リプレイを保存しました: %s,리플레이 저장됨: %s,Повтор сохранён: %s
