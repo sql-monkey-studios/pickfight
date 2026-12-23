@@ -1,6 +1,6 @@
 Scenario runs for the wind parts (godot 4.6.2, macOS, --fixed-fps 60).
 
-Full suite in four shards, on the branch with main merged, commit 0634ca16:
+Full suite in four shards, on the branch with main merged, commit 7e4f6f65 (the later font refresh, 0634ca16, only rewrites three font subsets):
   shard 0: 361 passed, 0 failed, 361 total
   shard 1: 361 passed, 0 failed, 361 total
   shard 2: 361 passed, 0 failed, 361 total
