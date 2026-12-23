@@ -214,3 +214,53 @@ Solo Classic round on that stage alone and swaps back to the editor afterwards.
 - **The editor's warning** (a point inside terrain, or with no part below it
   above the kill floor's surface, 20 px above its `pos`) is advice only:
   `validate()` accepts such a point.
+
+## Amendment: wind tunnels, fans and stage gusts (#1403)
+
+- **Parts.** `WindZone` (sized, never turned), `Fan` and `StageGust` (unsized,
+  one gust per stage). The schema stays 2. Settings are data with limits in
+  `CATALOGUE`; `direction` is in degrees and built as a vector, `warning_sec`
+  becomes a tunnel's `tell_sec`. A point setting may carry `min` and `max`
+  (a fan's `travel`, whose far end must also be inside the stage bounds).
+  A stage gust is built over `GUST_SIZE` (2400 x 1350, a custom stage's view
+  x1.5) about the origin, wherever its marker is.
+- **Cost limits.** At most 8 tunnels and fans together, and 4,000,000 px² of
+  tunnel and fan column area (the streaks drawn grow with area). The one stage
+  gust has a fixed size and is not counted. `wind_fault()` checks them all, for
+  `validate()` and for each editor edit.
+- **Overlap cap.** `StageBuilder` sets `push_cap` on custom wind. The pushes of
+  capped zones on one body in one tick add up to at most `WIND_CAP` (vector
+  length), before the umbrella multiplier. Built-in stages and the Gale
+  modifier's gust have no cap and take the unchanged path, so a Gale round adds
+  to a custom stage as it does to a built-in one.
+- **Geometry.** `wind_areas()` gives each part's pushed areas, which the editor
+  and the previews draw.
+- **Strength, measured.** A fighter with the pickaxe (no umbrella) on a flat
+  floor, swinging round in the rhythms of the #1400 walk test (0.6, 0.7 and
+  0.9 s a turn), the best counting. A side wind passes when the fighter gains at
+  least 200 px upwind in 6 s; an updraft passes when a fighter standing in a
+  192 x 384 tunnel gets out sideways and is back on the floor within 8 s.
+
+  | strength (px/s²) | side: px gained upwind | updraft: s to get out | umbrella: side px | umbrella: updraft s |
+  | --- | --- | --- | --- | --- |
+  | 400 | 922 | 1.22 | 13 (fail) | 3.88 |
+  | 500 | 880 | 1.27 | 12 (fail) | 2.57 |
+  | 600 | 490 | 1.27 | 12 (fail) | 3.52 |
+  | **700** | **553** | **1.28** | 13 (fail) | 3.93 |
+  | 800 | 88 (fail) | 1.28 | 10 (fail) | 1.90 |
+  | 900 | 76 (fail) | 2.87 | 9 (fail) | 1.48 |
+  | 1000 | 67 (fail) | 2.97 | 9 (fail) | 1.52 |
+  | 1500 | 7 (fail) | 2.82 | 6 (fail) | 1.48 |
+  | 2000 | 6 (fail) | 1.53 | 4 (fail) | 5.12 |
+  | 3000 | 5 (fail) | 2.28 | 2 (fail) | 6.02 |
+
+  With no wind the best rhythm walks about 1100 px in the 6 s. The side wind
+  decides: the maximum and the cap are 700, `WIND_MAX_STRENGTH`, held by
+  `wind_strength_limit_1403` (700 passes, 800 fails). This is well under the
+  built-in zones (1500 to 1800), and under gravity (1470): a custom updraft
+  slows a fall and raises a jump but does not lift a standing fighter, except
+  one under an open umbrella, whose multiplier applies after the cap. The probe
+  is a blind swing, so a skilled player does better than it does.
+- **Online protocol 8.** A protocol 7 joiner refuses the new types, so the host
+  refuses it when it joins. The parts move and gust on the joiner from the
+  host's state (`NET_VARS`, #976).
