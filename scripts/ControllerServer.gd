@@ -501,9 +501,12 @@ class RemoteSeat extends RefCounted:
 	var pong_msec: int = -1 # when its last pong arrived; -1 before one
 	var _last_was_text: bool = false
 
+	## Input fills at most MAX_QUEUED; a button press (text) may go a second's
+	## worth of presses past it, so queued movement never crowds it out (#1419).
 	func push(kind: int, payload: PackedByteArray) -> void:
-		if open and _inbox.size() < MAX_QUEUED:
-			_inbox.append([kind == RelayLinkScript.KIND_TEXT, payload])
+		var is_text: bool = kind == RelayLinkScript.KIND_TEXT
+		if open and _inbox.size() < MAX_QUEUED + (TEXT_FRAMES_PER_SEC if is_text else 0):
+			_inbox.append([is_text, payload])
 
 	func poll() -> void:
 		pass

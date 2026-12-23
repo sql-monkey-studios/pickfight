@@ -90,6 +90,14 @@ const NEW_CODE_MAX_TRIES: int = 64
 ## Refill rate (frames per second) and bucket size; frames beyond it are dropped.
 const CLIENT_FRAMES_PER_SEC: float = 120.0
 const CLIENT_FRAME_BURST: float = 60.0
+## Issue #1419: button presses (frames whose first byte is KIND_TEXT) take from
+## a bucket of their own, so queued movement cannot use up a press's room. The
+## host acts on 20 a second per seat.
+const CLIENT_TEXT_FRAMES_PER_SEC: float = 20.0
+const CLIENT_TEXT_FRAME_BURST: float = 20.0
+## RelayLink.KIND_TEXT, kept here as the other wire values are: the relay
+## redeploys only when relay/ changes.
+const KIND_TEXT: int = 1
 ## "bad_room" refusals one IP may earn per window before every join from it is
 ## refused unread (a room-code guesser). Only when the IP is real (`ip_cap_enabled`).
 const BAD_ROOM_LIMIT: int = 20
@@ -203,6 +211,7 @@ class Room:
 	var clients: Dictionary = {} # peer id (int) -> WebSocketPeer
 	var client_ips: Dictionary = {} # peer id (int) -> IP String
 	var client_buckets: Dictionary = {} # peer id (int) -> [tokens float, last refill msec int]
+	var client_text_buckets: Dictionary = {} # the same, for KIND_TEXT frames (#1419)
 	var host_ip: String = ""
 	var last_traffic_msec: int = 0
 	var token: String = ""
@@ -775,6 +784,7 @@ func _join_room(peer: WebSocketPeer, code: String, now: int, ip: String = "") ->
 	room.clients[id] = peer
 	room.client_ips[id] = ip
 	room.client_buckets[id] = [CLIENT_FRAME_BURST, now]
+	room.client_text_buckets[id] = [CLIENT_TEXT_FRAME_BURST, now]
 	room.last_traffic_msec = now
 	_send_json(peer, {"t": "welcome", "peer": id})
 	_send_json(room.host, {"t": "joined", "peer": id})
@@ -795,16 +805,15 @@ func _rooms_hosted_by(ip: String) -> int:
 			held += 1
 	return held
 
-## Takes one frame from the client's bucket; false when it is empty (the frame is
-## dropped). Refills at CLIENT_FRAMES_PER_SEC up to CLIENT_FRAME_BURST.
-static func _take_frame_token(room: Room, id: int, now: int) -> bool:
-	var bucket: Array = room.client_buckets.get(id, [CLIENT_FRAME_BURST, now])
-	var tokens: float = minf(CLIENT_FRAME_BURST,
-			float(bucket[0]) + float(now - int(bucket[1])) * CLIENT_FRAMES_PER_SEC / 1000.0)
+## Takes one frame from client `id`'s entry in `buckets`; false when it is empty
+## (the frame is dropped). Refills at `rate` per second up to `burst`.
+static func _take_frame_token(buckets: Dictionary, id: int, now: int, rate: float, burst: float) -> bool:
+	var bucket: Array = buckets.get(id, [burst, now])
+	var tokens: float = minf(burst, float(bucket[0]) + float(now - int(bucket[1])) * rate / 1000.0)
 	var ok: bool = tokens >= 1.0
 	if ok:
 		tokens -= 1.0
-	room.client_buckets[id] = [tokens, now]
+	buckets[id] = [tokens, now]
 	return ok
 
 ## Client seats the IP holds across every room.
@@ -854,7 +863,9 @@ func _pump_room(room: Room, now: int) -> void:
 					continue
 				if pkt.size() > CLIENT_FRAME_MAX_BYTES:
 					continue # #580: never forward what could overflow the host's buffer
-				if not _take_frame_token(room, id, now):
+				var is_press: bool = not pkt.is_empty() and pkt[0] == KIND_TEXT
+				if not (_take_frame_token(room.client_text_buckets, id, now, CLIENT_TEXT_FRAMES_PER_SEC, CLIENT_TEXT_FRAME_BURST) if is_press
+						else _take_frame_token(room.client_buckets, id, now, CLIENT_FRAMES_PER_SEC, CLIENT_FRAME_BURST)):
 					continue # a client flooding the host: excess dropped silently
 				var framed := PackedByteArray([id])
 				framed.append_array(pkt)
@@ -863,6 +874,7 @@ func _pump_room(room: Room, now: int) -> void:
 			room.clients.erase(id)
 			room.client_ips.erase(id)
 			room.client_buckets.erase(id)
+			room.client_text_buckets.erase(id)
 			_send_json(room.host, {"t": "left", "peer": id})
 
 ## A host control message: {"t":"drop","peer":N} (issue #580), or
@@ -888,6 +900,7 @@ func _host_control(room: Room, text: String, now: int) -> void:
 	room.clients.erase(id)
 	room.client_ips.erase(id)
 	room.client_buckets.erase(id)
+	room.client_text_buckets.erase(id)
 	# Closed through _closing so what the host sent it first (the "closed" notice)
 	# is flushed before the socket goes.
 	_closing.append(Pending.new(client, now + CLOSE_GRACE_MSEC))
@@ -902,6 +915,7 @@ func _close_room(room: Room, reason: String, erase: bool) -> void:
 	room.clients.clear()
 	room.client_ips.clear()
 	room.client_buckets.clear()
+	room.client_text_buckets.clear()
 	if room.host.get_ready_state() == WebSocketPeer.STATE_OPEN:
 		if reason == "idle_timeout":
 			_refuse(room.host, reason)
