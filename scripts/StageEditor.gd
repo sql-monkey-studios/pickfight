@@ -691,8 +691,9 @@ func _fix_selection() -> void:
 		_clear_selection()
 
 ## The item at world point `p`: {"kind": "part"/"spawn"/"weapon_spawn",
-## "index": i}, or {}. Spawns are on top, then weapon spawns, then platforms
-## (the last drawn first), then the kill floor.
+## "index": i}, or {}. Spawns are on top, then weapon spawns, then parts (the
+## last drawn first, a fan's housing and a gust's marker among them), then wind
+## tunnels, then the kill floor.
 func item_at(p: Vector2) -> Dictionary:
 	var spawns: Array = _spawns()
 	for i in range(spawns.size() - 1, -1, -1):
@@ -706,9 +707,9 @@ func item_at(p: Vector2) -> Dictionary:
 			return {"kind": "weapon_spawn", "index": i}
 	var parts: Array = _parts()
 	var tolerance: float = PICK_PX / _zoom
-	for air: bool in [false, true]: # wind lies under the terrain (#1403)
+	for air: bool in [false, true]: # a tunnel is all air, and lies under the terrain (#1403)
 		for i in range(parts.size() - 1, -1, -1):
-			if _is_box(i) and StageDefScript.is_wind(parts[i]["type"]) == air and _part_has_point(parts[i], p, tolerance * 0.5):
+			if _is_box(i) and (StageDefScript.wind_kind(parts[i]["type"]) == "tunnel") == air and _part_has_point(parts[i], p, tolerance * 0.5):
 				return {"kind": "part", "index": i}
 	var kill: int = _kill_floor_index()
 	if kill >= 0 and absf(_vec(parts[kill]["pos"]).y - p.y) <= tolerance:
@@ -1918,6 +1919,12 @@ func frame_stage() -> void:
 	for part: Dictionary in _parts():
 		if part.get("type") == StageDefScript.KILL_FLOOR:
 			points.append(_vec(part["pos"]))
+		elif StageDefScript.wind_kind(part.get("type")) == "fan": # its column and travel (#1403)
+			points.append(_vec(part["pos"]))
+			for area: PackedVector2Array in StageDefScript.wind_areas(part) + StageDefScript.wind_swept(part):
+				points.append_array(area)
+		elif StageDefScript.wind_kind(part.get("type")) == "gust": # it blows everywhere
+			points.append(_vec(part["pos"]))
 		else:
 			points.append_array(StageDefScript.world_outline(part))
 	for s: Variant in _spawns() + _weapon_spawns():
@@ -2104,8 +2111,12 @@ func _draw_world() -> void:
 		if _is_box(i) and StageDefScript.is_wind(parts[i]["type"]):
 			_draw_wind(i, hovered)
 	for i in parts.size():
-		if _is_box(i) and not StageDefScript.is_wind(parts[i]["type"]):
+		if not _is_box(i):
+			continue
+		if not StageDefScript.is_wind(parts[i]["type"]):
 			_draw_part(i, hovered)
+		elif StageDefScript.wind_kind(parts[i]["type"]) != "tunnel": # solid, in list order as the round builds it
+			_draw_wind_marker(i, hovered)
 	var kill: int = _kill_floor_index()
 	if kill >= 0:
 		_draw_kill_floor(kill, hovered)
@@ -2200,7 +2211,7 @@ func _draw_part(i: int, hovered: Dictionary) -> void:
 
 ## A wind part (#1403): the area it pushes (StageDef.wind_areas(), a fan's sweep
 ## limits and travel end outlined, all it sweeps and travels over filled
-## faintly), arrows the way it pushes, and a fan's housing or a gust's marker.
+## faintly) and arrows the way it pushes.
 func _draw_wind(i: int, hovered: Dictionary) -> void:
 	var part: Dictionary = _parts()[i]
 	var selected: bool = _sel_kind == "part" and _sel_index == i
@@ -2243,11 +2254,18 @@ func _draw_wind(i: int, hovered: Dictionary) -> void:
 			for r in rows:
 				_draw_arrow(box.position + box.size * Vector2((c + 0.5) / columns, (r + 0.5) / rows), aim,
 					Color(air, 0.45 if part["type"] == "StageGust" else 0.9))
-	if part["type"] != "WindZone": # what is picked and dragged
-		var half: Vector2 = (StageDefScript.part_geometry(part)["size"] as Vector2) * 0.5
-		_world.draw_rect(Rect2(at - half, half * 2.0), Color(UiThemeScript.INK, 0.85))
-		_world.draw_rect(Rect2(at - half, half * 2.0), rim, false, 2.0 / _zoom)
-		_draw_arrow(at, aim, Color.WHITE)
+
+## A fan's housing or a gust's marker: what is picked and dragged.
+func _draw_wind_marker(i: int, hovered: Dictionary) -> void:
+	var part: Dictionary = _parts()[i]
+	var lit: bool = hovered.get("kind") == "part" and hovered.get("index") == i
+	var rim: Color = SELECT_COLOR if _sel_kind == "part" and _sel_index == i \
+			else (HOVER_COLOR if lit else Color(WindZoneScript.WIND_COLOR, 0.6))
+	var at: Vector2 = _vec(part["pos"])
+	var half: Vector2 = (StageDefScript.part_geometry(part)["size"] as Vector2) * 0.5
+	_world.draw_rect(Rect2(at - half, half * 2.0), Color(UiThemeScript.INK, 0.85))
+	_world.draw_rect(Rect2(at - half, half * 2.0), rim, false, 2.0 / _zoom)
+	_draw_arrow(at, Vector2.from_angle(deg_to_rad(_aim_of(part))), Color.WHITE)
 
 ## An arrow WIND_ARROW_PX long on screen, centred on `at`, pointing along `way`.
 func _draw_arrow(at: Vector2, way: Vector2, color: Color) -> void:

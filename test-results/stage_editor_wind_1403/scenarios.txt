@@ -1,0 +1,17 @@
+Scenario runs for the wind parts (godot 4.6.2, macOS, --fixed-fps 60).
+
+Full suite in four shards, on the branch with main merged, commit 0634ca16:
+  shard 0: 361 passed, 0 failed, 361 total
+  shard 1: 361 passed, 0 failed, 361 total
+  shard 2: 361 passed, 0 failed, 361 total
+  shard 3: 361 passed, 0 failed, 361 total
+
+After the last review fixes (StageEditor.gd and the editor scenario), every scenario named stage_, wind, fan, gust or preview:
+  142 passed, 0 failed, 142 total
+
+Wind scenarios in that run:
+  PASS  wind_strength_limit_1403
+  PASS  stage_def_wind_1403
+  PASS  wind_pushes_along_arrow_1403
+  PASS  stage_editor_wind_parts_1403
+  PASS  wind_parts_online_1403

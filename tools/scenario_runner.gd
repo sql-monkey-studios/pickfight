@@ -73779,7 +73779,7 @@ func _scenario_stage_editor_wind_parts_1403() -> Array[String]:
 		editor.pick_part("WindZone")
 		_drag_1401(editor, Vector2(1000, -800), Vector2(2000, 200)))
 	editor.set_tool("select")
-	editor.select_at(Vector2(0, -304))
+	editor.select_at(Vector2(-900, -304)) # the tunnel, clear of the fan and the marker on it
 	refused.call("too much wind by the width slider", func() -> void:
 		editor.set_param("column_length", 800.0)
 		editor.set_param("column_width", 400.0))
@@ -73815,6 +73815,31 @@ func _scenario_stage_editor_wind_parts_1403() -> Array[String]:
 	var problem: String = editor.test_play()
 	if problem != "" or went.is_empty():
 		failures.append("test play: '%s' %s" % [problem, went])
+	# A fan under a platform is still picked, and Home frames a far fan's column.
+	editor.new_stage()
+	editor.pick_part("Fan")
+	_editor_click_1398(editor, Vector2(96, -296))
+	var under: int = (editor.working_def()["parts"] as Array).size() - 1
+	editor.pick_part("Platform")
+	_editor_click_1398(editor, Vector2(96, -296))
+	editor.set_tool("select")
+	if editor.item_at(Vector2(96, -296)) != {"kind": "part", "index": under + 1}:
+		failures.append("the platform over the fan is not the top pick: %s" % editor.item_at(Vector2(96, -296)))
+	editor.new_stage()
+	editor.pick_part("Platform")
+	_editor_click_1398(editor, Vector2(96, -296))
+	editor.pick_part("Fan")
+	_editor_click_1398(editor, Vector2(96, -296))
+	editor.set_tool("select")
+	var top: Dictionary = editor.item_at(Vector2(96, -296))
+	if top.is_empty() or editor.working_def()["parts"][top["index"]]["type"] != "Fan":
+		failures.append("a fan placed over a platform is not picked: %s" % top)
+	editor.new_stage()
+	editor.pick_part("Fan")
+	_editor_click_1398(editor, Vector2(2000, -296))
+	editor.frame_stage()
+	if not (editor._visible_world_rect() as Rect2).has_point(Vector2(2000, -296)):
+		failures.append("Home left a far fan out: %s" % editor._visible_world_rect())
 	_stage_editor_reset_1047()
 	editor.queue_free()
 	CustomStages1047.dir_override = ""
