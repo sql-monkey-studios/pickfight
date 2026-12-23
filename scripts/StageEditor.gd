@@ -2604,7 +2604,7 @@ func _refresh_settings() -> void:
 					_show_number(slider as Range, part_key, float(params[key][axis]))
 			continue
 		var control: Control = _settings_rows.find_child("Param_" + key, true, false)
-		if control == null or not params.has(key):
+		if control == null or not params.has(key) or bool((specs[key] as Dictionary).get("aim", false)):
 			continue
 		match String(specs[key]["type"]):
 			"bool":
@@ -2676,11 +2676,18 @@ func _build_settings(entry: Dictionary) -> void:
 					control = slider
 			"point":
 				var at: Array = _parts()[_sel_index].get("params", {}).get(key, _arr(spec["default"]))
+				var group := VBoxContainer.new()
+				group.name = "Param_" + key
+				group.add_theme_constant_override("separation", 2)
+				_settings_rows.add_child(group)
 				for axis in 2:
 					var slider: HSlider = _slider_row(key + ["_x", "_y"][axis], tr(String(spec[["label", "label_y"][axis]])),
 						[spec["min"][axis], spec["max"][axis], spec["step"]], float(at[axis]), compact)
 					slider.value_changed.connect(_set_point_axis.bind(key, axis))
 					_settings_rows.add_child(slider)
+					var head: Node = _settings_rows.find_child("Head_" + key + ["_x", "_y"][axis], false, false)
+					head.reparent(group)
+					slider.reparent(group)
 			"choice":
 				_settings_rows.add_child(ScreenKitScript.themed_label(label, TEXT_PX, UiThemeScript.INK_BOLD_LABEL))
 				var picker := OptionButton.new()
@@ -2729,6 +2736,8 @@ func _build_angle_field(title: String) -> void:
 			edit.accept_event())
 	_angle_edit = edit
 	row.add_child(edit)
+	if title == "STAGE_PARAM_DIRECTION": # the "direction" setting's control
+		edit.name = "Param_direction"
 
 ## The selected part's angle as the field shows it.
 func _angle_text() -> String:
