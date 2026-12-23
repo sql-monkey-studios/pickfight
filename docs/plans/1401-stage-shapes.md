@@ -52,3 +52,16 @@ Fixed comparison SHA: ef05e420 (origin/main). Branch: `feat/issue-1401-shape-par
 | H2 editor draws what the round builds | scenario comparing outlines; screenshot | `test-results/1401/*.png` |
 | H3 translations, FEATURES.md, CJK fonts | `bash tools/game/pf-cjk-refresh.sh` | diff |
 | Gate | boot check, full suite, CI | PR checks |
+
+## Closeout
+
+- Built as D1 (data and play) and D2 (editor), one Sonnet worker each, then one
+  fix worker for the review findings.
+- Review (spec/standards reviewer and an adversarial one) found: accepted
+  polygons building with no collision at some turns, concave pieces, a loose
+  coverage slack, a slow bot route search on many shapes, drawn corners lost to
+  Ctrl+Z or leaving, and a slow freehand simplify. All fixed with scenarios.
+  The slack and the triangulation refusal have no failing case to test.
+- Deviation: `test-results/` was not cleared; it holds earlier tickets'
+  evidence.
+- Evidence: `test-results/1401/`.

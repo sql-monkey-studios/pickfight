@@ -1,0 +1,28 @@
+#1401 verification, commit 6a516ac7, 2026-12-23
+
+== fresh clone: stage_*, bot_*, cjk_*, *_1401
+PASS  stage_shape_def_presets_and_polygon_validate_1401
+PASS  stage_shape_round_trips_save_json_online_1401
+PASS  stage_shape_outline_matches_editor_and_preview_1401
+PASS  fighter_stands_and_walks_across_each_shape_1401
+PASS  bot_route_map_of_shapes_1401
+PASS  bot_crosses_a_stage_built_from_shapes_1401
+PASS  stage_editor_presets_place_edit_1401
+PASS  stage_editor_polygon_tool_1401
+PASS  stage_editor_freehand_tool_1401
+PASS  stage_editor_corner_edit_1401
+PASS  stage_editor_shape_refusals_1401
+PASS  stage_editor_shapes_save_test_play_1401
+PASS  stage_shape_keeps_collision_at_every_turn_1401
+PASS  stage_shape_pieces_stay_convex_1401
+PASS  stage_shape_split_fuzz_1401
+PASS  bot_route_search_cost_on_many_shapes_1401
+PASS  stage_editor_draft_is_not_lost_1401
+PASS  stage_editor_freehand_cost_1401
+195 passed, 0 failed, 195 total
+
+== full suite, four shards, before the review fixes (54dfb9da)
+353 passed, 0 failed, 353 total
+354 passed, 0 failed, 354 total
+353 passed, 0 failed, 353 total
+354 passed, 0 failed, 354 total
