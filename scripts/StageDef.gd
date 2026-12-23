@@ -245,24 +245,44 @@ static func corner_count(part: Dictionary) -> int:
 ## Why a shape cannot have this outline, or "" when it can. Where it may stand
 ## is checked with the whole part, by `validate()`.
 static func outline_problem(outline: PackedVector2Array) -> String:
+	match outline_fault(outline):
+		"corners":
+			return "needs %d to %d corners" % [MIN_CORNERS, MAX_CORNERS]
+		"number":
+			return "has a corner that is not a number"
+		"oversize":
+			return "is oversize (max %dx%d)" % [int(MAX_PART_WIDTH), int(MAX_PART_HEIGHT)]
+		"edge":
+			return "has an edge shorter than %d px" % int(MIN_EDGE)
+		"crosses":
+			return "crosses or touches itself"
+		"area":
+			return "covers less than %d px²" % int(MIN_SHAPE_AREA)
+		"pieces":
+			return "cannot be split into convex pieces"
+	return ""
+
+## Which rule `outline_problem()` would give, as a word the editor translates
+## ("corners", "number", "oversize", "edge", "crosses", "area", "pieces"), or "".
+static func outline_fault(outline: PackedVector2Array) -> String:
 	var n: int = outline.size()
 	if n < MIN_CORNERS or n > MAX_CORNERS: # before anything that grows with them
-		return "needs %d to %d corners" % [MIN_CORNERS, MAX_CORNERS]
+		return "corners"
 	for p: Vector2 in outline:
 		if not p.is_finite():
-			return "has a corner that is not a number"
+			return "number"
 	var box: Rect2 = outline_box(outline)
 	if box.size.x > MAX_PART_WIDTH + BOUNDS_SLACK or box.size.y > MAX_PART_HEIGHT + BOUNDS_SLACK:
-		return "is oversize (max %dx%d)" % [int(MAX_PART_WIDTH), int(MAX_PART_HEIGHT)]
+		return "oversize"
 	for i in n:
 		if outline[i].distance_to(outline[(i + 1) % n]) < MIN_EDGE - BOUNDS_SLACK:
-			return "has an edge shorter than %d px" % int(MIN_EDGE)
+			return "edge"
 	if _touches_itself(outline):
-		return "crosses or touches itself"
+		return "crosses"
 	if _area(outline) < MIN_SHAPE_AREA - BOUNDS_SLACK:
-		return "covers less than %d px²" % int(MIN_SHAPE_AREA)
+		return "area"
 	if convex_pieces(outline).is_empty():
-		return "cannot be split into convex pieces"
+		return "pieces"
 	return ""
 
 ## `outline` as convex polygons that cover it, for a part turned `turn` radians,

@@ -1308,6 +1308,12 @@ const SCENARIO_NAMES: PackedStringArray = [
 	"fighter_stands_and_walks_across_each_shape_1401",
 	"bot_route_map_of_shapes_1401",
 	"bot_crosses_a_stage_built_from_shapes_1401",
+	"stage_editor_presets_place_edit_1401",
+	"stage_editor_polygon_tool_1401",
+	"stage_editor_freehand_tool_1401",
+	"stage_editor_corner_edit_1401",
+	"stage_editor_shape_refusals_1401",
+	"stage_editor_shapes_save_test_play_1401",
 	"heckler_award_for_most_landed_boos_1085",
 	"crumbling_ledge_plays_crack_once_per_cycle_1083",
 	"fan_plays_whoosh_on_entry_once_per_second_1084",
@@ -4502,6 +4508,18 @@ func _run_scenario(name: String) -> Array[String]:
 			return await _scenario_bot_route_map_of_shapes_1401()
 		"bot_crosses_a_stage_built_from_shapes_1401":
 			return await _scenario_bot_crosses_a_stage_built_from_shapes_1401()
+		"stage_editor_presets_place_edit_1401":
+			return await _scenario_stage_editor_presets_place_edit_1401()
+		"stage_editor_polygon_tool_1401":
+			return await _scenario_stage_editor_polygon_tool_1401()
+		"stage_editor_freehand_tool_1401":
+			return await _scenario_stage_editor_freehand_tool_1401()
+		"stage_editor_corner_edit_1401":
+			return await _scenario_stage_editor_corner_edit_1401()
+		"stage_editor_shape_refusals_1401":
+			return await _scenario_stage_editor_shape_refusals_1401()
+		"stage_editor_shapes_save_test_play_1401":
+			return await _scenario_stage_editor_shapes_save_test_play_1401()
 		"bot_turns_its_anchor_only_on_a_turned_rectangle_1400":
 			return await _scenario_bot_turns_its_anchor_only_on_a_turned_rectangle_1400()
 
@@ -69337,7 +69355,7 @@ func _scenario_stage_editor_palette_place_tune_undo_1398() -> Array[String]:
 	var failures: Array[String] = []
 	_stage_editor_reset_1047()
 	var editor: Node = await _stage_editor_1047()
-	if editor.palette_tabs() != ["Terrain", "Launch", "Markers"] or editor.palette_items("Markers") != ["Spawn"] or editor.palette_items("Terrain") != ["Platform", "Ramp", "Triangle", "Circle", "HalfCircle", "RoundedSlab"]:
+	if editor.palette_tabs() != ["Terrain", "Launch", "Markers"] or editor.palette_items("Markers") != ["Spawn"] or editor.palette_items("Terrain") != ["Platform", "Ramp", "Triangle", "Circle", "HalfCircle", "RoundedSlab", "PolygonTool", "FreehandTool"]:
 		failures.append("tabs %s, terrain %s, markers %s" % [editor.palette_tabs(), editor.palette_items("Terrain"), editor.palette_items("Markers")])
 	(editor.find_child("Tab_Launch", true, false) as Button).pressed.emit()
 	var item: Button = editor.find_child("Item_BouncePad", true, false) as Button
@@ -71053,5 +71071,728 @@ func _scenario_bot_crosses_a_stage_built_from_shapes_1401() -> Array[String]:
 			if up_at < 0.0:
 				failures.append("%s: the bot never reached the ledge in 40 s (at %s)" % [case, player.global_position])
 			await _teardown(stage, false)
+	_scenario_completed = true
+	return failures
+
+# --- Issue #1401: the shape tools in the editor --------------------------------
+
+## A fresh editor on a new stage, with no notice over its canvas.
+func _shape_editor_1401() -> Node:
+	_put_away_notice_1398()
+	_stage_editor_reset_1047()
+	return await _stage_editor_1047()
+
+func _part_1401(editor: Node, i: int) -> Dictionary:
+	return editor.working_def()["parts"][i]
+
+func _at_1401(part: Dictionary) -> Vector2:
+	return Vector2(part["pos"][0], part["pos"][1])
+
+func _size_1401(part: Dictionary) -> Vector2:
+	return Vector2(part["size"][0], part["size"][1])
+
+func _drag_1401(editor: Node, from: Vector2, to: Vector2, shift: bool = false) -> void:
+	editor.world_press(from, MOUSE_BUTTON_LEFT, shift)
+	editor.world_drag(to, shift)
+	editor.world_release(to, shift)
+
+func _clicks_1401(editor: Node, points: Array) -> void:
+	for p: Vector2 in points:
+		_editor_click_1398(editor, p)
+
+## A freehand drag through `points`.
+func _stroke_1401(editor: Node, points: PackedVector2Array) -> void:
+	editor.world_press(points[0])
+	for p: Vector2 in points:
+		editor.world_drag(p)
+	editor.world_release(points[points.size() - 1])
+
+## The straight runs between `corners` as a mouse would report them.
+func _walked_1401(corners: Array, steps: int = 40) -> PackedVector2Array:
+	var out := PackedVector2Array()
+	for i in corners.size() - 1:
+		for k in steps:
+			out.append((corners[i] as Vector2).lerp(corners[i + 1], float(k) / steps))
+	out.append(corners[corners.size() - 1])
+	return out
+
+## What the editor shows for a translation `key`, filled with `args`.
+func _say_1401(key: String, args: Variant = null) -> String:
+	var text: String = TranslationServer.translate(key)
+	if text == key:
+		return "no translation for " + key
+	return text if args == null else text % args
+
+func _same_points_1401(a: PackedVector2Array, b: PackedVector2Array) -> bool:
+	if a.size() != b.size():
+		return false
+	for i in a.size():
+		if a[i].distance_to(b[i]) > 0.01:
+			return false
+	return true
+
+## Every polygon of the editor's stage has its "pos" at the centre of its
+## corners' box, and the stage passes StageDef.
+func _check_polygons_1401(editor: Node, what: String, failures: Array[String]) -> void:
+	var checked: Dictionary = StageDef1049.validate(editor.working_def())
+	if not checked["ok"]:
+		failures.append("%s: %s" % [what, checked["reason"]])
+	for part: Dictionary in editor.working_def()["parts"]:
+		if part["type"] == "Polygon":
+			var centre: Vector2 = StageDef1049.outline_box(StageDef1049.local_outline(part)).get_center()
+			if centre.length() > 0.01:
+				failures.append("%s: 'pos' is %s off the centre of the outline's box" % [what, centre])
+
+## Each preset is placed from the palette, moved, resized no smaller than its
+## least size, turned, flipped (the ramp), deleted, and each step undone and redone.
+func _scenario_stage_editor_presets_place_edit_1401() -> Array[String]:
+	var failures: Array[String] = []
+	var editor: Node = await _shape_editor_1401()
+	for type: String in PRESET_SHAPES_1401:
+		editor.new_stage()
+		(editor.find_child("Item_" + type, true, false) as Button).pressed.emit()
+		_editor_click_1398(editor, Vector2(-300, -400))
+		var placed: Dictionary = _part_1401(editor, 2)
+		if placed["type"] != type or _size_1401(placed) != StageDef1049.CATALOGUE[type]["default_size"] or editor.undo_depth() != 1:
+			failures.append("%s: placed %s in %d steps" % [type, placed, editor.undo_depth()])
+			continue
+		editor.undo()
+		var gone: int = editor.working_def()["parts"].size()
+		editor.redo()
+		if gone != 2 or _part_1401(editor, 2) != placed:
+			failures.append("%s: undo left %d parts, redo gave %s" % [type, gone, _part_1401(editor, 2)])
+		editor.set_tool("select")
+		_drag_1401(editor, _at_1401(placed) + Vector2(0, 8), _at_1401(placed) + Vector2(64, 40))
+		var moved: Dictionary = _part_1401(editor, 2)
+		if _at_1401(moved) != _at_1401(placed) + Vector2(64, 32) or moved["size"] != placed["size"] or editor.undo_depth() != 2:
+			failures.append("%s: moved to %s from %s" % [type, moved, placed])
+		var grip: Vector2 = editor.handle_point(4)
+		_drag_1401(editor, grip, grip + Vector2(40, 24))
+		var grown: Dictionary = _part_1401(editor, 2)
+		if _size_1401(grown) != _size_1401(moved) + Vector2(40, 24) or editor.undo_depth() != 3:
+			failures.append("%s: resized to %s" % [type, grown["size"]])
+		grip = editor.handle_point(4)
+		_drag_1401(editor, grip, grip - Vector2(3000, 3000))
+		var small: Dictionary = _part_1401(editor, 2)
+		if _size_1401(small) != StageDef1049.min_size(type) or not StageDef1049.validate(editor.working_def())["ok"]:
+			failures.append("%s: shrunk to %s, its least is %s" % [type, small["size"], StageDef1049.min_size(type)])
+		editor.undo()
+		var knob: Vector2 = editor.rotate_handle_point()
+		var centre: Vector2 = _at_1401(grown)
+		_drag_1401(editor, knob, centre + (knob - centre).rotated(deg_to_rad(30.0)))
+		var turned: Dictionary = _part_1401(editor, 2)
+		editor.rotate_selected(15.0)
+		if float(turned.get("rotation", 0.0)) != 30.0 or float(_part_1401(editor, 2).get("rotation", 0.0)) != 45.0:
+			failures.append("%s: turned to %s then %s" % [type, turned.get("rotation"), _part_1401(editor, 2).get("rotation")])
+		if type == "Ramp":
+			var level: PackedVector2Array = StageDef1049.local_outline(_part_1401(editor, 2))
+			(editor.find_child("Param_flipped", true, false) as CheckButton).button_pressed = true
+			var flipped: PackedVector2Array = StageDef1049.local_outline(_part_1401(editor, 2))
+			var drawn: PackedVector2Array = editor.drawn_part(2)["corners"]
+			if flipped == level or not _same_points_1401(drawn, StageDef1049.world_outline(_part_1401(editor, 2))):
+				failures.append("Ramp: the flip changed nothing: %s" % [flipped])
+			editor.undo()
+			if StageDef1049.local_outline(_part_1401(editor, 2)) != level:
+				failures.append("Ramp: undo did not unflip it")
+			editor.redo()
+			if StageDef1049.local_outline(_part_1401(editor, 2)) != flipped:
+				failures.append("Ramp: redo did not flip it again")
+		var last: Dictionary = _part_1401(editor, 2)
+		if not editor.delete_selected() or editor.working_def()["parts"].size() != 2:
+			failures.append("%s: not deleted" % type)
+		editor.undo()
+		if editor.working_def()["parts"].size() != 3 or _part_1401(editor, 2) != last:
+			failures.append("%s: undo of the delete gave %s" % [type, editor.working_def()["parts"]])
+		editor.redo()
+		if editor.working_def()["parts"].size() != 2:
+			failures.append("%s: redo did not delete it again" % type)
+	editor.queue_free()
+	await process_frame
+	_scenario_completed = true
+	return failures
+
+## The polygon tool: corners by click (mouse and seam), closed by the first one
+## or Enter, the last taken back, and what is drawn dropped by Escape, a tool
+## change, undo, a load and test-play.
+func _scenario_stage_editor_polygon_tool_1401() -> Array[String]:
+	var failures: Array[String] = []
+	var editor: Node = await _shape_editor_1401()
+	editor.show_tab("Markers")
+	await _tap_key(KEY_G)
+	var item: Button = editor.find_child("Item_PolygonTool", true, false) as Button
+	if editor.current_tool() != "polygon" or item == null or not item.visible or not item.button_pressed or item.icon == null:
+		failures.append("G did not pick the polygon tool in the Terrain tab: %s" % editor.current_tool())
+	var square: Array = [Vector2(-200, -400), Vector2(200, -400), Vector2(200, -296), Vector2(-200, -296)]
+	_editor_click_1398(editor, Vector2(-203, -397)) # snapped to the grid
+	_clicks_1401(editor, square.slice(1))
+	if editor.draft_points() != PackedVector2Array(square) or editor.working_def()["parts"].size() != 2 or editor.undo_depth() != 0:
+		failures.append("four clicks made %s, %d parts" % [editor.draft_points(), editor.working_def()["parts"].size()])
+	_editor_click_1398(editor, Vector2(-200, -400))
+	var made: Dictionary = _part_1401(editor, 2) if editor.working_def()["parts"].size() == 3 else {}
+	if made.get("type") != "Polygon" or not editor.draft_points().is_empty() or editor.undo_depth() != 1 or editor.selection() != {"kind": "part", "index": 2}:
+		failures.append("closing on the first corner gave %s, %d steps" % [made, editor.undo_depth()])
+	elif _at_1401(made) != Vector2(0, -348) or not _same_points_1401(StageDef1049.world_outline(made), PackedVector2Array(square)):
+		failures.append("the polygon is at %s with %s" % [made["pos"], StageDef1049.world_outline(made)])
+	_check_polygons_1401(editor, "a clicked polygon", failures)
+	# Its card, with the hint on corner editing, covers no palette button.
+	await process_frame
+	await process_frame
+	var card: Rect2 = editor.settings_panel().get_global_rect()
+	var shape_button: Button = editor.find_child("Item_FreehandTool", true, false) as Button
+	if card.end.y > shape_button.get_global_rect().position.y:
+		failures.append("the polygon's card %s covers the palette at %s" % [card, shape_button.get_global_rect()])
+	editor.undo()
+	var gone: int = editor.working_def()["parts"].size()
+	editor.redo()
+	if gone != 2 or editor.working_def()["parts"].size() != 3:
+		failures.append("undo and redo of a polygon gave %d then %d parts" % [gone, editor.working_def()["parts"].size()])
+	# Enter closes; under three it says so and keeps the corners.
+	_clicks_1401(editor, [Vector2(-600, -400), Vector2(-400, -400)])
+	await _tap_key(KEY_ENTER)
+	if editor.draft_points().size() != 2 or editor.message_text() != _say_1401("STAGE_EDITOR_SHAPE_CORNERS", [3, 32]):
+		failures.append("Enter on two corners: %s '%s'" % [editor.draft_points(), editor.message_text()])
+	_editor_click_1398(editor, Vector2(-504, -304))
+	await _tap_key(KEY_ENTER)
+	if editor.working_def()["parts"].size() != 4 or not editor.draft_points().is_empty() or editor.message_text() != "":
+		failures.append("Enter did not close the triangle: '%s'" % editor.message_text())
+	# Taking corners back: Backspace, Delete and a right-click, never a part.
+	_clicks_1401(editor, [Vector2(400, -600), Vector2(600, -600), Vector2(600, -504), Vector2(400, -504)])
+	await _tap_key(KEY_BACKSPACE)
+	await _tap_key(KEY_DELETE)
+	editor.world_press(Vector2(0, -348), MOUSE_BUTTON_RIGHT)
+	if editor.draft_points() != PackedVector2Array([Vector2(400, -600)]) or editor.working_def()["parts"].size() != 4:
+		failures.append("taking corners back left %s and %d parts" % [editor.draft_points(), editor.working_def()["parts"].size()])
+	var before: Dictionary = editor.working_def()
+	await _tap_key(KEY_ESCAPE)
+	if not editor.draft_points().is_empty() or editor.working_def() != before or editor.current_tool() != "polygon":
+		failures.append("Escape left %s" % [editor.draft_points()])
+	var corner: Array = [Vector2(400, -600), Vector2(600, -600)]
+	for way: String in ["select", "freehand", "platform part", "undo", "redo", "new", "open", "test"]:
+		editor.set_tool("polygon")
+		_clicks_1401(editor, corner)
+		if editor.draft_points().size() != 2:
+			failures.append("%s: the fixture drew %s" % [way, editor.draft_points()])
+		match way:
+			"select", "freehand":
+				editor.set_tool(way)
+			"platform part":
+				editor.pick_part("Platform")
+			"undo":
+				editor.undo()
+			"redo":
+				editor.redo()
+			"new":
+				editor.new_stage()
+			"open":
+				_stages_dir_1047()
+				editor.save_stage()
+				editor.set_tool("polygon")
+				_clicks_1401(editor, corner)
+				editor.open_key(editor.saved_key())
+				CustomStages1047.dir_override = ""
+			"test":
+				StageTestPlayEd1047.change_scene = func(_path: String) -> void: pass
+				if editor.test_play() != "":
+					failures.append("test-play refused: %s" % editor.message_text())
+				_stage_editor_reset_1047()
+		if not editor.draft_points().is_empty():
+			failures.append("%s kept the corners drawn: %s" % [way, editor.draft_points()])
+	# A click shifted off the grid keeps to whole px.
+	editor.new_stage()
+	editor.set_tool("polygon")
+	editor.world_press(Vector2(-103.4, -401.6), MOUSE_BUTTON_LEFT, true)
+	if editor.draft_points() != PackedVector2Array([Vector2(-103, -402)]):
+		failures.append("Shift placed %s" % [editor.draft_points()])
+	# With the real mouse.
+	editor.new_stage()
+	editor.set_tool("polygon")
+	editor.frame_stage()
+	await process_frame
+	for p: Vector2 in [Vector2(-96, -200), Vector2(96, -200), Vector2(0, -96), Vector2(-96, -200)]:
+		var at: Vector2 = _editor_screen_1398(editor, p)
+		_editor_motion_1398(at, false)
+		_editor_button_1398(at, MOUSE_BUTTON_LEFT, true)
+		_editor_button_1398(at, MOUSE_BUTTON_LEFT, false)
+	if editor.working_def()["parts"].size() != 3 or _part_1401(editor, 2)["type"] != "Polygon":
+		failures.append("four mouse clicks made no polygon: %s" % [editor.draft_points()])
+	editor.queue_free()
+	await process_frame
+	_stage_editor_reset_1047()
+	_scenario_completed = true
+	return failures
+
+## A circle of `radius` px about (0, -400) drawn past its start.
+func _scribble_1401(radius: float, bumps: float = 0.0, samples: int = 90) -> PackedVector2Array:
+	var out := PackedVector2Array()
+	for i in samples + 1:
+		var turn: float = TAU * 1.1 * i / samples
+		var r: float = radius + bumps * sin(40.0 * turn) + 1.5 * sin(7.0 * turn)
+		out.append(Vector2(0, -400) + Vector2.from_angle(turn) * r)
+	return out
+
+## A lumpy ring run on past its start, over the same line but sampled elsewhere.
+func _retraced_1401() -> PackedVector2Array:
+	var out := PackedVector2Array()
+	for i in 121:
+		var t: float = TAU * 1.05 * i / 120.0
+		out.append(Vector2(0, -400) + Vector2(cos(t) * (140.0 + 30.0 * sin(3.0 * t)), sin(t) * (90.0 + 20.0 * cos(5.0 * t))))
+	return out
+
+## A ring that comes in 10 px a turn, so running past the start crosses nothing.
+func _inward_1401() -> PackedVector2Array:
+	var out := PackedVector2Array()
+	for i in 91:
+		var turn: float = TAU * 1.12 * i / 90.0
+		out.append(Vector2(0, -400) + Vector2.from_angle(turn) * (150.0 - 10.0 * turn / TAU))
+	return out
+
+## Freehand: a drag becomes a polygon on release, closed, simplified under the
+## corner cap and editable; a click draws nothing, a crossing stroke is refused.
+func _scenario_stage_editor_freehand_tool_1401() -> Array[String]:
+	var failures: Array[String] = []
+	var editor: Node = await _shape_editor_1401()
+	editor.set_view(Vector2(0, -200), 1.0)
+	await _tap_key(KEY_F)
+	var item: Button = editor.find_child("Item_FreehandTool", true, false) as Button
+	if editor.current_tool() != "freehand" or item == null or not item.button_pressed or item.icon == null:
+		failures.append("F did not pick the freehand tool: %s" % editor.current_tool())
+	# [name, stroke, least corners, most, area]
+	var cases: Array = [
+		["a circle run past its start", _scribble_1401(120.0), 8, 32, PI * 120.0 * 120.0],
+		["a ring retraced past its start", _retraced_1401(), 8, 32, PI * 140.0 * 90.0],
+		["a circle run past its start just inside", _inward_1401(), 8, 32, PI * 145.0 * 145.0],
+		["a jagged circle", _scribble_1401(200.0, 24.0, 900), 8, 32, PI * 200.0 * 200.0],
+		["a square short of closing", _walked_1401([Vector2(-100, -500), Vector2(100, -500), Vector2(100, -300), Vector2(-100, -300),
+				Vector2(-100, -494)]), 4, 4, 40000.0],
+		["a square run over its start", _walked_1401([Vector2(-40, -500), Vector2(100, -500), Vector2(100, -300), Vector2(-100, -300),
+				Vector2(-100, -500), Vector2(-20, -502)]), 4, 6, 40000.0],
+	]
+	for case: Array in cases:
+		editor.new_stage()
+		_stroke_1401(editor, case[1])
+		if editor.working_def()["parts"].size() != 3:
+			failures.append("%s: not placed: '%s'" % [case[0], editor.message_text()])
+			continue
+		var outline: PackedVector2Array = StageDef1049.world_outline(_part_1401(editor, 2))
+		if outline.size() < case[2] or outline.size() > case[3]:
+			failures.append("%s: %d corners" % [case[0], outline.size()])
+		if absf(_area_1401(outline) - case[4]) > case[4] * 0.12:
+			failures.append("%s: covers %.0f, drew about %.0f" % [case[0], _area_1401(outline), case[4]])
+		if editor.undo_depth() != 1 or editor.selection() != {"kind": "part", "index": 2}:
+			failures.append("%s: %d steps, selected %s" % [case[0], editor.undo_depth(), editor.selection()])
+		_check_polygons_1401(editor, case[0], failures)
+		editor.undo()
+		var gone: int = editor.working_def()["parts"].size()
+		editor.redo()
+		if gone != 2 or editor.working_def()["parts"].size() != 3:
+			failures.append("%s: undo and redo gave %d parts" % [case[0], gone])
+		# Its corners drag like any polygon's, with the freehand tool still picked.
+		# Undo dropped the selection with the shape, so pick it again.
+		editor.select_at(_at_1401(_part_1401(editor, 2)))
+		var was: Vector2 = editor.corner_point(0)
+		var out: Vector2 = (was - _at_1401(_part_1401(editor, 2))).normalized() * 40.0
+		_drag_1401(editor, was, was + out)
+		if editor.undo_depth() != 2 or editor.working_def()["parts"].size() != 3 or editor.corner_point(0).distance_to(was + out) > 8.0:
+			failures.append("%s: its corner did not drag: '%s'" % [case[0], editor.message_text()])
+	# However far in or out, and however unsteady the hand, running on past the
+	# start still makes a shape.
+	for zoom: float in [0.3, 0.5, 0.72, 1.0, 2.0]:
+		for jitter: float in [0.0, 1.0, 3.0]:
+			for overrun: float in [1.05, 1.15]:
+				editor.new_stage()
+				editor.set_view(Vector2(0, -200), zoom)
+				var shaky := PackedVector2Array()
+				for i in 121:
+					var t: float = TAU * overrun * i / 120.0
+					shaky.append(Vector2(0, -400) + Vector2(cos(t) * (140.0 + 30.0 * sin(3.0 * t)), sin(t) * (90.0 + 20.0 * cos(5.0 * t)))
+							+ Vector2.from_angle(2.4 * i) * jitter)
+				_stroke_1401(editor, shaky)
+				if editor.working_def()["parts"].size() != 3 or absf(_area_1401(StageDef1049.world_outline(_part_1401(editor, 2))) - PI * 140.0 * 90.0) > PI * 140.0 * 90.0 * 0.12:
+					failures.append("zoom %.2f, jitter %.0f, run to %.2f: '%s' %d parts" % [zoom, jitter, overrun, editor.message_text(), editor.working_def()["parts"].size()])
+	editor.set_view(Vector2(0, -200), 1.0)
+	editor.new_stage()
+	_editor_click_1398(editor, Vector2(0, -400))
+	if editor.working_def()["parts"].size() != 2 or editor.undo_depth() != 0 or editor.message_text() != "":
+		failures.append("a click drew something: '%s'" % editor.message_text())
+	var eight := PackedVector2Array()
+	for i in 121:
+		var t: float = 0.7 + TAU * i / 120.0
+		eight.append(Vector2(200.0 * sin(t), -400.0 + 80.0 * sin(2.0 * t)))
+	_stroke_1401(editor, eight)
+	if editor.working_def()["parts"].size() != 2 or editor.message_text() != _say_1401("STAGE_EDITOR_SHAPE_CROSSES"):
+		failures.append("a figure of eight: '%s'" % editor.message_text())
+	_stroke_1401(editor, _walked_1401([Vector2(-200, -400), Vector2(200, -400)]))
+	if editor.working_def()["parts"].size() != 2 or editor.message_text() != _say_1401("STAGE_EDITOR_SHAPE_CORNERS", [3, 32]):
+		failures.append("a straight line: '%s'" % editor.message_text())
+	# A stroke in progress is dropped by Escape, undo and a tool change.
+	var ring: PackedVector2Array = _scribble_1401(100.0)
+	for way: String in ["escape", "undo", "tool"]:
+		editor.world_press(ring[0])
+		for p: Vector2 in ring:
+			editor.world_drag(p)
+		match way:
+			"escape":
+				await _tap_key(KEY_ESCAPE)
+			"undo":
+				editor.undo()
+			"tool":
+				editor.set_tool("select")
+		editor.world_release(ring[ring.size() - 1])
+		if editor.working_def()["parts"].size() != 2:
+			failures.append("%s did not drop the stroke" % way)
+		editor.set_tool("freehand")
+	# With the real mouse.
+	var square: PackedVector2Array = _walked_1401([Vector2(-96, -296), Vector2(96, -296), Vector2(96, -104),
+			Vector2(-96, -104), Vector2(-96, -296)], 8)
+	_editor_motion_1398(_editor_screen_1398(editor, square[0]), false)
+	_editor_button_1398(_editor_screen_1398(editor, square[0]), MOUSE_BUTTON_LEFT, true)
+	for p: Vector2 in square:
+		_editor_motion_1398(_editor_screen_1398(editor, p), true)
+	_editor_button_1398(_editor_screen_1398(editor, square[square.size() - 1]), MOUSE_BUTTON_LEFT, false)
+	if editor.working_def()["parts"].size() != 3 or StageDef1049.local_outline(_part_1401(editor, 2)).size() != 4:
+		failures.append("a mouse-drawn square: '%s', %d parts" % [editor.message_text(), editor.working_def()["parts"].size()])
+	editor.queue_free()
+	await process_frame
+	_stage_editor_reset_1047()
+	_scenario_completed = true
+	return failures
+
+## A selected polygon's corners drag, a dot adds one and a right-click removes
+## one, level and turned: nothing else moves in the world, "pos" stays at the
+## box's centre, each is one undo step, never under three, and a small shape
+## still moves and turns.
+func _scenario_stage_editor_corner_edit_1401() -> Array[String]:
+	var failures: Array[String] = []
+	var editor: Node = await _shape_editor_1401()
+	_stages_dir_1047()
+	for turn: float in [0.0, 30.0]:
+		var stored: Dictionary = CustomStages1047.save(_shape_def_1401([_polygon_part_1401(L_CORNERS_1401, [0.0, -300.0], turn)],
+				"Corners %d" % int(turn)), PackedStringArray(), true)
+		editor.open_key(String(stored.get("key", "")))
+		editor.set_tool("select")
+		editor.set_view(Vector2(0, -300), 1.0)
+		editor.select_at(StageDef1049.world_outline(_part_1401(editor, 1))[1].lerp(_at_1401(_part_1401(editor, 1)), 0.05))
+		var start: Dictionary = editor.working_def()
+		var before: PackedVector2Array = editor.drawn_part(1)["corners"]
+		# Drag corner 1.
+		var was: Vector2 = editor.corner_point(1)
+		_drag_1401(editor, was, was + Vector2(64, -32))
+		var want: PackedVector2Array = before.duplicate()
+		want[1] = (was + Vector2(64, -32)).snappedf(8.0)
+		var got: PackedVector2Array = editor.drawn_part(1)["corners"]
+		if not _same_points_1401(got, want) or editor.undo_depth() != 1:
+			failures.append("turned %d: dragging corner 1 gave %s, wanted %s" % [turn, got, want])
+		_check_polygons_1401(editor, "turned %d: a dragged corner" % turn, failures)
+		var dragged: Dictionary = editor.working_def()
+		editor.undo()
+		var undone: Dictionary = editor.working_def()
+		editor.redo()
+		if undone != start or editor.working_def() != dragged:
+			failures.append("turned %d: undo or redo of a corner drag" % turn)
+		editor.undo()
+		# A dot adds a corner: clicked, then dragged.
+		var dot: Vector2 = editor.midpoint_point(0)
+		_editor_click_1398(editor, dot)
+		want = before.duplicate()
+		want.insert(1, dot)
+		if not _same_points_1401(editor.drawn_part(1)["corners"], want) or editor.undo_depth() != 1:
+			failures.append("turned %d: the dot gave %s, wanted %s" % [turn, editor.drawn_part(1)["corners"], want])
+		_check_polygons_1401(editor, "turned %d: an added corner" % turn, failures)
+		editor.undo()
+		if editor.working_def() != start:
+			failures.append("turned %d: undo did not take the corner out" % turn)
+		_drag_1401(editor, dot, dot + Vector2(0, -40))
+		want[1] = (dot + Vector2(0, -40)).snappedf(8.0)
+		if not _same_points_1401(editor.drawn_part(1)["corners"], want) or editor.undo_depth() != 1:
+			failures.append("turned %d: adding and dragging gave %s in %d steps" % [turn, editor.drawn_part(1)["corners"], editor.undo_depth()])
+		_check_polygons_1401(editor, "turned %d: a dragged dot" % turn, failures)
+		editor.undo()
+		# Right-click removes corner 2.
+		editor.world_press(editor.corner_point(2), MOUSE_BUTTON_RIGHT)
+		want = before.duplicate()
+		want.remove_at(2)
+		if editor.working_def()["parts"].size() != 3 or not _same_points_1401(editor.drawn_part(1)["corners"], want) or editor.undo_depth() != 1:
+			failures.append("turned %d: deleting corner 2 gave %s, %d parts, '%s'" % [turn, editor.drawn_part(1)["corners"],
+					editor.working_def()["parts"].size(), editor.message_text()])
+		_check_polygons_1401(editor, "turned %d: a deleted corner" % turn, failures)
+		var deleted: Dictionary = editor.working_def()
+		editor.undo()
+		undone = editor.working_def()
+		editor.redo()
+		if undone != start or editor.working_def() != deleted:
+			failures.append("turned %d: undo or redo of a corner delete" % turn)
+		# The real mouse drags a corner too.
+		editor.undo()
+		was = editor.corner_point(0)
+		_editor_drag_1398(editor, was, was + Vector2(-40, -40))
+		if editor.corner_point(0).distance_to((was + Vector2(-40, -40)).snappedf(8.0)) > 0.1:
+			failures.append("turned %d: the mouse did not drag corner 0: %s" % [turn, editor.corner_point(0)])
+		# A press beside a corner, under the platform tool, edits no corner.
+		editor.undo()
+		editor.pick_part("Platform")
+		was = editor.corner_point(0)
+		_drag_1401(editor, was, was + Vector2(-200, -200))
+		if _part_1401(editor, 1) != start["parts"][1] or editor.working_def()["parts"].size() != 4:
+			failures.append("turned %d: the platform tool edited a corner" % turn)
+	# Never under three corners.
+	editor.new_stage()
+	editor.set_tool("polygon")
+	_clicks_1401(editor, [Vector2(-96, -400), Vector2(96, -400), Vector2(0, -296), Vector2(-96, -400)])
+	var triangle: Dictionary = editor.working_def()
+	editor.world_press(Vector2(0, -296), MOUSE_BUTTON_RIGHT)
+	if editor.working_def() != triangle or editor.delete_corner(0) or editor.message_text() != _say_1401("STAGE_EDITOR_SHAPE_CORNERS", [3, 32]):
+		failures.append("a triangle lost a corner: '%s', %s" % [editor.message_text(), editor.working_def()["parts"]])
+	# A right-click away from its corners still deletes the shape.
+	editor.world_press(Vector2(0, -368), MOUSE_BUTTON_RIGHT)
+	if editor.working_def()["parts"].size() != 2:
+		failures.append("right-clicking the shape did not delete it")
+	# A small shape, zoomed far out and close in, still moves by its middle and turns by its handle.
+	for zoom: float in [0.1, 0.5, 1.0, 2.0]:
+		for corners: Array in [[Vector2(-16, -416), Vector2(16, -416), Vector2(16, -384), Vector2(-16, -384)],
+				[Vector2(-16, -416), Vector2(16, -416), Vector2(16, -400)]]:
+			editor.new_stage()
+			editor.set_view(Vector2(0, -300), 2.0)
+			editor.set_tool("polygon")
+			_clicks_1401(editor, corners)
+			editor.close_polygon()
+			editor.set_tool("select")
+			editor.set_view(Vector2(0, -300), zoom)
+			var part: Dictionary = _part_1401(editor, 2)
+			var middle: Vector2 = Vector2.ZERO
+			for p: Vector2 in StageDef1049.world_outline(part):
+				middle += p / corners.size()
+			_drag_1401(editor, middle, middle + Vector2(64, 0))
+			var moved: Dictionary = _part_1401(editor, 2)
+			if _at_1401(moved) != _at_1401(part) + Vector2(64, 0) or moved["params"] != part["params"]:
+				failures.append("zoom %.1f, %d corners: a middle drag changed %s into %s" % [zoom, corners.size(), part, moved])
+			var knob: Vector2 = editor.rotate_handle_point()
+			var centre: Vector2 = _at_1401(moved)
+			_drag_1401(editor, knob, centre + (knob - centre).rotated(deg_to_rad(45.0)))
+			if float(_part_1401(editor, 2).get("rotation", 0.0)) != 45.0 or _part_1401(editor, 2)["params"] != part["params"]:
+				failures.append("zoom %.1f, %d corners: the turn handle gave %s" % [zoom, corners.size(), _part_1401(editor, 2)])
+	# Escape with nothing drawn drops the selection, so a corner can start the next shape.
+	editor.set_tool("polygon")
+	await _tap_key(KEY_ESCAPE)
+	if not editor.selection().is_empty():
+		failures.append("Escape did not drop the selection")
+	editor.queue_free()
+	await process_frame
+	_stage_editor_reset_1047()
+	CustomStages1047.dir_override = ""
+	_scenario_completed = true
+	return failures
+
+## A refused outline or edit says why in the player's language and changes
+## nothing: crossing, too small, too short an edge, oversize, out of bounds, the
+## shape's and the stage's corner caps, the part cap and the capacity.
+func _scenario_stage_editor_shape_refusals_1401() -> Array[String]:
+	var failures: Array[String] = []
+	var editor: Node = await _shape_editor_1401()
+	_stages_dir_1047()
+	editor.set_view(Vector2(0, -300), 1.0)
+	editor.set_tool("polygon")
+	var bow: Array = [Vector2(-96, -400), Vector2(96, -296), Vector2(96, -400), Vector2(-96, -296)]
+	var cases: Array = [
+		["a bow tie", bow, _say_1401("STAGE_EDITOR_SHAPE_CROSSES")],
+		["too small", [Vector2(0, -400), Vector2(16, -400), Vector2(0, -384)], _say_1401("STAGE_EDITOR_SHAPE_SMALL", 256)],
+		["oversize", [Vector2(-1104, -400), Vector2(1104, -400), Vector2(0, -296)], _say_1401("STAGE_EDITOR_SHAPE_OVERSIZE", [2000, 1000])],
+		["out of bounds", [Vector2(3984, -400), Vector2(4096, -400), Vector2(4048, -296)], _say_1401("STAGE_EDITOR_SHAPE_OUT_OF_BOUNDS")],
+	]
+	for case: Array in cases:
+		var start: Dictionary = editor.working_def()
+		_clicks_1401(editor, case[1])
+		if editor.close_polygon() or editor.working_def() != start or editor.undo_depth() != 0 or editor.message_text() != case[2]:
+			failures.append("%s: '%s', %d steps" % [case[0], editor.message_text(), editor.undo_depth()])
+		if editor.draft_points().size() != (case[1] as Array).size():
+			failures.append("%s: the corners drawn were not kept: %s" % [case[0], editor.draft_points()])
+		editor.cancel_draft()
+		if editor.message_text() != "":
+			failures.append("%s: the refusal stayed after cancelling: '%s'" % [case[0], editor.message_text()])
+	# An edit that would cross or bring two corners together is not applied.
+	_clicks_1401(editor, [Vector2(-96, -400), Vector2(96, -400), Vector2(96, -296), Vector2(-96, -296)])
+	editor.close_polygon()
+	editor.set_tool("select")
+	var square: Dictionary = editor.working_def()
+	for case: Array in [["across", Vector2(0, -200), false, _say_1401("STAGE_EDITOR_SHAPE_CROSSES")],
+			["onto its neighbour", Vector2(94, -400), true, _say_1401("STAGE_EDITOR_SHAPE_SHORT_EDGE", 4)],
+			["far away", Vector2(-3000, -400), false, _say_1401("STAGE_EDITOR_SHAPE_OVERSIZE", [2000, 1000])]]:
+		_drag_1401(editor, Vector2(-96, -400), case[1], case[2])
+		if editor.working_def() != square or editor.undo_depth() != 1 or editor.message_text() != case[3]:
+			failures.append("a corner dragged %s: '%s', %s" % [case[0], editor.message_text(), editor.working_def()["parts"][2]])
+	_drag_1401(editor, Vector2(-96, -400), Vector2(-120, -400))
+	if editor.message_text() != "" or editor.undo_depth() != 2:
+		failures.append("an accepted edit left '%s'" % editor.message_text())
+	# Thirty-two corners a polygon: a 33rd is not taken, by click or by a dot.
+	editor.new_stage()
+	editor.set_tool("polygon")
+	for i in 32:
+		editor.world_press(Vector2(0, -500) + Vector2.from_angle(TAU * i / 32) * 400.0, MOUSE_BUTTON_LEFT, true)
+	editor.world_press(Vector2(0, -500), MOUSE_BUTTON_LEFT, true)
+	if editor.draft_points().size() != 32 or editor.message_text() != _say_1401("STAGE_EDITOR_SHAPE_CORNERS", [3, 32]):
+		failures.append("a 33rd click: %d corners, '%s'" % [editor.draft_points().size(), editor.message_text()])
+	if not editor.close_polygon():
+		failures.append("32 corners were refused: '%s'" % editor.message_text())
+	editor.set_tool("select")
+	var round_one: Dictionary = editor.working_def()
+	_editor_click_1398(editor, editor.midpoint_point(0))
+	if editor.working_def() != round_one or editor.undo_depth() != 1 or editor.message_text() != _say_1401("STAGE_EDITOR_SHAPE_CORNERS", [3, 32]):
+		failures.append("a dot on 32 corners: '%s'" % editor.message_text())
+	# 256 corners over the stage's shapes: ten circles and a 16-gon fill it.
+	editor.new_stage()
+	editor.pick_part("Circle")
+	for i in 10:
+		_editor_click_1398(editor, Vector2(-900 + 200 * i, -600))
+	editor.set_tool("polygon")
+	for i in 16:
+		editor.world_press(Vector2(0, -200) + Vector2.from_angle(TAU * i / 16) * 160.0, MOUSE_BUTTON_LEFT, true)
+	editor.close_polygon()
+	var full: Dictionary = editor.working_def()
+	var steps: int = editor.undo_depth()
+	var cap: String = _say_1401("STAGE_EDITOR_SHAPE_STAGE_CORNERS", 256)
+	if full["parts"].size() != 13 or not StageDef1049.validate(full)["ok"]:
+		failures.append("256 corners: %d parts, '%s'" % [full["parts"].size(), editor.message_text()])
+	_clicks_1401(editor, [Vector2(-96, 0), Vector2(96, 0), Vector2(0, 96)])
+	if editor.close_polygon() or editor.working_def() != full or editor.message_text() != cap:
+		failures.append("a polygon past 256 corners: '%s'" % editor.message_text())
+	editor.cancel_draft()
+	editor.pick_part("Circle")
+	_editor_click_1398(editor, Vector2(0, 100))
+	if editor.working_def() != full or editor.message_text() != cap:
+		failures.append("a circle past 256 corners: '%s'" % editor.message_text())
+	editor.set_tool("select")
+	editor.select_at(Vector2(0, -200))
+	_editor_click_1398(editor, editor.midpoint_point(0))
+	if editor.working_def() != full or editor.undo_depth() != steps or editor.message_text() != cap:
+		failures.append("a dot past 256 corners: '%s'" % editor.message_text())
+	# The part cap and the capacity.
+	var many: Array = []
+	for i in 62:
+		many.append({"type": "Platform", "pos": [-1800.0 + 60.0 * i, -700.0], "size": [40.0, 16.0]})
+	var pads: Array = []
+	for i in 48:
+		pads.append({"type": "BouncePad", "pos": [-1800.0 + 70.0 * i, -700.0], "size": [60.0, 16.0]})
+	# The fixture adds a platform and a kill floor, 1 capacity each.
+	pads.append({"type": "Platform", "pos": [0.0, 300.0], "size": [400.0, 24.0]})
+	for case: Array in [["64 parts", many, _say_1401("STAGE_EDITOR_TOO_MANY_PARTS", 64)],
+			["99 of 100 capacity", pads, _say_1401("STAGE_EDITOR_OVER_CAPACITY", [2, 1])]]:
+		var def: Dictionary = _shape_def_1401(case[1], case[0])
+		var stored: Dictionary = CustomStages1047.save(def, PackedStringArray(), true)
+		editor.open_key(String(stored.get("key", "")))
+		var before: Dictionary = editor.working_def()
+		editor.set_tool("freehand")
+		_stroke_1401(editor, _walked_1401([Vector2(-96, -400), Vector2(96, -400), Vector2(0, -296), Vector2(-96, -400)]))
+		if not stored["ok"] or editor.working_def() != before or editor.message_text() != case[2]:
+			failures.append("%s: %d parts, '%s' %s" % [case[0], editor.working_def()["parts"].size(), editor.message_text(), stored.get("reason", "")])
+	# Every message is in strings.csv in nine languages.
+	var keys: Dictionary = {}
+	var csv := FileAccess.open("res://translations/strings.csv", FileAccess.READ)
+	while not csv.eof_reached():
+		var line: PackedStringArray = csv.get_csv_line()
+		keys[line[0]] = line
+	for key: String in ["STAGE_EDITOR_TOOL_FREEHAND", "STAGE_EDITOR_POLYGON_HINT", "STAGE_EDITOR_SHAPE_CORNERS", "STAGE_EDITOR_SHAPE_CROSSES",
+			"STAGE_EDITOR_SHAPE_SHORT_EDGE", "STAGE_EDITOR_SHAPE_SMALL", "STAGE_EDITOR_SHAPE_OVERSIZE", "STAGE_EDITOR_SHAPE_UNSPLITTABLE",
+			"STAGE_EDITOR_SHAPE_OUT_OF_BOUNDS", "STAGE_EDITOR_SHAPE_STAGE_CORNERS"]:
+		var row: PackedStringArray = keys.get(key, PackedStringArray())
+		if row.size() != 10 or row.has(""):
+			failures.append("%s is not in strings.csv in nine languages" % key)
+			continue
+		for k in range(2, 10):
+			if row[k].count("%d") != row[1].count("%d"):
+				failures.append("%s: column %d has other placeholders: %s" % [key, k, row[k]])
+	editor.queue_free()
+	await process_frame
+	_stage_editor_reset_1047()
+	CustomStages1047.dir_override = ""
+	_scenario_completed = true
+	return failures
+
+## Every preset, a polygon and a freehand shape made in the editor are saved,
+## reopened the same, built into the test-play round, and the editor comes back
+## from it as it was left.
+func _scenario_stage_editor_shapes_save_test_play_1401() -> Array[String]:
+	var failures: Array[String] = []
+	_test_play_reset_1047()
+	var editor: Node = await _shape_editor_1401()
+	_stages_dir_1047()
+	for i in PRESET_SHAPES_1401.size():
+		editor.pick_part(PRESET_SHAPES_1401[i])
+		_editor_click_1398(editor, Vector2(-640 + 320 * i, -400))
+	editor.set_param("flipped", true) # the slab has no such setting
+	editor.select_at(Vector2(-640, -390))
+	if not editor.set_param("flipped", true):
+		failures.append("the ramp would not flip")
+	editor.rotate_selected(15.0)
+	editor.set_tool("polygon")
+	_clicks_1401(editor, [Vector2(-600, -200), Vector2(-400, -200), Vector2(-400, -104), Vector2(-600, -104), Vector2(-600, -200)])
+	editor.set_tool("freehand")
+	_stroke_1401(editor, _walked_1401([Vector2(304, -200), Vector2(600, -200), Vector2(456, -40), Vector2(304, -200)]))
+	editor.set_stage_name("Shaped")
+	var def: Dictionary = editor.working_def()
+	var saved: Dictionary = editor.save_stage()
+	if def["parts"].size() != 9 or not bool(saved["ok"]):
+		failures.append("%d parts, not saved: %s" % [def["parts"].size(), saved.get("reason", "")])
+	editor.new_stage()
+	editor.open_key("Shaped")
+	if editor.working_def() != def:
+		failures.append("reopened as %s, saved %s" % [editor.working_def(), def])
+	# Left with the polygon tool, a shape selected and one step to undo.
+	editor.set_tool("select")
+	editor.select_at(Vector2(-500, -152))
+	var grip: Vector2 = editor.corner_point(0)
+	_drag_1401(editor, grip, grip + Vector2(-32, 0))
+	editor.set_tool("polygon")
+	_editor_click_1398(editor, Vector2(800, -600)) # a corner still being drawn
+	editor.cancel_draft()
+	editor.select_at(Vector2(-500, -152))
+	editor.set_view(Vector2(40, -200), 0.8)
+	var left: Dictionary = editor.working_def()
+	var selected: Dictionary = editor.selection()
+	var steps: int = editor.undo_depth()
+	var drawn: Array = []
+	for i in range(1, left["parts"].size()):
+		drawn.append(editor.drawn_part(i)["corners"] if left["parts"][i]["type"] != "KillFloor" else null)
+	StageTestPlayEd1047.change_scene = _record_scene_1047
+	if editor.test_play() != "" or not StageTestPlayEd1047.active:
+		failures.append("test-play refused: %s" % editor.message_text())
+	editor.queue_free()
+	await process_frame
+	# The round itself: its only stage is this one, shapes and all.
+	var rig: Dictionary = _koth_stage_rig(STAGE_PATHS[0])
+	var rm: Node = rig["rm"]
+	await _await_ticks(2)
+	if rm.stage_scenes.size() != 1:
+		failures.append("the test play rotates %d stages" % rm.stage_scenes.size())
+	var stage: Node2D = rm.stage_scenes[0].instantiate()
+	get_root().add_child(stage)
+	await process_frame
+	var built: Dictionary = _shapes_of_1401(stage)
+	if built.size() != 7:
+		failures.append("the round built %d shapes of 7: %s" % [built.size(), built.keys()])
+	for key: String in built:
+		var i: int = key.trim_prefix("Part").to_int()
+		var round_outline: PackedVector2Array = (stage.get_node(key) as Node2D).transform * (built[key]["visual"] as PackedVector2Array)
+		if i < 1 or i > drawn.size() or drawn[i - 1] == null or not _same_points_1401(round_outline, drawn[i - 1]):
+			failures.append("%s: the round's outline %s is not the editor's" % [key, round_outline])
+	stage.queue_free()
+	_scene_changes_1047.clear()
+	rm._ko_round_ended(-1)
+	rm._try_start_round()
+	if _scene_changes_1047 != [StageTestPlayEd1047.EDITOR_SCENE]:
+		failures.append("the round's end went to %s" % [_scene_changes_1047])
+	await _teardown(rig["stage"], false)
+	editor = await _stage_editor_1047()
+	if editor.working_def() != left or editor.current_tool() != "polygon" or editor.selection() != selected \
+			or editor.undo_depth() != steps or not editor.draft_points().is_empty() \
+			or editor.view()["center"] != Vector2(40, -200) or not is_equal_approx(float(editor.view()["zoom"]), 0.8):
+		failures.append("came back with tool %s, selected %s of %s, %d steps, view %s" % [editor.current_tool(), editor.selection(),
+				selected, editor.undo_depth(), editor.view()])
+	editor.undo()
+	if editor.working_def() == left:
+		failures.append("the corner drag is not undoable after test-play")
+	editor.queue_free()
+	await process_frame
+	_test_play_reset_1047()
+	_stage_editor_reset_1047()
+	CustomStages1047.dir_override = ""
 	_scenario_completed = true
 	return failures

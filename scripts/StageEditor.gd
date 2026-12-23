@@ -17,7 +17,18 @@ extends Node2D
 ## card's angle field; its resize handles turn with it. The palette along the
 ## bottom (#1398) picks any part StageDef.CATALOGUE marks placeable (or the
 ## spawn point), with a capacity meter; the card beside a selected part holds
-## its settings, built from the catalogue's param specs. The side panel holds
+## its settings, built from the catalogue's param specs.
+##
+## Shapes (#1401): the sized presets are placed like a platform. The Terrain tab
+## also holds two drawing tools that make a "Polygon": Polygon (G) takes a click
+## per corner, closed by a click on the first one or Enter (Backspace or a
+## right-click takes the last back), and Freehand (F) takes a drag, closed and
+## simplified on release. With Select or either tool, a selected polygon's
+## corners drag, a dot on an edge adds one and a right-click removes one; its
+## "pos" stays at the centre of its outline's box. A refused shape or edit says
+## why and changes nothing.
+##
+## The side panel holds
 ## the name, a live status line (StageDef's reason, or "Ready to save") and
 ## New / Open / Save / Import / Export / Test / Back to title. Modes are not
 ## edited here; a loaded definition's `modes` are kept as they are.
@@ -41,11 +52,31 @@ const TOOL_PLATFORM: String = "platform"
 const TOOL_SPAWN: String = "spawn"
 ## Placing any picked part but a platform (`picked_part()` says which).
 const TOOL_PART: String = "part"
+## The drawing tools (#1401), picked from the Terrain tab or by key.
+const TOOL_POLYGON: String = "polygon"
+const TOOL_FREEHAND: String = "freehand"
+const SHAPE_TOOLS: Array[String] = [TOOL_POLYGON, TOOL_FREEHAND]
 ## The toolbar's buttons.
 const TOOLS: Array[String] = [TOOL_SELECT, TOOL_PLATFORM, TOOL_SPAWN]
-## The palette's one item that is not a catalogue part.
+## The palette's items that are not catalogue parts.
 const SPAWN_ITEM: String = "Spawn"
 const SPAWN_ICON: String = "res://art/stage_parts/spawn.svg"
+const POLYGON_ITEM: String = "PolygonTool"
+const FREEHAND_ITEM: String = "FreehandTool"
+const FREEHAND_ICON: String = "res://art/stage_parts/freehand.svg"
+## The part the drawing tools make.
+const DRAWN_PART: String = "Polygon"
+## Screen px: the dot that adds a corner; an edge shorter than the second on
+## screen has none, so it never covers the corners.
+const MIDPOINT_PX: float = 5.0
+const MIDPOINT_MIN_EDGE_PX: float = 28.0
+## A freehand stroke: a point every so many screen px, never more than the cap,
+## and how far (screen px) simplifying may stray from it.
+const STROKE_STEP_PX: float = 2.0
+const STROKE_CAP: int = 2048
+const STROKE_TOLERANCE_PX: float = 4.0
+## How near its start, in tolerances, a stroke running past it counts as closed.
+const STROKE_REACH: float = 6.0
 const TAB_KEYS: Dictionary = {"Terrain": "STAGE_TAB_TERRAIN", "Movers": "STAGE_TAB_MOVERS", "Launch": "STAGE_TAB_LAUNCH",
 	"Surfaces": "STAGE_TAB_SURFACES", "Hazards": "STAGE_TAB_HAZARDS", "Markers": "STAGE_TAB_MARKERS"}
 
@@ -114,9 +145,14 @@ var _redo: Array[Dictionary] = []
 var _last_action: String = ""
 var _view_center: Vector2 = Vector2.ZERO
 var _zoom: float = 0.5
-## The drag in progress: {"mode": "move"/"resize"/"rotate"/"draw", ...}; {} when
-## none.
+## The drag in progress: {"mode": "move"/"resize"/"rotate"/"corner"/"draw"/
+## "freehand", ...}; {} when none.
 var _drag: Dictionary = {}
+## The polygon tool's corners so far (world), and the freehand stroke.
+var _draft := PackedVector2Array()
+var _stroke := PackedVector2Array()
+## The last shape refusal shown, cleared by the next accepted edit.
+var _refusal: String = ""
 var _panning: bool = false
 var _hover: Vector2 = Vector2.ZERO
 var _hover_valid: bool = false
@@ -256,14 +292,18 @@ func set_tool(tool_name: String) -> void:
 	if tool_name == TOOL_PLATFORM:
 		pick_part("Platform")
 		return
-	if not TOOLS.has(tool_name):
+	if not TOOLS.has(tool_name) and not SHAPE_TOOLS.has(tool_name):
 		return
 	_apply_pending_angle()
 	_end_drag()
+	if tool_name != _tool:
+		cancel_draft()
 	_tool = tool_name
 	_picked = ""
 	if tool_name == TOOL_SPAWN:
 		_tab = "Markers"
+	elif SHAPE_TOOLS.has(tool_name):
+		_tab = "Terrain"
 	_refresh()
 
 ## Picks the catalogue part to place (a palette item). False when `type` is not
@@ -273,6 +313,7 @@ func pick_part(type: String) -> bool:
 		return false
 	_apply_pending_angle()
 	_end_drag()
+	cancel_draft()
 	_picked = type
 	_tool = TOOL_PLATFORM if type == "Platform" else TOOL_PART
 	_tab = String(StageDefScript.CATALOGUE[type]["category"])
@@ -288,13 +329,15 @@ static func _is_placeable(type: String) -> bool:
 
 # --- Palette --------------------------------------------------------------------
 
-## The items under a palette tab: the catalogue's placeable parts, then the spawn
-## point under Markers.
+## The items under a palette tab: the catalogue's placeable parts, then the two
+## drawing tools under Terrain and the spawn point under Markers.
 func palette_items(category: String) -> Array[String]:
 	var out: Array[String] = []
 	for type: String in StageDefScript.CATALOGUE:
 		if _is_placeable(type) and StageDefScript.CATALOGUE[type]["category"] == category:
 			out.append(type)
+	if category == "Terrain":
+		out.append_array([POLYGON_ITEM, FREEHAND_ITEM])
 	if category == "Markers":
 		out.append(SPAWN_ITEM)
 	return out
@@ -312,12 +355,17 @@ func show_tab(category: String) -> void:
 		_tab = category
 		_refresh()
 
-## Picks a palette item: a part, or the spawn point.
+## Picks a palette item: a part, a drawing tool or the spawn point.
 func pick_item(item: String) -> void:
-	if item == SPAWN_ITEM:
-		set_tool(TOOL_SPAWN)
-	else:
-		pick_part(item)
+	match item:
+		SPAWN_ITEM:
+			set_tool(TOOL_SPAWN)
+		POLYGON_ITEM:
+			set_tool(TOOL_POLYGON)
+		FREEHAND_ITEM:
+			set_tool(TOOL_FREEHAND)
+		_:
+			pick_part(item)
 
 ## The capacity the stage's parts use, of StageDef.MAX_CAPACITY.
 func capacity_used() -> int:
@@ -460,6 +508,8 @@ func _load_def(data: Dictionary, key: String) -> void:
 	_redo.clear()
 	_last_action = ""
 	_drag = {}
+	_draft.clear()
+	_stroke.clear()
 	_clear_selection()
 	if _name_edit != null:
 		_name_edit.text = String(_def.get("name", ""))
@@ -496,6 +546,7 @@ func _push_undo(before: Dictionary) -> void:
 
 func undo() -> bool:
 	_end_drag() # a move in progress is the step undone
+	cancel_draft()
 	if _undo.is_empty():
 		return false
 	_redo.append(working_def())
@@ -505,6 +556,7 @@ func undo() -> bool:
 
 func redo() -> bool:
 	_end_drag()
+	cancel_draft()
 	if _redo.is_empty():
 		return false
 	_undo.append(working_def())
@@ -716,29 +768,422 @@ func rotate_selected(degrees: float) -> bool:
 	_end_drag()
 	return set_angle(_degrees_of(_parts()[_sel_index]) + degrees)
 
+# --- Shapes (#1401) ---------------------------------------------------------------
+
+func _refuse(text: String) -> void:
+	_message = text
+	_refusal = text
+
+func _clear_refusal() -> void:
+	if _refusal != "" and _message == _refusal:
+		_message = ""
+	_refusal = ""
+
+## A `StageDef.outline_fault()` in the player's language.
+func _fault_text(fault: String) -> String:
+	match fault:
+		"corners":
+			return _trf("STAGE_EDITOR_SHAPE_CORNERS", [StageDefScript.MIN_CORNERS, StageDefScript.MAX_CORNERS])
+		"oversize":
+			return _trf("STAGE_EDITOR_SHAPE_OVERSIZE", [int(StageDefScript.MAX_PART_WIDTH), int(StageDefScript.MAX_PART_HEIGHT)])
+		"edge":
+			return _trf("STAGE_EDITOR_SHAPE_SHORT_EDGE", int(StageDefScript.MIN_EDGE))
+		"crosses":
+			return tr("STAGE_EDITOR_SHAPE_CROSSES")
+		"area":
+			return _trf("STAGE_EDITOR_SHAPE_SMALL", int(StageDefScript.MIN_SHAPE_AREA))
+	return tr("STAGE_EDITOR_SHAPE_UNSPLITTABLE")
+
+## Why the stage cannot take this drawn part as it is, or "".
+func _shape_refusal(part: Dictionary) -> String:
+	var fault: String = StageDefScript.outline_fault(StageDefScript.local_outline(part))
+	if fault != "":
+		return _fault_text(fault)
+	var points: PackedVector2Array = StageDefScript.world_outline(part)
+	points.append(_vec(part["pos"]))
+	for p: Vector2 in points:
+		if absf(p.x) > StageDefScript.BOUNDS_X + StageDefScript.BOUNDS_SLACK or absf(p.y) > StageDefScript.BOUNDS_Y + StageDefScript.BOUNDS_SLACK:
+			return tr("STAGE_EDITOR_SHAPE_OUT_OF_BOUNDS")
+	return ""
+
+## Why `more` corners would be too many for the stage's shapes, or "".
+func _corner_cap_refusal(more: int) -> String:
+	var used: int = 0
+	for part: Dictionary in _parts():
+		used += StageDefScript.corner_count(part)
+	if more > 0 and used + more > StageDefScript.MAX_STAGE_CORNERS:
+		return _trf("STAGE_EDITOR_SHAPE_STAGE_CORNERS", StageDefScript.MAX_STAGE_CORNERS)
+	return ""
+
+## Why the stage has no room for another `type` part of `corners` corners, or "".
+func _room_refusal(type: String, corners: int) -> String:
+	var cost: int = int(StageDefScript.CATALOGUE[type]["cost"])
+	var left: int = StageDefScript.MAX_CAPACITY - capacity_used()
+	if _parts().size() >= StageDefScript.MAX_PARTS:
+		return _trf("STAGE_EDITOR_TOO_MANY_PARTS", StageDefScript.MAX_PARTS)
+	if cost > left:
+		return _trf("STAGE_EDITOR_OVER_CAPACITY", [cost, maxi(left, 0)])
+	return _corner_cap_refusal(corners)
+
+## A polygon `part` with `local` as its corners and its "pos" moved to the centre
+## of their box, so that no corner moves in the world, turned or not.
+static func _recentred(part: Dictionary, local: PackedVector2Array) -> Dictionary:
+	var centre: Vector2 = StageDefScript.outline_box(local).get_center()
+	var corners: Array = []
+	for p: Vector2 in local:
+		corners.append(_arr(p - centre))
+	var out: Dictionary = part.duplicate(true)
+	out["pos"] = _arr(_vec(part["pos"]) + centre.rotated(deg_to_rad(_degrees_of(part))))
+	out["params"]["corners"] = corners
+	return out
+
+## A polygon with `points` (world) as its outline, selected, one undo step;
+## refused (with why) when it may not be in the stage.
+func _add_polygon(points: PackedVector2Array) -> bool:
+	var part: Dictionary = _recentred({"type": DRAWN_PART, "pos": [0.0, 0.0], "params": {"corners": []}}, points)
+	var refusal: String = _room_refusal(DRAWN_PART, 0)
+	if refusal == "":
+		refusal = _shape_refusal(part)
+	if refusal == "":
+		refusal = _corner_cap_refusal(points.size())
+	if refusal != "":
+		_refuse(refusal)
+		_refresh()
+		return false
+	var before: Dictionary = working_def()
+	_parts().append(part)
+	_push_undo(before)
+	_message = ""
+	_sel_kind = "part"
+	_sel_index = _parts().size() - 1
+	_refresh()
+	return true
+
+# --- The polygon and freehand tools ---
+
+## The polygon tool's corners so far, world points.
+func draft_points() -> PackedVector2Array:
+	return _draft.duplicate()
+
+## Drops the polygon or freehand outline being drawn. True when there was one.
+func cancel_draft() -> bool:
+	var drawing: bool = not _draft.is_empty()
+	if not _drag.is_empty() and _drag["mode"] == "freehand":
+		_drag = {}
+		drawing = true
+	_draft.clear()
+	_stroke.clear()
+	if drawing:
+		_clear_refusal()
+		_refresh()
+	return drawing
+
+## Takes back the polygon tool's last corner. True when there was one.
+func remove_draft_point() -> bool:
+	if _draft.is_empty():
+		return false
+	_draft.remove_at(_draft.size() - 1)
+	_clear_refusal()
+	_refresh()
+	return true
+
+## Closes the drawn corners into a polygon. False when there is nothing to close
+## or it is refused, the corners then kept to be fixed.
+func close_polygon() -> bool:
+	if _draft.is_empty() or not _add_polygon(_draft.duplicate()):
+		return false
+	_draft.clear()
+	_refresh()
+	return true
+
+## A polygon-tool click: on the first corner closes, else it is the next corner.
+func _click_corner(p: Vector2, shift: bool) -> void:
+	var at: Vector2 = snap(p, shift)
+	var count: int = _draft.size()
+	if count >= StageDefScript.MIN_CORNERS and (at == _draft[0] or p.distance_to(_draft[0]) <= (HANDLE_PX + 3.0) / _zoom):
+		close_polygon()
+		return
+	if count > 0 and at.distance_to(_draft[count - 1]) < StageDefScript.MIN_EDGE: # a second click on the spot
+		return
+	if count >= StageDefScript.MAX_CORNERS:
+		_refuse(_fault_text("corners"))
+		return
+	if count == 0:
+		_clear_selection()
+		_message = ""
+	_draft.append(at)
+
+func _extend_stroke(p: Vector2) -> void:
+	if p.distance_to(_stroke[_stroke.size() - 1]) * _zoom < STROKE_STEP_PX:
+		return
+	_stroke.append(p)
+	if _stroke.size() >= STROKE_CAP: # an endless scribble keeps every other point
+		var thinned := PackedVector2Array()
+		for i in range(0, _stroke.size(), 2):
+			thinned.append(_stroke[i])
+		_stroke = thinned
+
+## A drawn stroke as a closed outline of at most StageDef.MAX_CORNERS whole-px
+## corners: an end run over the start is cut off, then it is simplified
+## (Ramer-Douglas-Peucker), straying `tolerance` px, or more to fit the cap.
+static func freehand_outline(stroke: PackedVector2Array, tolerance: float) -> PackedVector2Array:
+	var ring: PackedVector2Array = _cut_overshoot(stroke, tolerance * STROKE_REACH)
+	var out: PackedVector2Array = _simplified_ring(ring, tolerance)
+	while out.size() > StageDefScript.MAX_CORNERS:
+		tolerance *= 1.25
+		out = _simplified_ring(ring, tolerance)
+	return out
+
+## `stroke` without what was run on past its start: cut where its last quarter
+## first crosses its first quarter, or, running alongside without crossing,
+## where it came closest to the start within `reach` px.
+static func _cut_overshoot(stroke: PackedVector2Array, reach: float) -> PackedVector2Array:
+	var n: int = stroke.size()
+	@warning_ignore("integer_division")
+	var quarter: int = n / 4
+	for j in range(n - 1 - quarter, n - 1):
+		for i in range(mini(quarter, j - 1) - 1, -1, -1):
+			var hit: Variant = Geometry2D.segment_intersects_segment(stroke[i], stroke[i + 1], stroke[j], stroke[j + 1])
+			if hit != null:
+				var loop := PackedVector2Array([hit])
+				loop.append_array(stroke.slice(i + 1, j + 1))
+				return loop
+	var near: int = -1
+	for j in range(n - quarter, n):
+		if stroke[j].distance_to(stroke[0]) <= (reach if near < 0 else stroke[near].distance_to(stroke[0])):
+			near = j
+	return stroke if near < 0 else stroke.slice(0, near + 1)
+
+static func _simplified_ring(ring: PackedVector2Array, tolerance: float) -> PackedVector2Array:
+	if ring.size() < 3:
+		return ring.duplicate()
+	var far: int = 0
+	for i in ring.size():
+		if ring[0].distance_squared_to(ring[i]) > ring[0].distance_squared_to(ring[far]):
+			far = i
+	var line: PackedVector2Array = _simplified_line(ring.slice(0, far + 1), tolerance)
+	var back: PackedVector2Array = ring.slice(far)
+	back.append(ring[0])
+	var rest: PackedVector2Array = _simplified_line(back, tolerance)
+	line.append_array(rest.slice(1, rest.size() - 1))
+	var apart := PackedVector2Array() # corners all but on top of one another are one
+	var merge: float = maxf(StageDefScript.MIN_EDGE, tolerance)
+	for p: Vector2 in line:
+		if apart.is_empty() or apart[apart.size() - 1].distance_to(p.round()) >= merge:
+			apart.append(p.round())
+	while apart.size() > 1 and apart[apart.size() - 1].distance_to(apart[0]) < merge:
+		apart.remove_at(apart.size() - 1)
+	# The two points the ring was split at were never judged: drop what lies on a line.
+	var k: int = 0
+	while k < apart.size() and apart.size() > StageDefScript.MIN_CORNERS:
+		var on: Vector2 = Geometry2D.get_closest_point_to_segment(apart[k], apart[k - 1], apart[(k + 1) % apart.size()])
+		if apart[k].distance_to(on) < tolerance * 0.5:
+			apart.remove_at(k)
+		else:
+			k += 1
+	return apart
+
+## Ramer-Douglas-Peucker on an open line, without recursion (a stroke is long).
+static func _simplified_line(line: PackedVector2Array, tolerance: float) -> PackedVector2Array:
+	var n: int = line.size()
+	if n < 3:
+		return line.duplicate()
+	var kept := PackedByteArray()
+	kept.resize(n)
+	kept[0] = 1
+	kept[n - 1] = 1
+	var spans: Array[Vector2i] = [Vector2i(0, n - 1)]
+	while not spans.is_empty():
+		var span: Vector2i = spans.pop_back()
+		var furthest: int = -1
+		var off: float = tolerance
+		for i in range(span.x + 1, span.y):
+			var away: float = line[i].distance_to(Geometry2D.get_closest_point_to_segment(line[i], line[span.x], line[span.y]))
+			if away > off:
+				furthest = i
+				off = away
+		if furthest >= 0:
+			kept[furthest] = 1
+			spans.append(Vector2i(span.x, furthest))
+			spans.append(Vector2i(furthest, span.y))
+	var out := PackedVector2Array()
+	for i in n:
+		if kept[i] == 1:
+			out.append(line[i])
+	return out
+
+# --- A selected polygon's corners ---
+
+## The selected part when it is a polygon and nothing is being drawn, else -1.
+func _selected_polygon() -> int:
+	if _sel_kind != "part" or not _draft.is_empty() or _parts()[_sel_index]["type"] != DRAWN_PART:
+		return -1
+	return _sel_index
+
+## `_selected_polygon()` under a tool that edits corners.
+func _edited_polygon() -> int:
+	return _selected_polygon() if _tool == TOOL_SELECT or SHAPE_TOOLS.has(_tool) else -1
+
+## The selected polygon's corner `k` in world px (a scenario's way to grab it).
+func corner_point(k: int) -> Vector2:
+	var i: int = _selected_polygon()
+	if i < 0:
+		return Vector2.ZERO
+	return StageDefScript.world_outline(_parts()[i])[k]
+
+## The dot that adds a corner between `k` and the next, or Vector2.ZERO when that
+## edge is too short on screen to carry one.
+func midpoint_point(k: int) -> Vector2:
+	var i: int = _selected_polygon()
+	if i < 0:
+		return Vector2.ZERO
+	var outline: PackedVector2Array = StageDefScript.world_outline(_parts()[i])
+	var next: Vector2 = outline[(k + 1) % outline.size()]
+	return (outline[k] + next) * 0.5 if outline[k].distance_to(next) * _zoom >= MIDPOINT_MIN_EDGE_PX else Vector2.ZERO
+
+## The selected polygon's corner handle at `p`, or -1.
+func corner_at(p: Vector2) -> int:
+	var i: int = _edited_polygon()
+	if i < 0:
+		return -1
+	var outline: PackedVector2Array = StageDefScript.world_outline(_parts()[i])
+	var reach: float = _corner_reach(p, _parts()[i])
+	var best: int = -1
+	for k in outline.size():
+		if outline[k].distance_to(p) <= reach:
+			best = k
+			reach = outline[k].distance_to(p)
+	return best
+
+## The edge whose dot is at `p`, or -1.
+func midpoint_at(p: Vector2) -> int:
+	var i: int = _edited_polygon()
+	if i < 0:
+		return -1
+	var reach: float = _corner_reach(p, _parts()[i])
+	var best: int = -1
+	for k in StageDefScript.local_outline(_parts()[i]).size():
+		var at: Vector2 = midpoint_point(k)
+		if at != Vector2.ZERO and at.distance_to(p) <= reach:
+			best = k
+			reach = at.distance_to(p)
+	return best
+
+## How near a press must be to a corner or dot. Inside a small shape it is less,
+## leaving its middle to the move drag.
+func _corner_reach(p: Vector2, part: Dictionary) -> float:
+	var reach: float = (HANDLE_PX + 2.0) / _zoom
+	if Geometry2D.is_point_in_polygon(p, StageDefScript.world_outline(part)):
+		var size: Vector2 = StageDefScript.outline_box(StageDefScript.local_outline(part)).size
+		reach = minf(reach, minf(size.x, size.y) * 0.25)
+	return reach
+
+## A left press on a corner or dot of the edited polygon starts its drag. True
+## when the press was one of them.
+func _press_corner(p: Vector2) -> bool:
+	var i: int = _edited_polygon()
+	if i < 0:
+		return false
+	var before: Dictionary = working_def()
+	var corner: int = corner_at(p)
+	if corner < 0:
+		var edge: int = midpoint_at(p)
+		if edge < 0:
+			return false
+		var local: PackedVector2Array = StageDefScript.local_outline(_parts()[i])
+		local.insert(edge + 1, (local[edge] + local[(edge + 1) % local.size()]) * 0.5)
+		var candidate: Dictionary = _recentred(_parts()[i], local)
+		var refusal: String = _shape_refusal(candidate)
+		if refusal == "":
+			refusal = _corner_cap_refusal(1)
+		if refusal != "":
+			_refuse(refusal)
+			return true
+		_parts()[i] = candidate
+		_clear_refusal()
+		corner = edge + 1
+	_drag = {"mode": "corner", "press": p, "index": i, "corner": corner,
+		"part": (_parts()[i] as Dictionary).duplicate(true), "before": before}
+	return true
+
+## The held corner follows to `p`, snapped. A step the stage would refuse is not
+## applied, and why is shown.
+func _drag_corner(p: Vector2, shift: bool) -> void:
+	var from: Dictionary = _drag["part"]
+	var press: Vector2 = _drag["press"]
+	var next: Dictionary = from.duplicate(true)
+	if press.distance_to(p) * _zoom >= CLICK_PX:
+		var turn: float = deg_to_rad(_degrees_of(from))
+		var centre: Vector2 = _vec(from["pos"])
+		var local: PackedVector2Array = StageDefScript.local_outline(from)
+		var k: int = _drag["corner"]
+		var to: Vector2 = snap(centre + local[k].rotated(turn) + p - press, shift)
+		local[k] = (to - centre).rotated(-turn)
+		next = _recentred(from, local)
+		var refusal: String = _shape_refusal(next)
+		if refusal != "":
+			_refuse(refusal)
+			return
+	_parts()[_drag["index"]] = next
+	_clear_refusal()
+
+## Removes corner `k` of the selected polygon, one undo step. False (with why)
+## when what is left would be refused: it never has fewer than three.
+func delete_corner(k: int) -> bool:
+	_end_drag()
+	var i: int = _selected_polygon()
+	if i < 0:
+		return false
+	var local: PackedVector2Array = StageDefScript.local_outline(_parts()[i])
+	if k < 0 or k >= local.size():
+		return false
+	local.remove_at(k)
+	var candidate: Dictionary = _recentred(_parts()[i], local)
+	var refusal: String = _shape_refusal(candidate)
+	if refusal != "":
+		_refuse(refusal)
+		_refresh()
+		return false
+	var before: Dictionary = working_def()
+	_parts()[i] = candidate
+	_push_undo(before)
+	_clear_refusal()
+	_refresh()
+	return true
+
 # --- Editing seams ------------------------------------------------------------------
 
 ## Ends a canvas drag in progress before something else edits the stage: a move,
-## resize or turn becomes its own undo step, a part being drawn is dropped.
+## resize, turn or corner drag becomes its own undo step, a part being drawn is
+## dropped.
 func _end_drag() -> void:
 	if _drag.is_empty():
 		return
 	var drag: Dictionary = _drag
 	_drag = {}
-	if drag["mode"] != "draw":
+	_stroke.clear()
+	if drag["mode"] != "draw" and drag["mode"] != "freehand":
 		_push_undo(drag["before"])
 	_refresh()
 
-## A mouse press at world point `p`. Right-click deletes what is under it; the
-## left button on the selected part's turn handle turns it, in any tool, and
-## else acts by tool: Select grabs a handle or item to drag (or clears the
-## selection), a picked part starts drawing one, Spawn adds a spawn.
+## A mouse press at world point `p`. Right-click deletes what is under it (while
+## drawing a polygon, its last corner; on the edited polygon's corner, that
+## corner); the left button on the selected part's turn handle turns it, in any
+## tool, and else acts by tool: Select grabs a handle or item to drag (or clears
+## the selection), a picked part starts drawing one, Spawn adds a spawn, and
+## Polygon and Freehand draw unless the press is on the edited polygon's corner.
 func world_press(p: Vector2, button: MouseButton = MOUSE_BUTTON_LEFT, shift: bool = false) -> void:
 	_apply_pending_angle()
 	_hover = p
 	_hover_valid = true
 	if button == MOUSE_BUTTON_RIGHT:
-		delete_at(p)
+		if remove_draft_point():
+			return
+		var corner: int = corner_at(p)
+		if corner >= 0:
+			delete_corner(corner)
+		else:
+			delete_at(p)
 		return
 	if button != MOUSE_BUTTON_LEFT:
 		return
@@ -755,9 +1200,18 @@ func world_press(p: Vector2, button: MouseButton = MOUSE_BUTTON_LEFT, shift: boo
 			_drag = {"mode": "draw", "press": p, "start": snap(p, shift)}
 		TOOL_SPAWN:
 			add_spawn(p, shift)
+		TOOL_POLYGON:
+			if not _press_corner(p):
+				_click_corner(p, shift)
+		TOOL_FREEHAND:
+			if not _press_corner(p):
+				_drag = {"mode": "freehand", "press": p}
+				_stroke = PackedVector2Array([p])
 	_refresh()
 
 func _press_select(p: Vector2) -> void:
+	if _press_corner(p):
+		return
 	var handle: int = handle_at(p)
 	if handle >= 0:
 		_drag = {"mode": "resize", "press": p, "handle": handle, "index": _sel_index,
@@ -789,11 +1243,19 @@ func world_drag(p: Vector2, shift: bool = false) -> void:
 			_drag_resize(p, shift)
 		"rotate":
 			_drag_rotate(p, shift)
+		"corner":
+			_drag_corner(p, shift)
+		"freehand":
+			_extend_stroke(p)
+			return # nothing in the stage changes until it is let go
 	_refresh()
 
 func _drag_move(p: Vector2, shift: bool) -> void:
 	var to: Vector2 = snap(_drag["origin"] + (p - _drag["press"]), shift)
 	var i: int = _drag["index"]
+	if _drag["kind"] == "part" and _parts()[i]["type"] == DRAWN_PART:
+		# Moved by whole grid steps, so corners drawn on the grid stay on it.
+		to = _drag["origin"] + snap(p - _drag["press"], shift)
 	if _drag["kind"] == "spawn":
 		_spawns()[i] = _arr(_clamp_point(to))
 	elif _is_box(i):
@@ -873,16 +1335,24 @@ func _drag_resize(p: Vector2, shift: bool) -> void:
 	_set_box(_drag["index"], Rect2(left, top, right - left, bottom - top))
 
 ## The left button let go at world point `p`: the picked part is placed (a plain
-## click at its default size), and a move, resize or turn becomes one undo step.
+## click at its default size), a freehand stroke becomes a polygon, and a move,
+## resize, turn or corner drag becomes one undo step.
 func world_release(p: Vector2, shift: bool = false) -> void:
 	if _drag.is_empty():
 		return
 	var drag: Dictionary = _drag
 	_drag = {}
-	if drag["mode"] == "draw":
-		_add_part(_picked, _placing_rect(drag, p, shift))
-	else:
-		_push_undo(drag["before"])
+	match String(drag["mode"]):
+		"draw":
+			_add_part(_picked, _placing_rect(drag, p, shift))
+		"freehand":
+			_extend_stroke(p)
+			var stroke: PackedVector2Array = _stroke
+			_stroke = PackedVector2Array()
+			if StageDefScript.outline_box(stroke).size.length() * _zoom >= CLICK_PX: # a plain click draws nothing
+				_add_polygon(freehand_outline(stroke, STROKE_TOLERANCE_PX / _zoom))
+		_:
+			_push_undo(drag["before"])
 	_refresh()
 
 ## The box the picked part would take with the mouse at `p`: its default size
@@ -919,14 +1389,13 @@ static func _drawn_rect(a: Vector2, b: Vector2, least: Vector2) -> Rect2:
 	return Rect2(a.x if b.x >= a.x else a.x - w, a.y if b.y >= a.y else a.y - h, w, h)
 
 ## Places a `type` part in `rect`, selected, at its default settings; refused
-## (with why) past StageDef.MAX_PARTS or MAX_CAPACITY.
+## (with why) past StageDef.MAX_PARTS, MAX_CAPACITY or MAX_STAGE_CORNERS.
 func _add_part(type: String, rect: Rect2) -> bool:
 	var entry: Dictionary = StageDefScript.CATALOGUE[type]
-	var left: int = StageDefScript.MAX_CAPACITY - capacity_used()
-	if _parts().size() >= StageDefScript.MAX_PARTS:
-		_message = _trf("STAGE_EDITOR_TOO_MANY_PARTS", StageDefScript.MAX_PARTS)
-	elif int(entry["cost"]) > left:
-		_message = _trf("STAGE_EDITOR_OVER_CAPACITY", [int(entry["cost"]), maxi(left, 0)])
+	var corners: int = StageDefScript.corner_count({"type": type, "size": _arr(entry["default_size"])})
+	var refusal: String = _room_refusal(type, corners)
+	if refusal != "":
+		_refuse(refusal)
 	else:
 		var before: Dictionary = working_def()
 		var part: Dictionary = {"type": type, "pos": [0.0, 0.0]}
@@ -1115,6 +1584,7 @@ func export_path(path: String) -> Dictionary:
 func test_play() -> String:
 	_apply_pending_angle()
 	_end_drag()
+	cancel_draft()
 	var reason: String = StageTestPlayScript.start(get_tree(), working_def(), editor_state())
 	if reason != "":
 		_message = _trf("STAGE_EDITOR_CANT_TEST", reason)
@@ -1294,13 +1764,18 @@ func _mouse_motion(motion: InputEventMouseMotion) -> void:
 	world_drag(screen_to_world(motion.position), motion.shift_pressed)
 
 ## The editor's keys. True when the key was the editor's. Esc closes a popup,
-## else does nothing (and never reaches the settings menu: no accidental exit).
+## else drops what a drawing tool is drawing (or, with nothing drawn, its
+## selection); it never reaches the settings menu: no accidental exit.
 func _key_pressed(key: InputEventKey) -> bool:
 	if key.keycode == KEY_ESCAPE:
 		if _overlay != null:
 			close_popup()
 		elif _file_dialog != null and _file_dialog.visible:
 			_file_dialog.hide()
+		elif not cancel_draft() and SHAPE_TOOLS.has(_tool):
+			_end_drag()
+			_clear_selection()
+			_refresh()
 		return true
 	if _overlay != null:
 		return false
@@ -1335,6 +1810,14 @@ func _key_pressed(key: InputEventKey) -> bool:
 			set_tool(TOOL_PLATFORM)
 		KEY_S:
 			set_tool(TOOL_SPAWN)
+		KEY_G:
+			set_tool(TOOL_POLYGON)
+		KEY_F:
+			set_tool(TOOL_FREEHAND)
+		KEY_ENTER, KEY_KP_ENTER:
+			if _draft.is_empty():
+				return false
+			close_polygon()
 		KEY_O:
 			toggle_one_way()
 		KEY_HOME:
@@ -1342,7 +1825,9 @@ func _key_pressed(key: InputEventKey) -> bool:
 		KEY_DELETE, KEY_BACKSPACE:
 			# The hovered item only while the mouse is over the canvas, not the side panel.
 			var over_canvas: bool = get_viewport().gui_get_hovered_control() == null
-			if over_canvas and _hover_valid and not item_at(_hover).is_empty():
+			if remove_draft_point():
+				pass # while drawing a polygon, its last corner
+			elif over_canvas and _hover_valid and not item_at(_hover).is_empty():
 				delete_at(_hover)
 			else:
 				delete_selected()
@@ -1367,7 +1852,7 @@ func _draw_world() -> void:
 	var screen := Rect2(-SCREEN_SIZE * 0.5, SCREEN_SIZE)
 	_world.draw_rect(screen, Color(UiThemeScript.SKY, 0.8), false, 2.0 / _zoom)
 	_draw_text(screen.position + Vector2(6, -8) / _zoom, tr("STAGE_EDITOR_SCREEN_LABEL"), 16, UiThemeScript.SKY)
-	var hovered: Dictionary = item_at(_hover) if _hover_valid and _drag.is_empty() else {}
+	var hovered: Dictionary = item_at(_hover) if _hover_valid and _drag.is_empty() and _draft.is_empty() else {}
 	var parts: Array = _parts()
 	for i in parts.size():
 		if _is_box(i):
@@ -1380,6 +1865,29 @@ func _draw_world() -> void:
 		_draw_spawn(i, hovered)
 	_draw_handles() # on top, as they are picked first
 	_draw_ghost()
+	_draw_draft()
+
+## The polygon being clicked, with a line on to the cursor and a ring on the
+## first corner once a click there would close it; or the freehand stroke.
+func _draw_draft() -> void:
+	if _stroke.size() > 1:
+		_world.draw_polyline(_stroke, SELECT_COLOR, 3.0 / _zoom)
+	if _draft.is_empty():
+		return
+	var line: PackedVector2Array = _draft.duplicate()
+	if _hover_valid and get_viewport().gui_get_hovered_control() == null:
+		line.append(snap(_hover, _hover_free))
+	if line.size() > 1:
+		_world.draw_polyline(line, SELECT_COLOR, 2.0 / _zoom)
+	for p: Vector2 in _draft:
+		_draw_square_handle(p)
+	if _draft.size() >= StageDefScript.MIN_CORNERS:
+		_world.draw_arc(_draft[0], (HANDLE_PX + 6.0) / _zoom, 0.0, TAU, 24, HOVER_COLOR, 2.0 / _zoom)
+
+func _draw_square_handle(at: Vector2) -> void:
+	var half := Vector2.ONE * (HANDLE_PX / _zoom)
+	_world.draw_rect(Rect2(at - half, half * 2.0), SELECT_COLOR)
+	_world.draw_rect(Rect2(at - half, half * 2.0), UiThemeScript.INK, false, 1.5 / _zoom)
 
 ## The ghost of what a press would place, while the mouse is over the canvas.
 func _draw_ghost() -> void:
@@ -1436,23 +1944,31 @@ func _draw_part(i: int, hovered: Dictionary) -> void:
 		_world.draw_polyline(chevron, UiThemeScript.INK, 7.0 / _zoom)
 		_world.draw_polyline(chevron, StageDefScript.CATALOGUE[part["type"]]["color"], 3.0 / _zoom)
 
-## The selected part's resize handles and, where it turns, the round turn handle
-## on a stalk from its top face.
+## The selected part's resize handles, or an edited polygon's corners and the
+## dots that add one, and, where it turns, the round turn handle on a stalk from
+## its top.
 func _draw_handles() -> void:
-	if _sel_kind != "part":
+	if _sel_kind != "part" or not _draft.is_empty():
 		return
 	if _is_rotatable(_sel_index):
-		var corners: PackedVector2Array = drawn_part(_sel_index)["corners"]
 		var knob: Vector2 = rotate_handle_point()
 		var radius: float = ROTATE_RADIUS_PX / _zoom
-		_world.draw_line((corners[0] + corners[1]) * 0.5, knob, SELECT_COLOR, 2.0 / _zoom)
+		var down: Vector2 = Vector2.DOWN.rotated(deg_to_rad(_degrees_of(_parts()[_sel_index])))
+		_world.draw_line(knob + down * (ROTATE_GAP_PX / _zoom), knob, SELECT_COLOR, 2.0 / _zoom)
 		_world.draw_circle(knob, radius, SELECT_COLOR)
 		_world.draw_arc(knob, radius, 0.0, TAU, 24, UiThemeScript.INK, 1.5 / _zoom)
 	if _has_handles(_sel_index):
 		for h: Vector2 in _handle_points(_parts()[_sel_index]):
-			var half: float = HANDLE_PX / _zoom
-			_world.draw_rect(Rect2(h - Vector2(half, half), Vector2(half, half) * 2.0), SELECT_COLOR)
-			_world.draw_rect(Rect2(h - Vector2(half, half), Vector2(half, half) * 2.0), UiThemeScript.INK, false, 1.5 / _zoom)
+			_draw_square_handle(h)
+	elif _edited_polygon() >= 0:
+		var outline: PackedVector2Array = StageDefScript.world_outline(_parts()[_sel_index])
+		for k in outline.size():
+			var dot: Vector2 = midpoint_point(k)
+			if dot != Vector2.ZERO:
+				_world.draw_circle(dot, MIDPOINT_PX / _zoom, Color.WHITE)
+				_world.draw_arc(dot, MIDPOINT_PX / _zoom, 0.0, TAU, 16, UiThemeScript.INK, 1.5 / _zoom)
+		for p: Vector2 in outline:
+			_draw_square_handle(p)
 
 func _draw_kill_floor(i: int, hovered: Dictionary) -> void:
 	var pos: Vector2 = _vec(_parts()[i]["pos"])
@@ -1651,8 +2167,9 @@ func _build_palette() -> void:
 			items.add_child(_palette_button(item))
 
 func _palette_button(item: String) -> Button:
+	var drawn: Dictionary = {POLYGON_ITEM: "STAGE_PART_POLYGON", FREEHAND_ITEM: "STAGE_EDITOR_TOOL_FREEHAND"}
 	var entry: Dictionary = StageDefScript.CATALOGUE.get(item, {})
-	var label: String = tr(String(entry.get("label", "STAGE_PART_SPAWN")))
+	var label: String = tr(String(entry.get("label", drawn.get(item, "STAGE_PART_SPAWN"))))
 	var button: Button = ScreenKitScript.themed_button(label, UiThemeScript.PICK_BUTTON, "Item_" + item)
 	button.icon = item_icon(item)
 	button.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -1668,7 +2185,8 @@ func _palette_button(item: String) -> Button:
 
 ## A palette item's icon, null when it has none that loads.
 static func item_icon(item: String) -> Texture2D:
-	var path: String = String((StageDefScript.CATALOGUE.get(item, {}) as Dictionary).get("icon", SPAWN_ICON))
+	var drawn: Dictionary = {POLYGON_ITEM: StageDefScript.CATALOGUE[DRAWN_PART]["icon"], FREEHAND_ITEM: FREEHAND_ICON}
+	var path: String = String((StageDefScript.CATALOGUE.get(item, {}) as Dictionary).get("icon", drawn.get(item, SPAWN_ICON)))
 	return load(path) as Texture2D if ResourceLoader.exists(path) else null
 
 func _refresh_palette() -> void:
@@ -1680,7 +2198,8 @@ func _refresh_palette() -> void:
 		for item: String in palette_items(category):
 			var button: Button = _item_buttons[item]
 			button.visible = category == _tab
-			button.set_pressed_no_signal(item == _picked or (item == SPAWN_ITEM and _tool == TOOL_SPAWN))
+			var by_tool: String = {TOOL_SPAWN: SPAWN_ITEM, TOOL_POLYGON: POLYGON_ITEM, TOOL_FREEHAND: FREEHAND_ITEM}.get(_tool, "")
+			button.set_pressed_no_signal(item == _picked or item == by_tool)
 	var used: int = capacity_used()
 	_capacity_label.text = _trf("STAGE_EDITOR_CAPACITY", [used, StageDefScript.MAX_CAPACITY])
 	_capacity_bar.value = used
@@ -1802,6 +2321,13 @@ func _build_settings(entry: Dictionary) -> void:
 			_settings_rows.add_child(control)
 	if bool(entry["rotatable"]):
 		_build_angle_field()
+	if String(entry.get("shape", "")) == "polygon": # how its corners are edited
+		var hint: Label = ScreenKitScript.themed_label(tr("STAGE_EDITOR_POLYGON_HINT"), 16, UiThemeScript.HINT_LABEL, HORIZONTAL_ALIGNMENT_LEFT, "Hint", TextServer.AUTOWRAP_WORD_SMART)
+		# A wrapping label asks for the height of the width it has: with none it
+		# would ask for a line a word, and the card would cover the palette.
+		hint.custom_minimum_size.x = SETTINGS_WIDTH_PX - 48.0
+		hint.size.x = hint.custom_minimum_size.x
+		_settings_rows.add_child(hint)
 
 ## The exact angle field (#1400), the card's one control that takes the
 ## keyboard: Enter or leaving it commits, Esc cancels, and it lets go after.
