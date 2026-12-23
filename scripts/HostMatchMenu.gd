@@ -18,6 +18,8 @@ const REFRESH_MSEC: int = 250
 var _pause: Button
 var _end: Button
 var _players: VBoxContainer
+## Says whether the panel is short of room: the Kick rows then wait (#1411).
+var short_of_room: Callable = Callable()
 ## The roster the player rows were last built for: [slot, name] pairs.
 var _rows_key: Array = []
 var _refreshed_msec: int = -REFRESH_MSEC
@@ -83,6 +85,7 @@ func refresh() -> void:
 	visible = srv != null and srv.host_pc_has_match_controls() and srv.host_pc_match_live()
 	if not visible:
 		return
+	_players.visible = not (short_of_room.is_valid() and bool(short_of_room.call()))
 	_pause.text = tr("JOIN_RESUME_MATCH") if srv.host_pc_paused() else tr("JOIN_PAUSE_MATCH")
 	var key: Array = []
 	for slot: int in srv.claimed_slots():
