@@ -32110,6 +32110,10 @@ func _scenario_remote_client_draws_newest_of_burst_1396() -> Array[String]:
 	var got: float = client.player_puppet(0).position.x
 	if absf(got - want) > 8.0:
 		failures.append("after a burst of 5 snapshots the puppet is at x %.1f, expected %.1f (blending toward the newest)" % [got, want])
+	# The adaptive delay counts the burst as one arrival: zeros for the other
+	# four would shorten the delay just when the link delivers in lumps.
+	if client._gaps.count(0) > 0:
+		failures.append("a burst of 5 snapshots recorded %d gaps of 0 ms" % client._gaps.count(0))
 	await _rc_close_241(rig)
 	_scenario_completed = true
 	return failures
@@ -32193,7 +32197,7 @@ func _scenario_online_lag_split_names_host_relay_network_1396() -> Array[String]
 	await _wait_for_239(func() -> bool: return false, 800)
 	var line: String = server.lag_log_line()
 	print("      %s" % line)
-	var shape := RegEx.create_from_string("^lag: host_fps=(\\d+) host_frame_max=\\d+ host_leg=\\d+ relay_stall=(\\d+) \\| slot %d ping=\\d+ felt=-?\\d+ fps=\\d+ snapshot_gap=(\\d+)$" % slot)
+	var shape := RegEx.create_from_string("^lag: host_fps=(\\d+) host_frame_max=\\d+ host_leg=\\d+ relay_stall=(\\d+) \\| slot %d ping=\\d+ felt=-?\\d+ fps=\\d+ snapshot_gap=(\\d+) quiet=(\\d+)$" % slot)
 	var found: RegExMatch = shape.search(line)
 	if found == null:
 		failures.append("the log line reads '%s'" % line)
@@ -32202,6 +32206,14 @@ func _scenario_online_lag_split_names_host_relay_network_1396() -> Array[String]
 			failures.append("a relay paused 300 ms reported a stall of %s ms" % found.get_string(2))
 		if int(found.get_string(3)) < 250:
 			failures.append("a 300 ms hole in the snapshots reported as %s ms" % found.get_string(3))
+	# A seat that has stopped answering says so: its other numbers are old ones.
+	server.ping_interval_msec = 600000
+	await _wait_for_239(func() -> bool: return false, 1200)
+	var silent: String = server.lag_log_line()
+	var quiet: RegExMatch = RegEx.create_from_string("quiet=(\\d+)").search(silent)
+	if quiet == null or int(quiet.get_string(1)) < 900:
+		failures.append("a seat silent for 1.2 s reads '%s'" % silent)
+	server.ping_interval_msec = 200
 	# The same numbers on screen, under each player and on the host's line.
 	var readout := preload("res://scripts/PingReadout.gd")
 	await _wait_for_239(func() -> bool: return server.relay_rtt_msec >= 0, 3000)

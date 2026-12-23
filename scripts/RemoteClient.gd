@@ -1039,7 +1039,10 @@ func apply_snapshot(snap: Dictionary) -> void:
 	if _stall_prev_msec >= 0:
 		_gap_worst_msec = maxi(_gap_worst_msec, _last_snapshot_msec - _stall_prev_msec)
 	_note_stall(_last_snapshot_msec)
-	if _gap_prev_msec >= 0:
+	# A burst (more snapshots in the frame that already has a sample) is one
+	# arrival: its zeros would pull the delay down while the link is lumpy.
+	var burst: bool = not _samples.is_empty() and Engine.get_process_frames() == _sample_frame
+	if _gap_prev_msec >= 0 and not burst:
 		_note_snapshot_gap(_last_snapshot_msec - _gap_prev_msec)
 	_gap_prev_msec = _last_snapshot_msec
 	_push_sample()

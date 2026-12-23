@@ -498,6 +498,7 @@ class RemoteSeat extends RefCounted:
 	var fps: int = -1
 	var gap_msec: int = -1
 	var gap_max_msec: int = -1
+	var pong_msec: int = -1 # when its last pong arrived; -1 before one
 	var _last_was_text: bool = false
 
 	func push(kind: int, payload: PackedByteArray) -> void:
@@ -3503,6 +3504,7 @@ func _on_pong(slot: int, msg: Dictionary) -> void:
 		return
 	seat.rtt_msec = maxi(0, Time.get_ticks_msec() - int(seat.ping_sent[int(msg["n"])]))
 	seat.ping_sent.erase(int(msg["n"])) # a replayed pong adds no second sample
+	seat.pong_msec = Time.get_ticks_msec()
 	# #1195: keep the round trip for the match statistics; read the client's
 	# felt delay and sharing flag, never trusting either (a hostile or older
 	# client's value becomes -1 / false, so it can never break the record).
@@ -3791,7 +3793,10 @@ func lag_log_line() -> String:
 		if not slot_is_online_pc(slot):
 			continue
 		var seat: RemoteSeat = _slot_peers[slot]
-		seats.append("slot %d ping=%d felt=%d fps=%d snapshot_gap=%d" % [slot, seat.rtt_msec, seat.felt_msec, seat.fps, seat.gap_max_msec])
+		# `quiet` is the time since its last pong: a freeze in progress shows
+		# here while the other numbers are still the ones from before it.
+		var quiet: int = -1 if seat.pong_msec < 0 else Time.get_ticks_msec() - seat.pong_msec
+		seats.append("slot %d ping=%d felt=%d fps=%d snapshot_gap=%d quiet=%d" % [slot, seat.rtt_msec, seat.felt_msec, seat.fps, seat.gap_max_msec, quiet])
 		seat.gap_max_msec = -1
 	var line: String = ""
 	if not seats.is_empty():
