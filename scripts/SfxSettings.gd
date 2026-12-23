@@ -35,6 +35,7 @@ const HostMatchMenuScript := preload("res://scripts/HostMatchMenu.gd")
 const QuitGameScript := preload("res://scripts/QuitGame.gd")
 const TextScaleScript := preload("res://scripts/TextScale.gd")
 const CreditsScreenScript := preload("res://scripts/CreditsScreen.gd")
+const DevCallScript := preload("res://scripts/DevCall.gd")
 ## Height of the scrolling window-size and options area.
 const LIST_HEIGHT: float = 130.0
 
@@ -121,6 +122,8 @@ var _feedback_edit: TextEdit
 var _feedback_send: Button
 var _feedback_status: Label
 var _feedback_sender: Node
+## The Feedback box's "Dev call" section (#1411).
+var _dev_call: VBoxContainer
 
 func _ready() -> void:
 	layer = 20
@@ -670,6 +673,7 @@ func _build_feedback_box(corner: VBoxContainer) -> void:
 	_feedback_edit.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
 	_feedback_edit.custom_minimum_size = Vector2(320.0, 110.0)
 	_attach_pad_keyboard(_feedback_edit) # #711
+	_feedback_edit.add_to_group(DevCallScript.FIELD_GROUP) # #1411
 	col.add_child(_feedback_edit)
 	_feedback_status = Label.new()
 	_feedback_status.name = "Status"
@@ -682,6 +686,15 @@ func _build_feedback_box(corner: VBoxContainer) -> void:
 	col.add_child(_feedback_send)
 	_feedback_edit.text_changed.connect(_on_feedback_text_changed)
 	_feedback_send.pressed.connect(submit_feedback)
+	_dev_call = DevCallScript.new()
+	_dev_call.name = "DevCall"
+	_dev_call.menu = self
+	col.add_child(_dev_call)
+	for field: LineEdit in [_dev_call.name_edit, _dev_call.code_edit]:
+		_attach_pad_keyboard(field)
+
+func dev_call() -> VBoxContainer:
+	return _dev_call
 
 func is_open() -> bool:
 	return _panel.visible
@@ -955,6 +968,7 @@ func _retranslate() -> void:
 	_restore_yes.text = tr("QUIT_YES")
 	_restore_no.text = tr("QUIT_NO")
 	_feedback_send.text = tr("FEEDBACK_SEND")
+	_dev_call.retranslate()
 	_feedback_edit.placeholder_text = tr("FEEDBACK_PLACEHOLDER")
 	((_feedback_send.get_parent() as Node).get_child(0) as Label).text = tr("FEEDBACK_TITLE")
 	_notice_label.text = tr("TELEMETRY_NOTICE") + " " + tr("TELEMETRY_NOTICE_CRASH")

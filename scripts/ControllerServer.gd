@@ -4212,3 +4212,29 @@ func _exit_tree() -> void:
 		var steam: Node = _steam_platform()
 		if steam != null:
 			steam.call("clear_rich_presence")
+
+# --- Dev call (#1411) --------------------------------------------------------
+
+## Whether `hold_mouse_for_typing()` is what let the captured mouse go.
+var _mouse_let_go_for_typing: bool = false
+
+## Called every frame with whether a text field holds the input: while it does a
+## captured mouse is let go, as Esc would, so typing steers nothing; once it no
+## longer does, a mouse this let go is taken back.
+func hold_mouse_for_typing(on: bool) -> void:
+	if on and _mouse_captured:
+		_mouse_let_go_for_typing = true
+		_mouse_escaped = true
+		_update_mouse_capture()
+	elif not on and _mouse_let_go_for_typing:
+		_mouse_let_go_for_typing = false
+		_mouse_escaped = false
+		_update_mouse_capture()
+
+## The worst Online joiner's last round trip in ms, -1 with none measured.
+func worst_joiner_ping_msec() -> int:
+	var worst: int = -1
+	for peer: Variant in _slot_peers:
+		if _is_pc_remote(peer):
+			worst = maxi(worst, peer.rtt_msec)
+	return worst
