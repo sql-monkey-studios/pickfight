@@ -16,6 +16,7 @@ extends RefCounted
 ##               "params": {"launch_speed": 2000}},
 ##              {"type": "KillFloor", "pos": [0, 900]}],
 ##    "spawns": [[-300, -40], ...],       # at least MIN_SPAWNS points
+##    "weapon_spawns": [[0, -40]],        # optional, at most MAX_WEAPON_SPAWNS
 ##    "modes": ["stock"]}                # optional mode tags, from GameModes.IDS
 ##
 ## Every part type is one entry in CATALOGUE. A part's params are checked against
@@ -30,6 +31,12 @@ extends RefCounted
 ## "pos". `local_outline()` is the one outline the validator, the builder, the
 ## editor and the previews read; `outline_problem()` says why an outline is
 ## refused; `convex_pieces()` splits one for collision.
+##
+## Weapon spawns (#1402) are optional points where pickups appear; without any
+## they drop above the stage's centre. A normalised definition always has the
+## list; `to_json_data()` writes it only when it holds something, so a file
+## without the key reads and writes back as it was. A schema 1 file's key is
+## ignored, like any unknown top-level key.
 
 const GameModesScript := preload("res://scripts/GameModes.gd")
 
@@ -42,6 +49,7 @@ const MAX_NAME_LENGTH: int = 40
 const MAX_PARTS: int = 64
 const MIN_SPAWNS: int = 8
 const MAX_SPAWNS: int = 16
+const MAX_WEAPON_SPAWNS: int = 16
 ## Every position (parts and spawns) must lie inside +/- BOUNDS_X, +/- BOUNDS_Y.
 const BOUNDS_X: float = 4000.0
 const BOUNDS_Y: float = 3000.0
@@ -505,6 +513,20 @@ static func validate(data: Variant) -> Dictionary:
 		if not _in_bounds(p):
 			return _reject("spawn %d is out of bounds" % i)
 		clean_spawns.append(p)
+	var clean_weapon_spawns: Array = []
+	if d.has("weapon_spawns") and schema != SCHEMA_V1:
+		if typeof(d["weapon_spawns"]) != TYPE_ARRAY:
+			return _reject("weapon_spawns must be an array")
+		var points: Array = d["weapon_spawns"]
+		if points.size() > MAX_WEAPON_SPAWNS:
+			return _reject("too many weapon spawns (%d, the cap is %d)" % [points.size(), MAX_WEAPON_SPAWNS])
+		for i in points.size():
+			var p: Variant = _vec(points[i])
+			if p == null:
+				return _reject("weapon spawn %d must be [x, y] numbers" % i)
+			if not _in_bounds(p):
+				return _reject("weapon spawn %d is out of bounds" % i)
+			clean_weapon_spawns.append(p)
 	var modes: Array = []
 	if d.has("modes"):
 		if typeof(d["modes"]) != TYPE_ARRAY:
@@ -516,7 +538,7 @@ static func validate(data: Variant) -> Dictionary:
 				modes.append(m)
 	return {"ok": true, "reason": "", "def": {
 		"schema": SCHEMA_VERSION, "name": String(d["name"]), "parts": clean_parts,
-		"spawns": clean_spawns, "modes": modes}}
+		"spawns": clean_spawns, "weapon_spawns": clean_weapon_spawns, "modes": modes}}
 
 ## An accepted (normalised) definition back in its JSON shape: vectors as [x, y]
 ## arrays, ready for `JSON.stringify()` (#1049: sent to Online joiners; #1047:
@@ -536,6 +558,11 @@ static func to_json_data(def: Dictionary) -> Dictionary:
 	for p: Vector2 in def.get("spawns", []):
 		spawns.append(_arr(p))
 	var data: Dictionary = {"schema": SCHEMA_VERSION, "name": String(def.get("name", "")), "parts": parts, "spawns": spawns}
+	var weapon_spawns: Array = []
+	for p: Variant in def.get("weapon_spawns", []):
+		weapon_spawns.append(_arr(_point(p)))
+	if not weapon_spawns.is_empty():
+		data["weapon_spawns"] = weapon_spawns
 	if not (def.get("modes", []) as Array).is_empty():
 		data["modes"] = (def["modes"] as Array).duplicate()
 	return data
