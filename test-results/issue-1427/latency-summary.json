@@ -1,0 +1,35 @@
+{
+ "meta": {
+  "utc": "2026-12-23T18:19:21Z",
+  "machine": "Intel(R) Core(TM) i7-9750H CPU @ 2.60GHz, 12 logical CPUs, macOS 15.8.3",
+  "engine": "4.6.2.stable.official.71f334935",
+  "load_average": [
+   5.6123046875,
+   3.865234375,
+   3.470703125
+  ],
+  "commit": "0e96d1106e93ecdf598c091d21535f144dd6d7fd",
+  "spike_files_dirty": "",
+  "command": "python3 -I tools/dedicated_spike.py latency --secs=40"
+ },
+ "sample_sec": 40,
+ "cells": [
+  {
+   "case": "check",
+   "topology": "B",
+   "runs": 1,
+   "discarded": 0,
+   "unreliable": false,
+   "joiners": {
+    "p50": 199,
+    "per_run_p50": [
+     199
+    ],
+    "n": 98,
+    "over700_pct": 10.2,
+    "gap_p95": 17.0
+   },
+   "lag": "lag: host_fps=60 host_frame_max=17 host_leg=52 relay_stall=6 | slot 0 ping=117 felt=282 fps=60 snapshot_gap=18 quiet=483 | slot 1 ping=117 felt=306 fps=60 snapshot_gap=17 quiet=483"
+  }
+ ]
+}
