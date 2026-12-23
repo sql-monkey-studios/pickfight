@@ -648,6 +648,8 @@ func _ready() -> void:
 	_log_input = OS.get_cmdline_user_args().has("--log-input")
 	# The host phone's Resume has to reach a paused game (issue #149).
 	process_mode = Node.PROCESS_MODE_ALWAYS
+	# #1396: relayed input is applied before the fighters' physics runs.
+	process_physics_priority = -1
 
 	for path in player_paths:
 		_players.append(get_node_or_null(path))
@@ -933,10 +935,32 @@ func _apply_smoothed_input(delta: float) -> void:
 	for slot in _slot_peers.size():
 		if (_slot_peers[slot] == null and _slot_virtual[slot] == 0) or _players[slot] == null:
 			continue
-		_reset_release_on_respawn(slot)
-		_reset_release_on_unlock(slot)
-		_players[slot].set_input_vector(_respawn_gated_input(slot, _smoothers[slot].step(delta)))
-		_players[slot].set_input_released(slot_released(slot))
+		if _slot_peers[slot] is RemoteSeat:
+			continue # _play_remote_input already did, before this frame's physics
+		_apply_slot_input(slot, delta)
+
+func _apply_slot_input(slot: int, delta: float) -> void:
+	_reset_release_on_respawn(slot)
+	_reset_release_on_unlock(slot)
+	_players[slot].set_input_vector(_respawn_gated_input(slot, _smoothers[slot].step(delta)))
+	_players[slot].set_input_released(slot_released(slot))
+
+## Issue #1396: relayed input is read and applied on the physics tick, ahead of
+## the fighters, so the snapshot of the frame it arrived in already shows it.
+## Applied in _process (after physics) it cost one host frame: 17 ms at 60 fps,
+## 100 ms on a host at 10. `_process` still drains what arrives in between.
+func _play_remote_input(delta: float) -> void:
+	if relay_link == null or _remote_seats.is_empty():
+		return
+	relay_link.pump_inbound()
+	for slot in _slot_peers.size():
+		var seat: Variant = _slot_peers[slot]
+		if not seat is RemoteSeat:
+			continue
+		if seat.open:
+			_drain(slot, seat)
+		if _slot_peers[slot] == seat and _players[slot] != null:
+			_apply_slot_input(slot, delta)
 
 ## Weapon diagnostics run on the physics tick because that is the rate the weapon is
 ## actually integrated at, which makes "held steady for N frames" meaningful.
@@ -945,6 +969,7 @@ func _apply_smoothed_input(delta: float) -> void:
 ## has settled back to rest -- otherwise the easing that follows a disconnect
 ## would happen entirely off the record.
 func _physics_process(delta: float) -> void:
+	_play_remote_input(delta)
 	_push_pad_sticks()
 	_step_pad_pickers(delta)
 	# Diagnostics only: `_log_weapon` does nothing with logging off.

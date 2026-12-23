@@ -534,6 +534,7 @@ const SCENARIO_NAMES: PackedStringArray = [
 	"online_client_merges_v2_deltas_976",
 	"remote_client_interpolates_100ms_behind",
 	"remote_client_draws_newest_of_burst_1396",
+	"online_remote_input_reaches_physics_same_tick_1396",
 	"remote_client_esc_menu_resume_and_leave",
 	"remote_client_bad_code_returns_to_join",
 	"remote_client_unreachable_relay_returns_to_join",
@@ -2943,6 +2944,8 @@ func _run_scenario(name: String) -> Array[String]:
 			return await _scenario_online_client_merges_v2_deltas_976()
 		"remote_client_draws_newest_of_burst_1396":
 			return await _scenario_remote_client_draws_newest_of_burst_1396()
+		"online_remote_input_reaches_physics_same_tick_1396":
+			return await _scenario_online_remote_input_reaches_physics_same_tick_1396()
 		"remote_client_interpolates_100ms_behind":
 			return await _scenario_remote_client_interpolates_100ms_behind()
 		"remote_client_esc_menu_resume_and_leave":
@@ -32042,6 +32045,54 @@ func _scenario_remote_client_draws_newest_of_burst_1396() -> Array[String]:
 	if absf(got - want) > 8.0:
 		failures.append("after a burst of 5 snapshots the puppet is at x %.1f, expected %.1f (blending toward the newest)" % [got, want])
 	await _rc_close_241(rig)
+	_scenario_completed = true
+	return failures
+## Records, on each physics tick, the input `player` holds as its physics runs.
+class InputProbe1396 extends Node:
+	var player: RigidBody2D
+	var seen: Array[Vector2] = []
+	func _physics_process(_delta: float) -> void:
+		seen.append(player.input_vector)
+## Issue #1396: relayed input that has reached the host by the start of a frame
+## moves the fighter in that frame's physics, so its snapshot shows it. It was
+## applied after physics, costing one host frame (100 ms on a host at 10 fps).
+func _scenario_online_remote_input_reaches_physics_same_tick_1396() -> Array[String]:
+	var failures: Array[String] = []
+	var rig: Dictionary = await _online_rig_239(2, failures)
+	if rig.is_empty():
+		return failures
+	var server: Node = rig["server"]
+	var relay: Node = rig["relay"]
+	var remote: WebSocketPeer = await _online_remote_239(rig, "same-tick-remote")
+	var slot_msg: Dictionary = await _online_wait_239(rig, remote, "slot") if remote != null else {}
+	if not slot_msg.has("slot"):
+		await _online_close_239(rig)
+		return ["the remote never got a slot"]
+	var probe := InputProbe1396.new()
+	probe.player = server.player_in_slot(int(slot_msg["slot"])) as RigidBody2D
+	root.add_child(probe)
+	var rest := PackedByteArray()
+	rest.resize(8)
+	_online_send_239(remote, 0, rest)
+	await _online_frames_239(10)
+	var drag := PackedByteArray()
+	drag.resize(8)
+	drag.encode_float(0, 1.0)
+	await physics_frame # before any node's physics of this tick
+	probe.seen.clear()
+	_online_send_239(remote, 0, drag)
+	for i in 4: # joiner -> relay -> host socket, all before the host's nodes run
+		remote.poll()
+		OS.delay_msec(5)
+		relay._process(0.016)
+	OS.delay_msec(5)
+	await physics_frame
+	if probe.seen.is_empty():
+		failures.append("the probe saw no physics tick")
+	elif probe.seen[0].distance_to(Vector2.RIGHT) > 0.01:
+		failures.append("the fighter's physics ran with input %s; the relayed %s had already arrived" % [probe.seen[0], Vector2.RIGHT])
+	probe.queue_free()
+	await _online_close_239(rig)
 	_scenario_completed = true
 	return failures
 func _scenario_remote_client_esc_menu_resume_and_leave() -> Array[String]:
