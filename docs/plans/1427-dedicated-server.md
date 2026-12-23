@@ -264,9 +264,14 @@ process the spike started. No accounts, secrets or player data are used.
 Measured on 2026-12-23 on one Mac (Intel i7-9750H, 6 cores / 12 threads, 16 GB, macOS 15.8.3, Godot 4.6.2),
 everything local. Raw files are in `test-results/issue-1427/`.
 
+**No server was rented.** Wherever this part says "server", it means a server process on that one Mac, standing
+in for a rented one. Nothing was created on any hosting company.
+
 **This spike is only partly finished.** Delay (S2) is measured. Server size (S3 and S4) is **not**, so the
 monthly cost below is an estimate from assumed inputs. The runs were made on `main` @ `f86dcd7b`, before the
 relay connection-retry changes of #1428, which do not touch how a running match is streamed.
+The spike's own files changed after the delay runs (the address its relay listens on, and fixes to the runs not
+yet made). The smoke check was run again; the delay runs were not.
 
 ## Results
 
@@ -287,9 +292,14 @@ Felt delay is the time from a changed input to the drawn arm turning, median in 
   `latency-summary.md`.
 - **Tool check:** #1422's shape gave 199 ms against #1422's 199 ms.
 - **Load:** the Mac was not idle. The 1-minute load was mostly about 6 to 11 (18 at the start of the last tool
-  check), and another game's test suite ran during much of the hour. One burst (load up to 73) spoiled three runs: they are in
-  `latency/excluded-loaded/`, and the two cells were run again. Every kept run has all processes at full frame rate
-  (apart from the deliberately slow creator in M2) and the delay proxy on time. `load-log.txt` has the load every 15 s.
+  check), and another game's test suite ran during much of the hour. A burst of load (up to 73) came during three
+  runs, kept in `latency/excluded-loaded/`, and the two cells were run again. Every kept run has all processes at
+  full frame rate (apart from the deliberately slow creator in M2) and the delay proxy on time. `load-log.txt` has
+  the load every 15 s.
+- **Two runs were excluded by judgement.** Of those three, only one (M1/B run 4) broke the written rule (server
+  below 58 fps, proxy late). The other two (M1/A run 4 and the first repeat of M1/B run 4) passed it and were left
+  out because the 1-minute load was as high as 37 while they ran. Counting them changes no median in the table by
+  more than 1 ms.
 - **M3 barely shows in a median.** A 150 ms hold once a second touches a minority of inputs. It does show in the
   tail: in A the joiners' 90th percentile rose from 266 to 332 ms and their typical longest snapshot gap (median
   over players and runs) from 34 to 167 ms, while in B they were 165 ms and 36 ms. The pass rule in section 5
@@ -314,7 +324,16 @@ in S4. The loaded-Mac numbers are in commit `8b57e5e2`.
 
 **Not run.** The container image builds (294 MB), but there is no result for any CPU limit, for matches per core
 or for the relay with rooms open, and no time from process start to room code. Both remaining runs are local and
-free: `python3 -I tools/dedicated_spike.py capacity --secs=300` and `... limits --secs=300`.
+free: `python3 -I tools/dedicated_spike.py capacity --secs=300` and `... limits --secs=300`. Rebuild the image from
+the committed files first.
+
+- `cost.py` reads `capacity-B-8load-0bot.json` from the first and `relay-4room.json` and `matches-per-core.json`
+  from the second. `python3 -I test-results/issue-1427/cost_check.py` checks that it picks them up, using made-up
+  results in a temporary folder.
+- Three faults found in review are fixed in the tool, and no full run has been made since: the relay run now opens
+  every room before players join, and fails if a player leaves during the sample (tried briefly with two rooms, no
+  figures kept); a failed unlimited control run now stops the CPU limits being judged, where a limited run used to
+  take its place; and `limits` now writes `matches-per-core.json`.
 
 ## Recommendation
 
@@ -353,7 +372,8 @@ ticket 2, finish the local S3 and S4 runs above; they cost nothing.
 ## Monthly cost and regions
 
 **An estimate, not a measurement.** `python3 -I test-results/issue-1427/cost.py` prints every table (saved in
-`cost.md`). It uses measured files where they exist; because S3 and S4 are unfinished it now uses these:
+`cost.md`). It takes each input from the file the runs above write and assumes any that is missing. All but the
+relay's fixed part are still assumed:
 
 | Input | Value used | Basis |
 |---|---|---|
@@ -362,7 +382,9 @@ ticket 2, finish the local S3 and S4 runs above; they cost nothing.
 | Input sent by one player | 8,000 B/s | Assumed. |
 | Relay, fixed and per four-player room | 7% and 5% of a core, 70% used at peak | Fixed part measured; per room assumed (#1422 saw 7 to 8% in all with two players). |
 | Stopped-machine image | 0.35 GB | Assumed. |
+| One DigitalOcean vCPU | the same as one Fly performance core | Assumed. |
 | Volumes | playtests 10 room-hours a month; launch peaks of 100, 1,000 and 5,000 online, average a third of peak, half Online, four to a room | Assumed. |
+| On demand | matches packed together; with one room at a time (playtests) its machine runs all 10 hours | Assumed. |
 
 Prices read on 2026-12-23, `iad`: [Fly](https://fly.io/docs/about/pricing/) shared-cpu-1x 256 MB $2.19 a month,
 performance-1x 2 GB $33.00 a month ($0.0458 an hour), egress $0.02/GB, stopped rootfs $0.15/GB a month;
@@ -375,17 +397,33 @@ match is on; "always on" keeps enough machines for the peak. The pairs are at 2 
 
 | Volume | Player-hosted (relay only) | B on demand, increase | B always on, increase |
 |---|---|---|---|
-| Playtests, 10 room-hours | $2.26 | $0.28 to $0.51 | $33 |
+| Playtests, 10 room-hours | $2.26 | $0.51 | $33 |
 | Launch, 100 peak | $87 | $69 to $138 | $231 to $429 |
 | Launch, 1,000 peak | $568 | $690 to $1,381 | $2,078 to $4,124 |
 | Launch, 5,000 peak | $2,776 | $3,451 to $6,905 | $10,326 to $20,622 |
 
+The same increases with the match servers on DigitalOcean and the relay still on Fly. Its machines have two
+vCPUs, so each holds twice as many matches as a Fly one:
+
+| Volume | B on demand, increase | B always on, increase |
+|---|---|---|
+| Playtests, 10 room-hours | $0.65 | $42 |
+| Launch, 100 peak | $54 to $101 | $175 to $301 |
+| Launch, 1,000 peak | $537 to $1,006 | $1,412 to $2,714 |
+| Launch, 5,000 peak | $2,686 to $5,030 | $6,936 to $13,488 |
+
 - The launch budget is tentatively $1,000 **in total** (`docs/launch/owner-decisions.md`). At 1,000 players at
-  peak, one month of B on demand can exceed it.
+  peak and one match per core, one month of B on demand adds more than that on either company ($1,381 on Fly,
+  $1,006 on DigitalOcean); at two per core it does not ($690 and $537).
 - The increase hardly depends on the relay assumptions, since both setups carry them. It depends almost wholly on
   matches per core, which is the number still missing.
 - C saves the launch relay machines but is not proposed (its delay was only measured when healthy).
-- DigitalOcean for the match servers does not come out cheaper than Fly (see `cost.md`).
+- **DigitalOcean is likely cheaper than Fly for the match servers at launch volumes:** the increase is about a
+  quarter lower on demand and a quarter to a third lower always on. At playtest volume Fly is cheaper. This is price
+  arithmetic only. It assumes a DigitalOcean vCPU is as fast as a Fly core; neither was tried. DigitalOcean also
+  bills a machine that is powered off, so "on demand" there means creating and deleting machines, which is more
+  work for the supervisor, and the time a new machine takes to start is not counted. The extra distance between
+  the two companies' data centres was not measured.
 - **A test machine** (H1) is one performance-1x: $0.0458 an hour, $33 if left on for a whole month.
 - **Regions:** start in `iad`, beside the relay. Fly's `fra` costs about 15% more per machine and `sin` about 27%
   more, and each region needs its own relay and at least one machine of its own.
@@ -397,7 +435,8 @@ match is on; "always on" keeps enough machines for the peak. The pairs are at 2 
   It does nothing for a slow joiner PC or a slow joiner connection.
 - **Real networks.** The added delay has no packet loss, jitter or bandwidth limit, and the creator, the joiners
   and the server were all on one Mac.
-- **A hosted machine.** Every figure comes from this Mac. A hosted core is probably slower.
+- **A hosted machine.** No server was rented. Every measurement comes from this Mac, and a hosted core is probably
+  slower.
 - **Players far from the server.** A server beside the relay shortens nobody's path to `iad`.
 - **C's delay** beyond the healthy case, so C is not proposed.
 - **Real players.** The load clients and bots send input at the normal rate but do not play like people.

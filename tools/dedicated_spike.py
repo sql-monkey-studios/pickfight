@@ -9,7 +9,8 @@ proxy that holds traffic both ways. Child processes get a temporary HOME, so
 they never read or write the owner's game settings or match statistics.
 `limits` runs the server in Linux containers (dedicated_spike.Dockerfile, built
 as `pf1427-spike`) under cgroup CPU and memory limits, with ports published on
-127.0.0.1 only. It removes its own containers. Results: test-results/issue-1427/.
+127.0.0.1 only. It removes its own containers. Results: test-results/issue-1427/;
+its cost.py reads the capacity, relay and matches-per-core files from there.
 """
 import atexit, collections, json, math, os, platform, select, shutil, signal, socket
 import subprocess, sys, tempfile, threading, time
@@ -187,7 +188,8 @@ class Run:
             argv += ["--cpu-period=80000", "--cpu-quota=%d" % (quota_ms * 1000)]
         if cpuset is not None:
             argv += ["--cpuset-cpus=%s" % cpuset]
-        argv += [IMAGE, "--role=" + role, "--out=/run/pf/out.json", "--codefile=/run/pf/code"]
+        # A published port arrives on the container's own interface, not its loopback.
+        argv += [IMAGE, "--role=" + role, "--out=/run/pf/out.json", "--codefile=/run/pf/code", "--bind=*"]
         argv += ["--%s=%s" % (k.replace("_", "-"), v) for k, v in args.items()]
         CONTAINERS.append(cname)
         self.start(name, argv, env=dict(os.environ))  # the docker CLI needs the real HOME
@@ -699,13 +701,15 @@ def relay_run(rooms, secs):
         a = cgroup_exec(cname)
         time.sleep(15)
         no_room = cg_rate(a, cgroup_exec(cname))
-        codes, loads = [], []
-        for i in range(rooms):
-            code = os.path.join(run.dir, "code%d" % i)
-            codes.append(code)
+        codes = [os.path.join(run.dir, "code%d" % i) for i in range(rooms)]
+        loads = []
+        for i, code in enumerate(codes):
             run.godot("server%d" % i, "server", relay=url, clients=4, spike_bots=4, codefile=code, secs=secs, warm=5,
                       mode="capacity", pace="sleep")
+        # Every room open before any player joins, so their sample windows start together.
+        for i in range(rooms):
             run.wait_log("server%d" % i, "ROOM", 60)
+        for i, code in enumerate(codes):
             for k in range(4):
                 n = "load%d_%d" % (i, k)
                 run.godot(n, "load", relay=url, name="p%d%d" % (i, k), codefile=code, secs=secs, pace="sleep")
@@ -715,6 +719,8 @@ def relay_run(rooms, secs):
         a = cgroup_exec(cname)
         time.sleep(secs - 8)
         busy = cg_rate(a, cgroup_exec(cname))
+        if any(run.procs[n].poll() is not None for n in loads):
+            raise RuntimeError("a player left during the sample, so the rooms were not all open for it")
         run.wait_done(loads, secs + 90)
         for code in codes:
             open(code + ".stop", "w").close()
@@ -740,6 +746,9 @@ def limits(secs, only):
     if only in ("", "limits"):
         control = None
         for quota in (0, 80, 10, 5):
+            if quota and control is None:
+                say("no unlimited control run, so no CPU limit can be judged")
+                break
             label = "%dms" % quota if quota else "none"
             for mem in (512, 1024):
                 try:
@@ -748,7 +757,7 @@ def limits(secs, only):
                     r = {"meta": meta(), "quota_ms_per_80ms": quota, "memory_mb": mem, "failed": str(e),
                          "oom_killed": "OOMKilled=true" in str(e)}
                 if "failed" not in r:
-                    control = control or r
+                    control = r if quota == 0 else control
                     s = r["server"]
                     r["fits"] = bool(r["gap_p95"] <= control["gap_p95"] + 17 and s["fps"] >= 58 and r["felt_n"] > 0
                                      and r["felt_p50"] <= control["felt_p50"] + 25)
@@ -763,13 +772,14 @@ def limits(secs, only):
                     s.get("cpu_sec_per_sec"), s.get("throttled_periods_pct"), s.get("peak_mem_mb"), r["fits"], r["errors"] or ""))
                 break
     if only in ("", "cores"):
-        control, best = None, 0
+        control, best, broke = None, 0, False
         for count in (1, 2, 3, 4, 6, 8, 10):
             try:
                 r = cores_run(count, secs)
             except RuntimeError as e:
                 save("cores-%02d.json" % count, {"meta": meta(), "failed": str(e)})
                 say("cores n=%d FAILED %s" % (count, str(e)[-600:]))
+                broke = True
                 break
             cs = r["containers"]
             if control is None:
@@ -785,6 +795,8 @@ def limits(secs, only):
                 break
             best = count
         say("matches per core (last count where all passed): %d" % best)
+        if best or not broke:  # nothing was measured if the first run never finished
+            save("matches-per-core.json", {"meta": meta(), "matches_per_core": best})
     if only in ("", "relay"):
         for rooms in (1, 4):
             try:

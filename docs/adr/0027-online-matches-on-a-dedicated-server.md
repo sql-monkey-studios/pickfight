@@ -19,7 +19,8 @@ connection, a dedicated server does not fix it.**
 Measurements, the recommendation and the cost are in
 [the plan, Part 2](../plans/1427-dedicated-server.md#part-2-results-build-plan-and-cost). This ADR records
 the design that would be built if a member says yes. So far only delay is measured: how big a server must be,
-and so what it costs, is not.
+and so what it costs, is not. No server was rented: the measured "server" is a process on one Mac, standing in
+for a rented one.
 
 ## Decision (proposed)
 
@@ -60,6 +61,8 @@ New terms, which reach `CONTEXT.md` with the build: **Dedicated server**, **Room
 - Joiners lose one network leg. The creator gains the full network delay they do not have today.
 - A slow PC or a bad connection at the creator's end stops slowing everybody else.
 - The studio pays for machines and egress per match, and runs a service that can be down, full or abused.
+- Which company hosts the match servers is open. The estimate has DigitalOcean cheaper than Fly (where the relay
+  runs) at launch volumes, on price arithmetic alone.
 - Game releases must deploy the server as well as the client.
 
 ## Alternatives considered

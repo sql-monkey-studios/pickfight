@@ -9,6 +9,7 @@ extends SceneTree
 ## The bot count is --spike-bots: the game itself reads --bots and would seat
 ## them at boot, leaving the clients out of the running match.
 ## Every relay URL must be ws://127.0.0.1:<port>; anything else is refused.
+## The relay it runs listens on 127.0.0.1 only; --bind=* is for containers.
 ## The host and client loops are the ones #1422 used (its scripts were never
 ## committed), with a sleeping variant of the pacing for CPU measurements.
 
@@ -20,7 +21,7 @@ const KIND_SNAPSHOT: int = 2
 
 var opts := {"role": "", "relay": "", "codefile": "", "out": "", "fps": "60", "pace": "spin",
 		"secs": "30", "warm": "5", "clients": "2", "spike-bots": "0", "name": "A", "port": "0",
-		"mode": "latency", "embed-relay": "0", "idle": "0"}
+		"mode": "latency", "embed-relay": "0", "idle": "0", "bind": "127.0.0.1"}
 var _due: int = 0
 
 func _initialize() -> void:
@@ -109,10 +110,21 @@ func _finish(data: Dictionary) -> void:
 func _run_relay() -> void:
 	# macOS stretches the default 6.9 ms idle sleep far past itself (#1422).
 	OS.low_processor_usage_mode_sleep_usec = 1000
+	var err := _start_relay(int(opts.port))
+	print("relay listening on port %d" % int(opts.port) if err == OK else "relay failed %d" % err)
+
+## Relay.gd listens on every interface. Here its listener is reopened on --bind:
+## 127.0.0.1, or "*" in a container, where the published port (itself on the Mac's
+## 127.0.0.1) arrives on the container's own interface.
+func _start_relay(port: int) -> int:
 	var relay: Node = load("res://relay/Relay.gd").new()
 	root.add_child(relay)
-	var err: int = relay.start(int(opts.port))
-	print("relay listening on port %d" % int(opts.port) if err == OK else "relay failed %d" % err)
+	var err: int = relay.start(port)
+	if err != OK:
+		return err
+	var listener: TCPServer = relay.get("_server")
+	listener.stop()
+	return listener.listen(port, str(opts.bind))
 
 # --- host and server ----------------------------------------------------------
 
@@ -130,9 +142,7 @@ func _run_match(is_host: bool) -> void:
 	await process_frame
 	_setup_loop()
 	if not is_host and opts["embed-relay"] == "1":
-		var relay: Node = load("res://relay/Relay.gd").new()
-		root.add_child(relay)
-		relay.start(int(str(opts.relay).get_slice(":", 2)))
+		_start_relay(int(str(opts.relay).get_slice(":", 2)))
 	var round_script: GDScript = load("res://scripts/RoundManager.gd")
 	if opts.mode == "latency":
 		round_script.modifier_rolls_enabled = false
