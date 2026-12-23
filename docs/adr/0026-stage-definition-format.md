@@ -105,3 +105,15 @@ Solo Classic round on that stage alone and swaps back to the editor afterwards.
   BouncePad 2). A stage's total may not exceed `MAX_CAPACITY` (100). A stage of
   64 plain parts always fits.
 - **First new part.** BouncePad: `size`, and `launch_speed` (200 to 4000 px/s, default 2000).
+- **What the editor reads (catalogue fields).** `label` and each setting's `label`
+  are translation keys; `placeable` says whether the palette offers the part
+  (KillFloor is not); `category` is its palette tab, one of `CATEGORIES`;
+  `default_size` is the size a click places; `color` is used by the editor and the
+  drawn preview; `icon` is the palette icon; a number setting's `step` is its
+  slider's step. None of these changes what `validate()` accepts, and an off-step
+  number stays as written until the slider is moved.
+- **One geometry.** `StageDef.part_geometry()` gives a part's place, size and
+  angle to `StageBuilder`, the editor's canvas and picking, and the previews.
+- **Online protocol 5.** A released joiner reads only schema 1 and would silently
+  drop a schema 2 `stage_def`, drawing no stage, so `PROTOCOL_VERSION` is 5 and
+  the host refuses an older joiner when it joins.

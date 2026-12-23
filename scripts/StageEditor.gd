@@ -1439,7 +1439,7 @@ func _refresh_settings() -> void:
 		_settings_card.visible = wanted != ""
 		if wanted != "":
 			_build_settings(StageDefScript.CATALOGUE[_parts()[_sel_index]["type"]])
-			_settings_card.reset_size()
+			_settings_card.size = Vector2(SETTINGS_WIDTH_PX, 0.0) # as tall as its rows
 	if wanted == "":
 		return
 	var params: Dictionary = _parts()[_sel_index].get("params", {})
@@ -1487,6 +1487,7 @@ func _build_settings(entry: Dictionary) -> void:
 				slider.max_value = float(spec["max"])
 				slider.step = float(spec.get("step", 1.0))
 				slider.custom_minimum_size = Vector2(0, 24)
+				_style_slider(slider)
 				slider.set_value_no_signal(float(_parts()[_sel_index].get("params", {}).get(key, spec["default"])))
 				slider.value_changed.connect(func(v: float) -> void: set_param(key, v, true))
 				slider.drag_ended.connect(func(_changed: bool) -> void: end_param_run())
@@ -1503,6 +1504,25 @@ func _build_settings(entry: Dictionary) -> void:
 		if control != null:
 			control.name = "Param_" + key
 			_settings_rows.add_child(control)
+
+## The default slider all but vanishes on cream: an inked track and grabber.
+static func _style_slider(slider: HSlider) -> void:
+	var margin := Vector4(0, 5, 0, 5)
+	slider.add_theme_stylebox_override("slider", UiThemeScript.box(Color.WHITE, 6, 3, Vector2.ZERO, margin))
+	for area: String in ["grabber_area", "grabber_area_highlight"]:
+		slider.add_theme_stylebox_override(area, UiThemeScript.box(UiThemeScript.SKY, 6, 3, Vector2.ZERO, margin))
+	var dot := GradientTexture2D.new()
+	dot.width = 22
+	dot.height = 22
+	dot.fill = GradientTexture2D.FILL_RADIAL
+	dot.fill_from = Vector2(0.5, 0.5)
+	dot.fill_to = Vector2(1.0, 0.5)
+	dot.gradient = Gradient.new()
+	dot.gradient.interpolation_mode = Gradient.GRADIENT_INTERPOLATE_CONSTANT
+	dot.gradient.offsets = PackedFloat32Array([0.0, 0.92])
+	dot.gradient.colors = PackedColorArray([UiThemeScript.INK, Color(UiThemeScript.INK, 0.0)])
+	for icon: String in ["grabber", "grabber_highlight", "grabber_disabled"]:
+		slider.add_theme_icon_override(icon, dot)
 
 # --- Popups ---------------------------------------------------------------------
 

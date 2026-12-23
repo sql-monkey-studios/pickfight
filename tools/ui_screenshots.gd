@@ -13,7 +13,8 @@ extends SceneTree
 ## States: title; lobby in Couch, Online and Solo with 0, 3 and 8 seats (Couch
 ## with 3 has a gamepad seat, which carries the pad picker); how_to_play,
 ## your_look and stages_rules (the lobby with its How to play, Your look and Stages & Rules popups open); settings; esc_menu (settings open over a live Solo match); the
-## PC join screen; the in-match HUD with 8 players; victory with 8 players.
+## PC join screen; the in-match HUD with 8 players; victory with 8 players; the
+## stage editor (#1398: palette, a selected bounce pad's settings, a ghost).
 ## Online has no empty room (the host PC always holds a seat), so its "0" is
 ## the host alone. A 0/3/8 seat count is the bots the host's counter seats,
 ## which Solo and Online cap at the room's 8 seats.
@@ -26,6 +27,7 @@ extends SceneTree
 ## not their internals.
 const MAIN_SCENE: PackedScene = preload("res://scenes/Main.tscn")
 const CLIENT_SCENE: PackedScene = preload("res://scenes/RemoteClient.tscn")
+const EDITOR_SCENE: PackedScene = preload("res://scenes/StageEditor.tscn")
 const RelayScript := preload("res://relay/Relay.gd")
 const PadMenuScript := preload("res://scripts/PadMenu.gd")
 const TextScaleScript := preload("res://scripts/TextScale.gd")
@@ -90,6 +92,7 @@ func _run() -> void:
 		await _online()
 		await _solo_and_match()
 		await _join_screen()
+		await _stage_editor()
 	ProjectSettings.set_setting("pickfight/relay_url", old_relay_url)
 	_relay.stop()
 	print("ui_screenshots: %d PNGs under %s, %d problems" % [_saved, _out, _failures.size()])
@@ -326,4 +329,28 @@ func _join_screen() -> void:
 	await _frames(SETTLE_FRAMES)
 	await _shot("pc_join_screen")
 	client.queue_free()
+	await _frames(4)
+
+## The stage editor (#1398): a few parts placed, a tuned bounce pad selected
+## with its settings card, the pad's ghost under the cursor and the meter.
+func _stage_editor() -> void:
+	var settings: CanvasLayer = get_root().get_node("Sfx").build_settings_ui()
+	settings.host.mark_telemetry_notice_seen() # nothing is saved in a -s run
+	settings.refresh()
+	var editor: Node = EDITOR_SCENE.instantiate()
+	get_root().add_child(editor)
+	await _frames(SETTLE_FRAMES)
+	editor.pick_part("Platform")
+	for at: Vector2 in [Vector2(-500, -80), Vector2(500, -80)]:
+		editor.world_press(at)
+		editor.world_release(at)
+	editor.pick_part("BouncePad")
+	for at: Vector2 in [Vector2(-300, 400), Vector2(320, 400)]:
+		editor.world_press(at)
+		editor.world_release(at)
+	editor.set_param("launch_speed", 2600.0)
+	editor.frame_stage()
+	editor.world_drag(Vector2(0, 540))
+	await _shot("stage_editor")
+	editor.queue_free()
 	await _frames(4)
