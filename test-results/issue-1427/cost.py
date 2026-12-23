@@ -3,8 +3,10 @@
 
   python3 -I test-results/issue-1427/cost.py [--write]
 
-Measured inputs are read from the JSON files beside this script. Prices were read
-on 2026-12-23 (links in Part 2). Volumes and overheads are assumptions.
+Inputs are read from the capacity, relay and matches-per-core JSON files beside this
+script. While any of those is missing (the S3 and S4 runs were not finished), the
+ASSUMED values below are used instead and the output says so. Prices were read on
+2026-12-23 (links in Part 2). Volumes and overheads are assumptions.
 """
 import json, math, os, sys
 
@@ -37,7 +39,32 @@ def load(name):
         return json.load(f)
 
 
+# Stand-ins for the runs that do not exist. None of these is a measurement of this work.
+ASSUMED = {
+    "down": 17695 + 60 * OVERHEAD,   # payload from test-results/issue-1195/pr-b/README.md
+    "up": 2000 + 60 * OVERHEAD,      # guessed input payload
+    "cores_per_room": 0.05,          # four players; #1422 saw 7-8% of a core in all with two
+    "matches_per_core": 2,           # the idle server alone used about a third of a Mac core
+}
+MEASURED_FILES = ("capacity-B-8load-0bot.json", "relay-4room.json", "matches-per-core.json")
+
+
+def assumed_inputs():
+    fixed = load("capacity-relay-no-room.json")["relay_no_room"]["cpu_sec_per_sec"]
+    per_room = ASSUMED["cores_per_room"]
+    return {"down_bytes_per_seat_sec": ASSUMED["down"], "up_bytes_per_seat_sec": ASSUMED["up"],
+            "relay_fixed_cores": fixed, "relay_cores_per_room": per_room,
+            "rooms_per_relay_core": max(1, int((HEADROOM - fixed) / per_room)),
+            "matches_per_core": ASSUMED["matches_per_core"]}
+
+
+def measured():
+    return all(os.path.exists(os.path.join(HERE, n)) for n in MEASURED_FILES)
+
+
 def inputs():
+    if not measured():
+        return assumed_inputs()
     cap = load("capacity-B-8load-0bot.json")
     seats = [c for c in cap["clients"] if c]
     down = sum(c["rx_bytes_per_sec"] + c["messages_per_sec"] * OVERHEAD for c in seats) / len(seats)
@@ -105,7 +132,8 @@ def money(v):
 def report():
     i = inputs()
     m = i["matches_per_core"]
-    lines = ["Inputs: " + ", ".join("%s=%s" % (k, round(v, 4)) for k, v in i.items())]
+    lines = [] if measured() else ["ESTIMATE from assumed inputs: server size and bandwidth were not measured.", ""]
+    lines += ["Inputs: " +", ".join("%s=%s" % (k, round(v, 4)) for k, v in i.items())]
     for matches in (m, m / 2):
         lines += ["", "Matches per core: %g" % matches, "",
                   "| Volume | Peak / average rooms | Player-hosted (baseline) | B always-on | B on-demand | C always-on | C on-demand |",

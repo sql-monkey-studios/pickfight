@@ -264,6 +264,10 @@ process the spike started. No accounts, secrets or player data are used.
 Measured on 2026-12-23 on one Mac (Intel i7-9750H, 6 cores / 12 threads, 16 GB, macOS 15.8.3, Godot 4.6.2),
 everything local. Raw files are in `test-results/issue-1427/`.
 
+**This spike is only partly finished.** Delay (S2) is measured. Server size (S3 and S4) is **not**, so the
+monthly cost below is an estimate from assumed inputs. The runs were made on `main` @ `f86dcd7b`, before the
+relay connection-retry changes of #1428, which do not touch how a running match is streamed.
+
 ## Results
 
 ### Delay (S2)
@@ -279,33 +283,59 @@ Felt delay is the time from a changed input to the drawn arm turning, median in 
 | M3 creator's connection held 150 ms each second | 33 | 199 | 149 | 149 | | |
 
 - Four runs for each M1 and M2 cell in A and B, two for every other, 40 s of samples each (the plan said 60 s),
-  154 to 364 samples per figure. Full table with run medians, counts, shares over 700 ms and snapshot gaps:
+  72 to 364 samples per figure. Full table with run medians, counts, shares over 700 ms and snapshot gaps:
   `latency-summary.md`.
 - **Tool check:** #1422's shape gave 199 ms against #1422's 199 ms.
-- **Load:** the Mac was not idle. The runs themselves hold the 1-minute load at about 6 to 9, and another game's
-  test suite ran during much of the hour. One burst (load up to 73) spoiled three runs: they are in
+- **Load:** the Mac was not idle. The 1-minute load was mostly about 6 to 11 (18 at the start of the last tool
+  check), and another game's test suite ran during much of the hour. One burst (load up to 73) spoiled three runs: they are in
   `latency/excluded-loaded/`, and the two cells were run again. Every kept run has all processes at full frame rate
-  and the delay proxy on time. `load-log.txt` has the load every 15 s.
+  (apart from the deliberately slow creator in M2) and the delay proxy on time. `load-log.txt` has the load every 15 s.
 - **M3 barely shows in a median.** A 150 ms hold once a second touches a minority of inputs. It does show in the
-  tail: in A the joiners' 90th percentile rose from 232 to 332 ms and their longest snapshot gap from 34 to
-  167 ms, while in B they stayed at 165 ms and 34 ms. The pass rule below uses medians, so these do not count.
+  tail: in A the joiners' 90th percentile rose from 266 to 332 ms and their typical longest snapshot gap (median
+  over players and runs) from 34 to 167 ms, while in B they were 165 ms and 36 ms. The pass rule in section 5
+  uses medians, so these do not count.
 - C came out 16 to 34 ms slower than B. The relay inside the server is read only once a frame there, which the
   separate relay is not.
 ### Capacity (S3)
 
-_Pending._
+**Not measured.** Only the two small checks that open the run finished. Neither full-match mix (2 load clients
++ 6 bots, or 8 load clients) wrote a result.
+
+| Check | Loaded Mac (load 7 to 11) | Quiet Mac (load 1.8, the committed files) |
+|---|---|---|
+| Idle server, no room traffic: share of one core | 34% | 32% |
+| Relay with no room open: share of one core, peak memory | 10%, 215 MB | 7%, 214 MB |
+
+The idle server held 60 fps with 253 to 258 MB peak memory, but **failed** S1's check of under 10% of a core,
+sleeping pacing included. Under S1's rule the capacity figures must therefore come from the unlimited Linux run
+in S4. The loaded-Mac numbers are in commit `8b57e5e2`.
 
 ### Small machines on Linux (S4)
 
-_Pending._
+**Not run.** The container image builds (294 MB), but there is no result for any CPU limit, for matches per core
+or for the relay with rooms open, and no time from process start to room code. Both remaining runs are local and
+free: `python3 -I tools/dedicated_spike.py capacity --secs=300` and `... limits --secs=300`.
 
 ## Recommendation
 
-_Pending._
+**Wait for the #1422 playtest. Do not build yet, and pay for nothing.** By section 5:
+
+| Condition | Result |
+|---|---|
+| 1. There is a problem to fix, and B avoids it | **Pass.** M2: A's joiners get 67 ms slower (198 to 265, runs not overlapping) and B's do not (149 to 149). M3: no problem in medians (1 ms). |
+| 2. A named machine can run a match | **Inconclusive.** S4 was not run. |
+
+Inconclusive outranks pass, so the outcome is to wait. For the owner to weigh:
+
+- **The creator loses** 115 ms on a healthy network (median felt delay 33 to 148 ms). **Joiners gain** 49 ms
+  (198 to 149 ms), and about 50 ms of that is by design: one 25 ms leg less, each way.
+- **With the creator's PC at 20 fps**, joiners go from 265 to 149 ms and the creator from 50 to 198 ms.
+- **Monthly cost** over staying player-hosted: see below. It is an estimate.
 
 ## Build tickets, in order
 
-Not filed here. Each waits for a member's yes except the first, which player hosting needs as well.
+Not filed here. Each waits for a member's yes except the first, which player hosting needs as well. Before
+ticket 2, finish the local S3 and S4 runs above; they cost nothing.
 
 | # | Ticket | Depends on |
 |---|---|---|
@@ -322,16 +352,52 @@ Not filed here. Each waits for a member's yes except the first, which player hos
 
 ## Monthly cost and regions
 
-_Pending._
+**An estimate, not a measurement.** `python3 -I test-results/issue-1427/cost.py` prints every table (saved in
+`cost.md`). It uses measured files where they exist; because S3 and S4 are unfinished it now uses these:
+
+| Input | Value used | Basis |
+|---|---|---|
+| Matches per full core | 2, and 1 as the cautious case | Assumed. The idle server alone used a third of a Mac core. |
+| Picture sent to one player | 23,695 B/s | Payload from `test-results/issue-1195/pr-b/README.md` plus 100 B for each of 60 messages (assumed). |
+| Input sent by one player | 8,000 B/s | Assumed. |
+| Relay, fixed and per four-player room | 7% and 5% of a core, 70% used at peak | Fixed part measured; per room assumed (#1422 saw 7 to 8% in all with two players). |
+| Stopped-machine image | 0.35 GB | Assumed. |
+| Volumes | playtests 10 room-hours a month; launch peaks of 100, 1,000 and 5,000 online, average a third of peak, half Online, four to a room | Assumed. |
+
+Prices read on 2026-12-23, `iad`: [Fly](https://fly.io/docs/about/pricing/) shared-cpu-1x 256 MB $2.19 a month,
+performance-1x 2 GB $33.00 a month ($0.0458 an hour), egress $0.02/GB, stopped rootfs $0.15/GB a month;
+[DigitalOcean](https://www.digitalocean.com/pricing/droplets) CPU-Optimized 2 vCPU $42 a month ($0.0625 an
+hour). Shared Fly sizes are assumed unable to run a match ([CPU limits](https://fly.io/docs/machines/cpu-performance));
+S4 was to test that.
+
+Monthly total for staying player-hosted, and the **increase** for B. "On demand" runs a machine only while a
+match is on; "always on" keeps enough machines for the peak. The pairs are at 2 and 1 matches per core.
+
+| Volume | Player-hosted (relay only) | B on demand, increase | B always on, increase |
+|---|---|---|---|
+| Playtests, 10 room-hours | $2.26 | $0.28 to $0.51 | $33 |
+| Launch, 100 peak | $87 | $69 to $138 | $231 to $429 |
+| Launch, 1,000 peak | $568 | $690 to $1,381 | $2,078 to $4,124 |
+| Launch, 5,000 peak | $2,776 | $3,451 to $6,905 | $10,326 to $20,622 |
+
+- The launch budget is tentatively $1,000 **in total** (`docs/launch/owner-decisions.md`). At 1,000 players at
+  peak, one month of B on demand can exceed it.
+- The increase hardly depends on the relay assumptions, since both setups carry them. It depends almost wholly on
+  matches per core, which is the number still missing.
+- C saves the launch relay machines but is not proposed (its delay was only measured when healthy).
+- DigitalOcean for the match servers does not come out cheaper than Fly (see `cost.md`).
+- **A test machine** (H1) is one performance-1x: $0.0458 an hour, $33 if left on for a whole month.
+- **Regions:** start in `iad`, beside the relay. Fly's `fra` costs about 15% more per machine and `sin` about 27%
+  more, and each region needs its own relay and at least one machine of its own.
 
 ## What this does not show
 
+- **How big a server must be, and so what it costs.** S3 and S4 are unfinished.
 - **The cause of the bad playtest (#1422).** A dedicated server helps when the host's PC or connection is slow.
   It does nothing for a slow joiner PC or a slow joiner connection.
 - **Real networks.** The added delay has no packet loss, jitter or bandwidth limit, and the creator, the joiners
   and the server were all on one Mac.
-- **A hosted machine.** Cores and the Linux figures come from this Mac and Docker Desktop's virtual machine. A
-  hosted core is probably slower.
+- **A hosted machine.** Every figure comes from this Mac. A hosted core is probably slower.
 - **Players far from the server.** A server beside the relay shortens nobody's path to `iad`.
 - **C's delay** beyond the healthy case, so C is not proposed.
 - **Real players.** The load clients and bots send input at the normal rate but do not play like people.
