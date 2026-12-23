@@ -70823,11 +70823,17 @@ func _scenario_dev_call_record_holds_uploads_online_1412() -> Array[String]:
 		if slot != int(client.slot) and players[slot] != null and players[slot].alive:
 			players[slot].eliminate()
 			await _await_ticks(12)
+	if not await _rec_wait_1412(recs, links, func() -> bool: return screens.call() == ["round_end", "round_end"]):
+		failures.append("no round end (screens %s)" % [screens.call()])
+	await _rec_pump_1412(recs, links)
+	if sent_counts.call() != [1, 1]:
+		failures.append("round end: sent %s, expected [1, 1] held" % [sent_counts.call()])
+	rm._end_match()
 	if not await _rec_wait_1412(recs, links, func() -> bool: return sent_counts.call() == [2, 2]):
-		failures.append("round over: sent %s on screens %s, expected the held ones" % [sent_counts.call(), screens.call()])
+		failures.append("match over: sent %s on screens %s, expected the held ones" % [sent_counts.call(), screens.call()])
 	for i in 2:
 		if not recs[i]["rec"].is_recording():
-			failures.append("%s: recording stopped between rounds" % who[i])
+			failures.append("%s: recording stopped when the match ended" % who[i])
 	for r: Dictionary in recs:
 		_rec_detach_1412(r)
 	await _dev_pair_close_1411(rig)

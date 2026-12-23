@@ -13,7 +13,8 @@ One deliverable, one Sonnet worker, sequential.
 - **Consent box** is the addon's own, with its exact label, in the Dev call section. The code field turns secret while
   joined, so the code is not in the video.
 - **Call state:** confirmed → `call_confirmed(code, name)`; left or ended → `call_ended()`.
-- **Online first:** `hold_uploads(true)` while an Online match is in countdown or playing (host and joiner).
+- **Online first:** `hold_uploads(true)` while an Online match is in countdown, playing or round end (host and joiner);
+  a 2 s round end is too short to upload in. The addon's own limits on a hold are listed in FEATURES.
 - **Pointer ring** is made transparent while the mouse is captured, or it would sit mid-screen during play.
 - `CallLink.gd` needs no change. macOS minimum stays 10.12 for x86_64: an older Mac runs the game without the recorder.
 

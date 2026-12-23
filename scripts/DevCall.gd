@@ -38,8 +38,10 @@ const RATE_WINDOW_MSEC: int = 1000
 const PHASES: Array[String] = ["lobby", "countdown", "playing", "round_end", "victory"]
 const IN_ROUND: Array[String] = ["playing", "round_end"]
 const IN_MATCH: Array[String] = ["playing", "round_end", "victory"]
-## An Online round's screens: an upload would share the line with them.
-const ROUND_ON: Array[String] = ["countdown", "playing"]
+## An Online match's screens between its lobby and its victory: an upload would
+## share the line with them. `round_end` too: its 2 s would start a half-minute
+## upload that runs into the next round.
+const ROUND_ON: Array[String] = ["countdown", "playing", "round_end"]
 ## Loaded by path, never preloaded: a fresh clone does not have the addon.
 const RECORDER_PATH: String = "res://addons/call_recorder/call_recorder.gd"
 
