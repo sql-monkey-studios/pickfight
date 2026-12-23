@@ -356,8 +356,11 @@ func _link_walks() -> void:
 			var room: float = _room(b, meet, onward)
 			if room < WALK_ROOM:
 				continue
-			var from_x: float = clampf(meet, a["x0"], a["x1"])
 			var to_x: float = clampf(meet + onward * minf(WALK_IN, room), b["x0"], b["x1"])
+			# Up a slope, set off from past its foot: a bot that came from under a
+			# one-way ramp is still inside it at the foot itself.
+			var back: float = WALK_IN if is_level(a) and y_at(b, to_x) < y_at(b, meet) - LEVEL else 0.0
+			var from_x: float = clampf(meet - onward * back, a["x0"], a["x1"])
 			links.append({"kind": WALK, "from": i, "to": j, "start": Vector2(from_x, y_at(a, from_x) - BODY_RADIUS),
 					"land": Vector2(to_x, y_at(b, to_x) - BODY_RADIUS), "pad": null})
 

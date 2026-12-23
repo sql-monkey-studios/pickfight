@@ -2013,13 +2013,13 @@ func _plan_anchor() -> void:
 	_anchor_capped = false
 	_anchor_tilt = tilt
 	for flat: Vector2 in candidates:
-		var dir: Vector2 = flat.rotated(tilt * float(OS.get_environment("EK") if OS.get_environment("EK") != "" else "1"))
+		var dir: Vector2 = flat.rotated(tilt)
 		if _floor_hit(me, me + dir * (_reach() + ANCHOR_SLACK)):
 			_anchor = dir
 			_anchor_length = AIM_LENGTH
 			_airborne = false
 			# A travel vault: a climb or pogo keeps its full push (#1296).
-			_anchor_capped = not rising and (tilt == 0.0 or OS.get_environment("EC") == "")
+			_anchor_capped = not rising
 			return
 	# Perched on an edge's corner, the body's middle over the drop and no
 	# ground behind to push off: fling the head up and in over the ground,
@@ -2941,6 +2941,8 @@ func _take_route() -> bool:
 	if is_nan(goal_ground):
 		return _route_none()
 	var from: int = _routes.surface_at(me.x, floor_y)
+	if _short_of_ramp(from):
+		return _keep_walk()
 	var to: int = _routes.surface_at(goal.x, goal_ground)
 	var hop: Dictionary = _routes.next_hop(from, me.x, to, goal.x)
 	if hop.is_empty():
@@ -2980,8 +2982,21 @@ func _take_route() -> bool:
 func _keep_walk() -> bool:
 	if _route_hop.is_empty() or _route_hop["kind"] != BotRoutesScript.WALK:
 		return false
-	goal = _route_hop["start"]
+	# Propped on its own head over the start it never counts as standing there,
+	# so it is taken from the air.
+	_route_taking = _route_taking or absf(_route_hop["start"].x - player.global_position.x) <= ROUTE_AT_START
+	goal = _route_hop["land" if _route_taking else "start"]
 	return true
+
+## #1400: coming from under a one-way ramp, passing up through it, the bot
+## reads as on the ramp before it is out past the foot: a climb begun there
+## drags its head along underneath.
+func _short_of_ramp(from: int) -> bool:
+	if from < 0 or _route_taking or _route_hop.get("kind") != BotRoutesScript.WALK or from != _route_hop["to"] \
+			or BotRoutesScript.is_level(_routes.surfaces[from]):
+		return false
+	var start_x: float = _route_hop["start"].x
+	return signf(start_x - player.global_position.x) == signf(start_x - _route_hop["land"].x)
 
 ## No route this think: forget the last hop (#1299).
 func _route_none() -> bool:
