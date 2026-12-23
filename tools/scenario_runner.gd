@@ -64141,6 +64141,39 @@ func _scenario_stage_editor_delete_or_tool_ends_drag_1398() -> Array[String]:
 				failures.append("%s: one undo did not bring the pad back where it was dragged to: %s" % [case[0], editor.working_def()["parts"]])
 		editor.queue_free()
 		await process_frame
+	# Undo, redo and Test end a move too: it is a step of its own first.
+	for what: String in ["undo", "redo", "test"]:
+		_stage_editor_reset_1047()
+		StageTestPlayEd1047.change_scene = func(_path: String) -> void: pass
+		var editor: Node = await _stage_editor_1047()
+		editor.pick_part("BouncePad")
+		editor.world_press(from)
+		editor.world_release(from)
+		editor.set_tool("select")
+		var steps: int = editor.undo_depth()
+		editor.world_press(from)
+		editor.world_drag(moved)
+		match what:
+			"undo":
+				editor.undo()
+			"redo":
+				editor.redo()
+			"test":
+				editor.test_play()
+		var then: Dictionary = editor.working_def()
+		editor.world_drag(Vector2(-100, -300))
+		editor.world_release(Vector2(-100, -300))
+		if editor.working_def() != then:
+			failures.append("%s: the drag went on after it" % what)
+		var x: float = from.x if what == "undo" else moved.x
+		var added: int = 0 if what == "undo" else 1
+		if then["parts"][2]["pos"] != [x, -104.0] or editor.undo_depth() != steps + added:
+			failures.append("%s mid-drag: the pad is at %s with %d new undo steps, wanted x %s and %d" % [what, then["parts"][2]["pos"], editor.undo_depth() - steps, x, added])
+		if what == "undo" and (not editor.redo() or editor.working_def()["parts"][2]["pos"] != [moved.x, -104.0]):
+			failures.append("undo mid-drag: redo did not bring the move back")
+		editor.queue_free()
+		await process_frame
+		_stage_editor_reset_1047()
 	# A part being drawn is dropped.
 	for key: Key in [KEY_DELETE, KEY_V]:
 		_stage_editor_reset_1047()

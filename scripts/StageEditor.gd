@@ -473,6 +473,7 @@ func _push_undo(before: Dictionary) -> void:
 	_dirty = true
 
 func undo() -> bool:
+	_end_drag() # a move in progress is the step undone
 	if _undo.is_empty():
 		return false
 	_redo.append(working_def())
@@ -481,6 +482,7 @@ func undo() -> bool:
 	return true
 
 func redo() -> bool:
+	_end_drag()
 	if _redo.is_empty():
 		return false
 	_undo.append(working_def())
@@ -902,7 +904,7 @@ func export_path(path: String) -> Dictionary:
 ## Test-plays the working definition, saved or not. "" when the game is
 ## starting, else why not (shown).
 func test_play() -> String:
-	_drag = {}
+	_end_drag()
 	var reason: String = StageTestPlayScript.start(get_tree(), working_def(), editor_state())
 	if reason != "":
 		_message = _trf("STAGE_EDITOR_CANT_TEST", reason)
