@@ -14,13 +14,13 @@ extends Node2D
 ## Tools: Select/Move (V), Platform (P) and Spawn (S); positions snap to the
 ## grid unless Shift is held. A selected rotatable part turns (#1400) by the
 ## round handle above it (15 degree steps, Shift freely), by Q / E, or by the
-## card's angle field; its resize handles turn with it. The palette along the bottom (#1398) picks any part
-## StageDef.CATALOGUE marks placeable (or the spawn point), with a capacity
-## meter; the card beside a selected part holds its settings, built from the
-## catalogue's param specs. The side panel holds the name, a live status line
-## (StageDef's reason, or "Ready to save") and New / Open / Save / Import /
-## Export / Test / Back to title. Modes are not edited here; a loaded
-## definition's `modes` are kept as they are.
+## card's angle field; its resize handles turn with it. The palette along the
+## bottom (#1398) picks any part StageDef.CATALOGUE marks placeable (or the
+## spawn point), with a capacity meter; the card beside a selected part holds
+## its settings, built from the catalogue's param specs. The side panel holds
+## the name, a live status line (StageDef's reason, or "Ready to save") and
+## New / Open / Save / Import / Export / Test / Back to title. Modes are not
+## edited here; a loaded definition's `modes` are kept as they are.
 ##
 ## Every edit goes through the seams below (`world_press()`, `world_drag()`,
 ## `world_release()`, `delete_selected()`, ...), so a scenario can drive the
@@ -114,7 +114,8 @@ var _redo: Array[Dictionary] = []
 var _last_action: String = ""
 var _view_center: Vector2 = Vector2.ZERO
 var _zoom: float = 0.5
-## The drag in progress: {"mode": "move"/"resize"/"draw", ...}; {} when none.
+## The drag in progress: {"mode": "move"/"resize"/"rotate"/"draw", ...}; {} when
+## none.
 var _drag: Dictionary = {}
 var _panning: bool = false
 var _hover: Vector2 = Vector2.ZERO
@@ -257,6 +258,7 @@ func set_tool(tool_name: String) -> void:
 		return
 	if not TOOLS.has(tool_name):
 		return
+	_apply_pending_angle()
 	_end_drag()
 	_tool = tool_name
 	_picked = ""
@@ -269,6 +271,7 @@ func set_tool(tool_name: String) -> void:
 func pick_part(type: String) -> bool:
 	if not _is_placeable(type):
 		return false
+	_apply_pending_angle()
 	_end_drag()
 	_picked = type
 	_tool = TOOL_PLATFORM if type == "Platform" else TOOL_PART
@@ -670,9 +673,10 @@ func _turn_part(i: int, from: Dictionary, degrees: float) -> bool:
 	return true
 
 ## Turns the selected part to `degrees` (wrapped into (-180, 180]), one undo
-## step. False when it does not turn or the turn is refused.
+## step. False when it does not turn, the turn is refused or `degrees` is no
+## finite number.
 func set_angle(degrees: float) -> bool:
-	if _sel_kind != "part" or not _is_rotatable(_sel_index):
+	if not is_finite(degrees) or _sel_kind != "part" or not _is_rotatable(_sel_index):
 		return false
 	_end_drag()
 	var before: Dictionary = working_def()
@@ -694,8 +698,8 @@ func rotate_selected(degrees: float) -> bool:
 
 # --- Editing seams ------------------------------------------------------------------
 
-## Ends a canvas drag in progress before something else edits the stage: a move
-## or resize becomes its own undo step, a part being drawn is dropped.
+## Ends a canvas drag in progress before something else edits the stage: a move,
+## resize or turn becomes its own undo step, a part being drawn is dropped.
 func _end_drag() -> void:
 	if _drag.is_empty():
 		return
@@ -706,9 +710,11 @@ func _end_drag() -> void:
 	_refresh()
 
 ## A mouse press at world point `p`. Right-click deletes what is under it; the
-## left button acts by tool: Select grabs a handle or item to drag (or clears
-## the selection), a picked part starts drawing one, Spawn adds a spawn.
+## left button on the selected part's turn handle turns it, in any tool, and
+## else acts by tool: Select grabs a handle or item to drag (or clears the
+## selection), a picked part starts drawing one, Spawn adds a spawn.
 func world_press(p: Vector2, button: MouseButton = MOUSE_BUTTON_LEFT, shift: bool = false) -> void:
+	_apply_pending_angle()
 	_hover = p
 	_hover_valid = true
 	if button == MOUSE_BUTTON_RIGHT:
@@ -717,6 +723,11 @@ func world_press(p: Vector2, button: MouseButton = MOUSE_BUTTON_LEFT, shift: boo
 	if button != MOUSE_BUTTON_LEFT:
 		return
 	_drag = {}
+	if _on_rotate_handle(p):
+		_drag = {"mode": "rotate", "press": p, "index": _sel_index,
+			"part": (_parts()[_sel_index] as Dictionary).duplicate(true), "before": working_def()}
+		_refresh()
+		return
 	match _tool:
 		TOOL_SELECT:
 			_press_select(p)
@@ -727,10 +738,6 @@ func world_press(p: Vector2, button: MouseButton = MOUSE_BUTTON_LEFT, shift: boo
 	_refresh()
 
 func _press_select(p: Vector2) -> void:
-	if _on_rotate_handle(p):
-		_drag = {"mode": "rotate", "press": p, "index": _sel_index,
-			"part": (_parts()[_sel_index] as Dictionary).duplicate(true), "before": working_def()}
-		return
 	var handle: int = handle_at(p)
 	if handle >= 0:
 		_drag = {"mode": "resize", "press": p, "handle": handle, "index": _sel_index,
@@ -844,7 +851,7 @@ func _drag_resize(p: Vector2, shift: bool) -> void:
 	_set_box(_drag["index"], Rect2(left, top, right - left, bottom - top))
 
 ## The left button let go at world point `p`: the picked part is placed (a plain
-## click at its default size), and a move or resize becomes one undo step.
+## click at its default size), and a move, resize or turn becomes one undo step.
 func world_release(p: Vector2, shift: bool = false) -> void:
 	if _drag.is_empty():
 		return
@@ -872,6 +879,8 @@ func _placing_rect(drag: Dictionary, p: Vector2, shift: bool) -> Rect2:
 ## when nothing is being placed.
 func ghost() -> Dictionary:
 	if not _hover_valid or (not _drag.is_empty() and _drag["mode"] != "draw"):
+		return {}
+	if _drag.is_empty() and _on_rotate_handle(_hover): # a press there turns
 		return {}
 	if _tool == TOOL_SPAWN:
 		return {"type": SPAWN_ITEM, "pos": _clamp_point(snap(_hover, _hover_free)), "size": Vector2.ZERO, "angle": 0.0}
@@ -968,6 +977,7 @@ func _selected_spec(key: String) -> Dictionary:
 ## every value until `end_param_run()` or another selection is the same step.
 ## False when the part has no such setting or refuses the value.
 func set_param(key: String, value: Variant, run: bool = false) -> bool:
+	_apply_pending_angle()
 	var spec: Dictionary = _selected_spec(key)
 	if spec.is_empty():
 		return false
@@ -1017,6 +1027,7 @@ func toggle_one_way() -> bool:
 ## Saves to the store (`CustomStages.save()`), the result as it gives it; on a
 ## refusal its reason is shown.
 func save_stage(overwrite: bool = false) -> Dictionary:
+	_apply_pending_angle()
 	# Saving the stage that is open over its own file needs no asking (#1047 review).
 	var own: bool = _key != "" and CustomStagesScript.file_key(String(_def.get("name", ""))).to_lower() == _key.to_lower()
 	var res: Dictionary = CustomStagesScript.save(_def, builtin_names(), overwrite or own)
@@ -1062,6 +1073,7 @@ func import_path(path: String, overwrite: bool = false) -> Dictionary:
 
 ## Exports the working definition to the file at `path`.
 func export_path(path: String) -> Dictionary:
+	_apply_pending_angle()
 	var res: Dictionary = CustomStagesScript.export_file(_def, path)
 	if bool(res["ok"]):
 		_message = _trf("STAGE_EDITOR_EXPORTED", path)
@@ -1073,6 +1085,7 @@ func export_path(path: String) -> Dictionary:
 ## Test-plays the working definition, saved or not. "" when the game is
 ## starting, else why not (shown).
 func test_play() -> String:
+	_apply_pending_angle()
 	_end_drag()
 	var reason: String = StageTestPlayScript.start(get_tree(), working_def(), editor_state())
 	if reason != "":
@@ -1093,6 +1106,7 @@ func request_back() -> void:
 	_guard_unsaved(func() -> void: StageTestPlayScript.back_to_title(get_tree()))
 
 func _guard_unsaved(action: Callable) -> void:
+	_apply_pending_angle()
 	if _dirty:
 		show_confirm(tr("STAGE_EDITOR_DISCARD"), action)
 	else:
@@ -1523,7 +1537,9 @@ func _build_panel() -> void:
 		var button: Button = ScreenKitScript.themed_button(tr(action[1]), action[2], action[0])
 		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		var call: Callable = action[3]
-		button.pressed.connect(func() -> void: call.call())
+		button.pressed.connect(func() -> void:
+			_apply_pending_angle()
+			call.call())
 		grid.add_child(button)
 	var back: Button = ScreenKitScript.themed_button(tr("STAGE_EDITOR_BACK"), UiThemeScript.PINK_BUTTON, "Back")
 	back.pressed.connect(request_back)
@@ -1784,6 +1800,12 @@ func _build_angle_field() -> void:
 ## The selected part's angle as the field shows it.
 func _angle_text() -> String:
 	return String.num(_degrees_of(_parts()[_sel_index]), 2).trim_suffix(".0")
+
+## Applies an angle typed but not yet entered, before anything else acts on the
+## stage: the buttons take no focus, so pressing one would not leave the field.
+func _apply_pending_angle() -> void:
+	if _angle_edit != null and _angle_edit.has_focus():
+		_angle_edit.release_focus() # focus_exited commits it
 
 ## The field was left: what was typed turns the part it was typed about.
 func _commit_angle(edit: LineEdit, built_for: String) -> void:

@@ -296,7 +296,8 @@ static func _check_part(raw: Variant, i: int, schema: int = SCHEMA_VERSION) -> D
 	if p.has("rotation"):
 		if schema == SCHEMA_V1 or not spec["rotatable"]:
 			return {"reason": "part %d (%s) takes no rotation" % [i, type]}
-		if (typeof(p["rotation"]) != TYPE_FLOAT and typeof(p["rotation"]) != TYPE_INT) or absf(float(p["rotation"])) > MAX_ROTATION:
+		if (typeof(p["rotation"]) != TYPE_FLOAT and typeof(p["rotation"]) != TYPE_INT) or not is_finite(float(p["rotation"])) \
+				or absf(float(p["rotation"])) > MAX_ROTATION:
 			return {"reason": "part %d (%s) rotation must be a number from -%d to %d degrees" % [i, type, int(MAX_ROTATION), int(MAX_ROTATION)]}
 		clean["rotation"] = float(p["rotation"])
 	# The whole box, not just its centre, must stay inside the bounds, as turned.

@@ -126,7 +126,8 @@ Solo Classic round on that stage alone and swaps back to the editor afterwards.
 ## Amendment: turned parts (#1400)
 
 - **Format.** `Platform` is now `rotatable` (BouncePad already was). `rotation`
-  stays degrees from -180 to 180, and the schema stays 2.
+  stays degrees from -180 to 180 (a value that is no finite number, such as
+  `0e999`, is refused), and the schema stays 2.
 - **One-way tilt limit.** A `one_way` part may be turned at most
   `MAX_ONE_WAY_TILT` (45 degrees) either way; upside down is past it.
   `validate()` refuses a steeper one, so the host and each Online client refuse
@@ -154,7 +155,8 @@ Solo Classic round on that stage alone and swaps back to the editor afterwards.
   surface, and links it by walking to whatever it meets; steeper faces stay
   ignored. 30 degrees is what a bot is shown to climb
   (`bot_crosses_a_stage_by_its_only_ramp_1400`). On a ramp that rises the way it
-  is heading, the bot turns its pushes with the slope and does not vault; level
-  terrain is unchanged.
+  is heading, the bot turns its pushes with the slope and does not vault. It
+  does so only on a turned rectangle: level terrain, and slopes drawn as
+  polygons on built-in stages, are played as before.
 - **Online protocol 6.** A protocol 5 joiner refuses a turned platform and would
   draw no stage, so the host refuses it when it joins.

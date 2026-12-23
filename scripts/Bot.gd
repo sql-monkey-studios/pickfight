@@ -477,7 +477,7 @@ const ROUTE_STANDING: float = 16.0
 ## #1400: the slopes (radians) a travel vault turns with: past a level floor's
 ## rounding, up to the steepest a route walks (`BotRoutes.MAX_WALK_SLOPE`).
 const MIN_SLOPE: float = deg_to_rad(5.0)
-const MAX_SLOPE: float = deg_to_rad(30.5)
+const MAX_SLOPE: float = deg_to_rad(BotRoutesScript.MAX_WALK_SLOPE + 0.5)
 ## The route link the bot is on, and whether it is crossing it (#1299).
 var _route_hop: Dictionary = {}
 var _route_taking: bool = false
@@ -2027,7 +2027,8 @@ func _plan_anchor() -> void:
 
 ## #1400: the turn (radians) of the fixed ramp under the bot that rises along
 ## `side`, or 0 on level ground, downhill, on parts that move or give way, and
-## on a face too steep to walk.
+## on a face too steep to walk. Only a turned rectangle is a ramp, as on the
+## route map: a slope drawn as a polygon is played as it always was.
 func _uphill_tilt(side: float) -> float:
 	if side == 0.0:
 		return 0.0
@@ -2038,6 +2039,10 @@ func _uphill_tilt(side: float) -> float:
 	if hit.is_empty() or not (hit["collider"] is StaticBody2D) \
 			or (hit["collider"] as Object).get_script() in BotRoutesScript.SKIP_SCRIPTS \
 			or (hit["collider"] as Object).get_script() == BouncePadScript:
+		return 0.0
+	var body := hit["collider"] as CollisionObject2D
+	var shape := body.shape_owner_get_owner(body.shape_find_owner(hit["shape"])) as CollisionShape2D
+	if shape == null or not (shape.shape is RectangleShape2D) or is_zero_approx(shape.global_rotation):
 		return 0.0
 	var tilt: float = Vector2.UP.angle_to(hit["normal"])
 	if tilt * side >= 0.0 or absf(tilt) < MIN_SLOPE or absf(tilt) > MAX_SLOPE:

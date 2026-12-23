@@ -1299,6 +1299,8 @@ const SCENARIO_NAMES: PackedStringArray = [
 	"fighter_walks_up_a_turned_platform_1400",
 	"bot_route_map_of_ramps_1400",
 	"bot_crosses_a_stage_by_its_only_ramp_1400",
+	"stage_editor_typed_angle_applies_before_buttons_1400",
+	"bot_turns_its_anchor_only_on_a_turned_rectangle_1400",
 	"heckler_award_for_most_landed_boos_1085",
 	"crumbling_ledge_plays_crack_once_per_cycle_1083",
 	"fan_plays_whoosh_on_entry_once_per_second_1084",
@@ -4477,6 +4479,10 @@ func _run_scenario(name: String) -> Array[String]:
 			return await _scenario_bot_route_map_of_ramps_1400()
 		"bot_crosses_a_stage_by_its_only_ramp_1400":
 			return await _scenario_bot_crosses_a_stage_by_its_only_ramp_1400()
+		"stage_editor_typed_angle_applies_before_buttons_1400":
+			return await _scenario_stage_editor_typed_angle_applies_before_buttons_1400()
+		"bot_turns_its_anchor_only_on_a_turned_rectangle_1400":
+			return await _scenario_bot_turns_its_anchor_only_on_a_turned_rectangle_1400()
 
 		"heckler_award_for_most_landed_boos_1085":
 			return await _scenario_heckler_award_for_most_landed_boos_1085()
@@ -69655,6 +69661,17 @@ func _scenario_stage_def_turned_platform_and_one_way_limit_1400() -> Array[Strin
 			failures.append("a platform turned %s (one-way %s): accepted %s (%s)" % [case[0], case[1], res["ok"], res["reason"]])
 		elif not case[2] and not String(res["reason"]).contains("too steep to be one-way"):
 			failures.append("turned %s one-way was refused for another reason: %s" % [case[0], res["reason"]])
+	# A rotation that is no finite number ("0e999" parses as NaN) is refused, so
+	# it can neither slip past the one-way limit nor be saved as null.
+	for number: String in ["0e999", "1e999", "-1e999"]:
+		for one_way: bool in [false, true]:
+			var text: String = JSON.stringify(_turned_stage_1400("Odd", 12.5, one_way)).replace("12.5", number)
+			var res: Dictionary = StageDef1049.validate_text(text)
+			if not text.contains(number) or bool(res["ok"]) or not String(res["reason"]).contains("rotation must be a number"):
+				failures.append("rotation %s (one-way %s): accepted %s (%s)" % [number, one_way, res["ok"], res["reason"]])
+	for number: float in [NAN, INF, -INF]:
+		if bool(StageDef1049.validate(_turned_stage_1400("Odd", number))["ok"]):
+			failures.append("rotation %s was accepted" % number)
 	var built: Dictionary = StageBuilder1049.build(_turned_stage_1400("Built", 30.0))
 	if not bool(built["ok"]):
 		failures.append("a platform turned 30 was not built: %s" % built["reason"])
@@ -69730,6 +69747,27 @@ func _scenario_stage_editor_turns_by_handle_and_keys_1400() -> Array[String]:
 	editor.select_at(Vector2(0, 900))
 	if editor.rotate_selected(15.0) or editor.rotate_handle_point() != Vector2.ZERO:
 		failures.append("the kill floor turns")
+	# In a placing tool the handle of the selected part still turns it: nothing
+	# new is placed, and no ghost offers to.
+	for tool_name: String in ["platform", "spawn"]:
+		editor.set_tool("platform")
+		_editor_click_1398(editor, Vector2(0, -800))
+		var placed: int = editor.selection()["index"]
+		editor.set_tool(tool_name)
+		var before: Dictionary = editor.working_def()
+		knob = editor.rotate_handle_point()
+		var pivot := Vector2(before["parts"][placed]["pos"][0], before["parts"][placed]["pos"][1])
+		editor.world_drag(knob)
+		if tool_name == "platform" and not editor.ghost().is_empty():
+			failures.append("a ghost is shown over the turn handle")
+		depth = editor.undo_depth()
+		_editor_drag_1398(editor, knob, pivot + (knob - pivot).rotated(deg_to_rad(45.0)))
+		var after: Dictionary = editor.working_def()
+		if after["parts"].size() != before["parts"].size() or after["spawns"].size() != before["spawns"].size() \
+				or after["parts"][placed].get("rotation", 0.0) != 45.0 or editor.undo_depth() != depth + 1:
+			failures.append("%s tool, turn handle: %d parts from %d, %s" % [tool_name, after["parts"].size(), before["parts"].size(), after["parts"][placed]])
+		editor.undo()
+		editor.undo()
 	await _done_editor_1400(editor)
 	CustomStages1047.dir_override = ""
 	_scenario_completed = true
@@ -69828,6 +69866,18 @@ func _scenario_stage_editor_angle_field_1400() -> Array[String]:
 	await _tap_key(KEY_ENTER)
 	if turn.call() != -90.0 or edit.text != "-90":
 		failures.append("270 gave %s, field '%s'" % [turn.call(), edit.text])
+	# Not finite: ignored, the field put back, and the stage still loads.
+	depth = editor.undo_depth()
+	for number: String in ["0e999", "1e999", "-1e999"]:
+		await _type_1400(edit, number)
+		await _tap_key(KEY_ENTER)
+		if turn.call() != -90.0 or edit.text != "-90" or editor.undo_depth() != depth:
+			failures.append("'%s' gave %s, field '%s'" % [number, turn.call(), edit.text])
+	for value: float in [NAN, INF, -INF]:
+		if editor.set_angle(value) or editor.rotate_selected(value) or turn.call() != -90.0:
+			failures.append("set_angle took %s: %s" % [value, turn.call()])
+	if not bool(StageDef1049.validate(editor.working_def())["ok"]):
+		failures.append("the stage no longer validates: %s" % [editor.working_def()["parts"][1]])
 	await _type_1400(edit, "0")
 	await _tap_key(KEY_ENTER)
 	if editor.working_def()["parts"][1].has("rotation"):
@@ -70003,6 +70053,18 @@ func _scenario_stage_turned_platform_round_trips_to_play_and_online_1400() -> Ar
 	_editor_click_1398(editor, Vector2(0, -304))
 	editor.set_angle(37.0)
 	var index: int = 2
+	# Resized while turned: the right edge 80 px further out along the part.
+	var placed: Dictionary = editor.working_def()["parts"][index]
+	var was := Vector2(placed["pos"][0], placed["pos"][1])
+	var along := Vector2.RIGHT.rotated(deg_to_rad(37.0))
+	editor.set_tool("select")
+	editor.world_press(editor.handle_point(3))
+	editor.world_drag(was + along * 200.0)
+	editor.world_release(was + along * 200.0)
+	var sized: Dictionary = editor.working_def()["parts"][index]
+	var centre := Vector2(sized["pos"][0], sized["pos"][1])
+	if placed["size"] != [240.0, 24.0] or sized["size"] != [320.0, 24.0] or centre.distance_to(was + along * 40.0) > 0.02:
+		failures.append("resized while turned: %s from %s" % [sized, placed])
 	var corners: PackedVector2Array = editor.drawn_part(index)["corners"]
 	var saved: Dictionary = editor.save_stage()
 	if not bool(saved["ok"]):
@@ -70010,8 +70072,9 @@ func _scenario_stage_turned_platform_round_trips_to_play_and_online_1400() -> Ar
 		return failures
 	editor.new_stage()
 	editor.open_key(saved["key"])
-	editor.select_at(Vector2(0, -304))
-	if editor.working_def()["parts"][index].get("rotation") != 37.0 or editor.drawn_part(index)["corners"] != corners:
+	editor.select_at(centre)
+	if editor.working_def()["parts"][index].get("rotation") != 37.0 or editor.working_def()["parts"][index]["size"] != [320.0, 24.0] \
+			or editor.drawn_part(index)["corners"] != corners:
 		failures.append("reopened as %s" % [editor.working_def()["parts"][index]])
 	StageTestPlayEd1047.change_scene = func(_path: String) -> void: pass
 	var reason: String = editor.test_play()
@@ -70034,7 +70097,7 @@ func _scenario_stage_turned_platform_round_trips_to_play_and_online_1400() -> Ar
 		var copy := node as Node2D
 		var half: Vector2 = (copy.get("size") as Vector2) * 0.5
 		found = true
-		if not is_equal_approx(copy.rotation, deg_to_rad(37.0)) or (copy.transform * half).distance_to(corners[2]) > 0.02:
+		if not is_equal_approx(copy.rotation, deg_to_rad(37.0)) or half != Vector2(160, 12) or (copy.transform * half).distance_to(corners[2]) > 0.02:
 			failures.append("the client's platform is turned %s, corner %s, wanted %s" % [rad_to_deg(copy.rotation), copy.transform * half, corners[2]])
 	if not found:
 		failures.append("the client built no turned platform")
@@ -70206,6 +70269,142 @@ func _scenario_bot_route_map_of_ramps_1400() -> Array[String]:
 	if hop.is_empty() or hop["kind"] != BotRoutesScript1299.WALK or hop["to"] != ramp:
 		failures.append("from under the ledge the first hop is %s, wanted the walk on to the ramp" % [hop])
 	await _teardown(stage)
+	return failures
+
+## Clicks a control with real mouse events.
+func _click_control_1400(control: Control) -> void:
+	var at: Vector2 = control.get_global_rect().get_center()
+	_editor_motion_1398(at, false)
+	_editor_button_1398(at, MOUSE_BUTTON_LEFT, true)
+	_editor_button_1398(at, MOUSE_BUTTON_LEFT, false)
+	await process_frame
+
+## An angle typed but not yet entered is applied before anything acts on the
+## stage: the panel and toolbar buttons (which take no focus), the one-way
+## switch, and a press on the canvas.
+func _scenario_stage_editor_typed_angle_applies_before_buttons_1400() -> Array[String]:
+	var failures: Array[String] = []
+	_put_away_notice_1398()
+	_stage_editor_reset_1047()
+	_stages_dir_1047()
+	var editor: Node = await _editor_on_1400(_turned_stage_1400("Pending", 0.0))
+	for i in 3:
+		await process_frame
+	var turn := func() -> float: return float(editor.working_def()["parts"][1].get("rotation", 0.0))
+	var control := func(node_name: String) -> Control: return editor.find_child(node_name, true, false) as Control
+	var edit: LineEdit = control.call("Angle") as LineEdit
+
+	await _type_1400(edit, "40")
+	await _click_control_1400(control.call("Save"))
+	var stored: Dictionary = CustomStages1047.load_stage(editor.saved_key())
+	if not bool(stored["ok"]) or float(stored["def"]["parts"][1].get("rotation", 0.0)) != 40.0 or editor.is_dirty() or edit.has_focus():
+		failures.append("Save: turned %s, saved %s, focus %s" % [turn.call(), stored.get("def", {}).get("parts", []), edit.has_focus()])
+
+	StageTestPlayEd1047.change_scene = func(_path: String) -> void: pass
+	StageTestPlayEd1047.def = {}
+	await _type_1400(edit, "50")
+	await _click_control_1400(control.call("Test"))
+	var played: Array = StageTestPlayEd1047.def.get("parts", [])
+	if played.size() < 2 or float(played[1].get("rotation", 0.0)) != 50.0:
+		failures.append("Test played %s" % [played])
+
+	await _type_1400(edit, "60")
+	await _click_control_1400(control.call("Export"))
+	if turn.call() != 60.0:
+		failures.append("Export left the angle at %s" % turn.call())
+	var dialog: Window = editor.find_child("FileDialog", true, false) as Window
+	if dialog != null:
+		dialog.hide()
+	await process_frame
+
+	for button: Array in [["Tool_spawn", "10", 10.0], ["Tool_select", "20", 20.0], ["Tool_platform", "25", 25.0]]:
+		editor.select_at(Vector2(0, -400))
+		await process_frame
+		edit = control.call("Angle") as LineEdit
+		await _type_1400(edit, button[1])
+		await _click_control_1400(control.call(button[0]))
+		if turn.call() != button[2]:
+			failures.append("%s left the angle at %s" % [button[0], turn.call()])
+	editor.set_tool("select")
+
+	# The switch: the angle goes in first, so a steep one refuses one-way.
+	await _type_1400(edit, "30")
+	await _click_control_1400(control.call("Param_one_way"))
+	if turn.call() != 30.0 or editor.working_def()["parts"][1]["params"]["one_way"] != true:
+		failures.append("the switch: %s" % [editor.working_def()["parts"][1]])
+	await _click_control_1400(control.call("Param_one_way"))
+	await _type_1400(edit, "60")
+	await _click_control_1400(control.call("Param_one_way"))
+	if turn.call() != 60.0 or editor.working_def()["parts"][1]["params"]["one_way"] != false:
+		failures.append("the switch after typing 60: %s" % [editor.working_def()["parts"][1]])
+
+	# New asks first: the typed angle is an unsaved change.
+	editor.save_stage()
+	await _type_1400(edit, "70")
+	await _click_control_1400(control.call("New"))
+	if turn.call() != 70.0 or not editor.is_confirm_open():
+		failures.append("New: turned %s, asked %s" % [turn.call(), editor.is_confirm_open()])
+	editor.close_popup()
+
+	# A press on the canvas, through the seam a scenario drives.
+	editor.select_at(Vector2(0, -400))
+	await process_frame
+	edit = control.call("Angle") as LineEdit
+	if edit == null:
+		failures.append("the platform is gone")
+		await _done_editor_1400(editor)
+		_scenario_completed = true
+		return failures
+	await _type_1400(edit, "-35")
+	editor.world_press(Vector2(900, -900))
+	editor.world_release(Vector2(900, -900))
+	if turn.call() != -35.0:
+		failures.append("a press on the canvas left the angle at %s" % turn.call())
+	await _done_editor_1400(editor)
+	_stage_editor_reset_1047()
+	CustomStages1047.dir_override = ""
+	_scenario_completed = true
+	return failures
+
+## A bot turns its pushes only with a turned rectangle, the ground its route map
+## walks. On a slope drawn as a polygon (as shipped stages do) it anchors as it
+## always has: one of the unturned level-ground directions.
+func _scenario_bot_turns_its_anchor_only_on_a_turned_rectangle_1400() -> Array[String]:
+	var failures: Array[String] = []
+	var rise: float = 800.0 * tan(deg_to_rad(20.0))
+	for polygon: bool in [true, false]:
+		var stage: Node2D
+		if polygon:
+			stage = Node2D.new()
+			var body := StaticBody2D.new()
+			var shape := CollisionPolygon2D.new()
+			shape.polygon = PackedVector2Array([Vector2(-400, 200), Vector2(400, 200.0 - rise), Vector2(400, 200)])
+			body.add_child(shape)
+			stage.add_child(body)
+			get_root().add_child(stage)
+		else:
+			stage = _built_stage_1400([_ramp_part_1400(Vector2(-400.0, 200.0), Vector2(400.0, 200.0 - rise))])
+		var surface_y: float = 200.0 - rise * 0.5
+		var player: RigidBody2D = _spawn_player(stage, Vector2(0, surface_y - PLAYER_RADIUS / cos(deg_to_rad(20.0)) - 2.0))
+		player.freeze = true
+		await _await_ticks(2)
+		var bot: Node = BotScript.new()
+		bot.rng.seed = BOT_SEED
+		bot.player = player
+		bot.output = player.set_input_vector
+		stage.add_child(bot)
+		bot.set_physics_process(false)
+		bot.set("_dodge_left", 1.0) # heads right, up the slope, whatever lies ahead
+		bot.set("_dodge_side", 1.0)
+		bot._plan_anchor()
+		var anchor: Vector2 = bot._anchor
+		var unturned: bool = anchor.is_equal_approx(Vector2(-0.92, 0.38)) or anchor.is_equal_approx(Vector2(-0.38, 0.92))
+		if polygon and not unturned:
+			failures.append("on a polygon slope the anchor is turned to %s" % anchor)
+		elif not polygon and not anchor.is_equal_approx(Vector2(-0.92, 0.38).rotated(deg_to_rad(-20.0))):
+			failures.append("on a turned platform the anchor is %s, wanted the shallow one turned 20 degrees" % anchor)
+		await _teardown(stage, false)
+	_scenario_completed = true
 	return failures
 
 ## The rival's ledge is left of the bot and its only way up is a 30 degree ramp.
