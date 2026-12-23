@@ -30,3 +30,8 @@ PASS  stage_editor_freehand_cost_1401
 == review fix e396562f (S pans while drawing): fresh clone, every stage_*, bot_*, cjk_*, *_1401 scenario
 145 passed, 0 failed, 145 total
 PASS  stage_editor_draft_is_not_lost_1401
+
+After the second review fix (a click on the first of two corners adds no corner; a freehand
+stroke clears the selection; the walk scenario now walks a freehand-drawn shape):
+all 18 *_1401 scenarios: 18 passed, 0 failed, 18 total
+  freehand outline: across in 111 ticks (0.7 s swing), deepest 2.8 px

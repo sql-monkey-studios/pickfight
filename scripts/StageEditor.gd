@@ -908,8 +908,9 @@ func close_polygon() -> bool:
 func _click_corner(p: Vector2, shift: bool) -> void:
 	var at: Vector2 = snap(p, shift)
 	var count: int = _draft.size()
-	if count >= StageDefScript.MIN_CORNERS and (at == _draft[0] or p.distance_to(_draft[0]) <= (HANDLE_PX + 3.0) / _zoom):
-		close_polygon()
+	if count > 0 and (at == _draft[0] or p.distance_to(_draft[0]) <= (HANDLE_PX + 3.0) / _zoom):
+		if count >= StageDefScript.MIN_CORNERS: # too few to close: the click adds nothing
+			close_polygon()
 		return
 	if count > 0 and at.distance_to(_draft[count - 1]) < StageDefScript.MIN_EDGE: # a second click on the spot
 		return
@@ -1219,6 +1220,8 @@ func world_press(p: Vector2, button: MouseButton = MOUSE_BUTTON_LEFT, shift: boo
 				_click_corner(p, shift)
 		TOOL_FREEHAND:
 			if not _press_corner(p):
+				_clear_selection() # so Delete or Q mid-stroke cannot reach another shape
+				_message = ""
 				_drag = {"mode": "freehand", "press": p}
 				_stroke = PackedVector2Array([p])
 	_refresh()

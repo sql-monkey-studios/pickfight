@@ -70918,9 +70918,9 @@ func _walk_right_1401(stage: Node2D, player: RigidBody2D, outline: PackedVector2
 			break
 	return out
 
-## A real fighter rests on top of each preset and a polygon, and swings itself
-## across each without falling into it, and across a polygon's seams as readily
-## as across a plain platform.
+## A real fighter rests on top of each preset, a polygon and a freehand shape,
+## and swings itself across each without falling into it, and across a polygon's
+## seams as readily as across a plain platform.
 func _scenario_fighter_stands_and_walks_across_each_shape_1401() -> Array[String]:
 	var failures: Array[String] = []
 	# [name, part, where to stand: x]. Each sits on or sunk into a floor at y 0.
@@ -70937,6 +70937,17 @@ func _scenario_fighter_stands_and_walks_across_each_shape_1401() -> Array[String
 		["jagged-bottomed polygon", _polygon_part_1401([[-320, -20], [320, -20], [320, 40], [240, 0], [160, 40], [80, 0],
 			[0, 40], [-80, 0], [-160, 40], [-240, 0], [-320, 40]], [0.0, -4.0]), 80.0],
 	]
+	# A mound as the freehand tool makes it from a mouse's trail, its foot sunk in the floor.
+	var editor: Node = await _shape_editor_1401()
+	editor.set_tool("freehand")
+	var before: int = editor.working_def()["parts"].size()
+	_stroke_1401(editor, _walked_1401([Vector2(-300, 20), Vector2(-100, -60), Vector2(100, -60), Vector2(300, 20), Vector2(-300, 20)]))
+	if editor.working_def()["parts"].size() == before + 1:
+		cases.append(["freehand outline", _part_1401(editor, before).duplicate(true), 0.0])
+	else:
+		failures.append("the freehand tool placed nothing: '%s'" % editor.message_text())
+	editor.queue_free()
+	await process_frame
 	for case: Array in cases:
 		var stage: Node2D = _walk_stage_1401(case[1])
 		if stage == null:
@@ -71977,6 +71988,12 @@ func _scenario_stage_editor_draft_is_not_lost_1401() -> Array[String]:
 	editor.restore(state)
 	if editor.draft_points() != drawn or editor.is_dirty():
 		failures.append("restore gave corners %s, dirty %s" % [editor.draft_points(), editor.is_dirty()])
+	# #1401 review: with too few corners to close, a click on the first adds no corner.
+	editor.new_stage()
+	editor.set_tool("polygon")
+	_clicks_1401(editor, [Vector2(-200, -400), Vector2(200, -400), Vector2(-200, -400)])
+	if editor.draft_points().size() != 2:
+		failures.append("clicking the first of 2 corners left %s" % editor.draft_points())
 	# #1401 review: S pans while drawing; it does not switch to Spawn and drop the outline.
 	editor.new_stage()
 	editor.set_tool("polygon")
