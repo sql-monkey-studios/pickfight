@@ -22,17 +22,19 @@ extends StaticBody2D
 ##               SOLID if a player is already in the band (issue #199), so
 ##               nobody can camp on a ledge that has just come back.
 ##   AWAY     -- collision off, visual dimmed. Returns to SOLID on its own
-##               after `away_sec`, or as soon after as no fighter's body is
-##               inside its box (#1406: turning solid round one would pin or
-##               fling it); a body touching it again mid-cycle does not
-##               restart anything -- the cycle runs to completion once it
-##               starts.
+##               after `away_sec`; a body touching it again mid-cycle does
+##               not restart anything -- the cycle runs to completion once
+##               it starts. A custom stage's ledge (`waits_for_room`, #1406)
+##               also waits until no fighter's body is inside its box: it can
+##               be large enough to pin or fling one by turning solid.
 ##
 ## Exports, and only these: a stage author sets numbers and never edits the
 ## sub-resources `_ready()` builds from them.
 @export var size: Vector2 = Vector2(200, 24)
 @export var warn_sec: float = 0.8
 @export var away_sec: float = 3.0
+## #1406: set on a custom stage (StageBuilder); see AWAY above.
+@export var waits_for_room: bool = false
 
 enum _LedgeState { SOLID, WARNING, AWAY }
 
@@ -149,7 +151,7 @@ func _physics_process(delta: float) -> void:
 			# done unconditionally rather than only when strictly needed.
 			_collision_shape.set_deferred("disabled", true)
 		_LedgeState.AWAY:
-			if _fighter_inside():
+			if waits_for_room and _fighter_inside():
 				return
 			_state = _LedgeState.SOLID
 			_visual.color = _solid_color
