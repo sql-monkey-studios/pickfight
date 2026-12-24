@@ -341,7 +341,10 @@ schema 1 file still loads).
   stage); the point it names must still lie inside them.
 - **Bounds cover everything the part covers.** The platform's box at every path
   point, or for a rotating platform the circle it turns through (also for a
-  see-saw, which is more than it needs), must lie inside the stage bounds.
+  see-saw, which is more than it needs), must lie inside the stage bounds. A
+  moving platform's box is checked with the same float slack as a turned part's:
+  its `pos` is worked back from where it starts, which can round a float step out.
+- **At least 64 by 24 px**, both parts.
 - **Drawn where it starts.** The editor, the preview and `world_outline()` put a
   moving platform at its start position, not at `pos`.
 - **Online protocol 9.** A protocol 8 joiner refuses the new types. Both parts

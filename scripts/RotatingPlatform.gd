@@ -138,7 +138,7 @@ func _ready() -> void:
 	var hub := Polygon2D.new()
 	hub.name = "Hub"
 	hub.color = HUB_COLOR
-	var hub_r: float = maxf(size.y * 0.45, 5.0)
+	var hub_r: float = hub_radius(size)
 	var hub_points := PackedVector2Array()
 	for k in 16:
 		hub_points.append(Vector2.RIGHT.rotated(TAU * float(k) / 16.0) * hub_r)
@@ -160,6 +160,11 @@ func _ready() -> void:
 	detector_shape.shape = detector_rect
 	_detector.add_child(detector_shape)
 	add_child(_detector)
+
+## The hub's radius on a slab of `size`, held to its shorter side: a tall narrow
+## one's would else be a wide disc with nothing to stand on (#1404).
+static func hub_radius(size: Vector2) -> float:
+	return maxf(minf(size.x, size.y) * 0.45, 5.0)
 
 ## How far the slab has turned from its authored angle, in radians. For
 ## SEESAW this is its tilt; positive is clockwise on screen, which is the right

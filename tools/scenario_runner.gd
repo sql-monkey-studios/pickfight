@@ -74002,6 +74002,12 @@ func _scenario_stage_def_movers_1404() -> Array[String]:
 		["spin too fast", _turner_1404([0.0, -200.0], {"spin_speed": 181.0}), "param 'spin_speed' must be"],
 		["tilt too far", _turner_1404([0.0, -200.0], {"max_tilt": 61.0}), "param 'max_tilt' must be"],
 		["tilt too little", _turner_1404([0.0, -200.0], {"max_tilt": 4.0}), "param 'max_tilt' must be"],
+		["the smallest mover", _mover_1404([0.0, -200.0], {}, [64.0, 24.0]), ""],
+		["the smallest turner", _turner_1404([0.0, -200.0], {}, [64.0, 24.0]), ""],
+		["a narrow mover", _mover_1404([0.0, -200.0], {}, [63.0, 24.0]), "smaller than 64x24"],
+		["a thin turner", _turner_1404([0.0, -200.0], {}, [64.0, 23.0]), "smaller than 64x24"],
+		# What float rounding leaves of a mover held in a corner.
+		["a mover an ulp past the edge", _mover_1404([-3904.00024, -2508.0]), ""],
 		["a script", _mover_1404([0.0, -200.0], {"script": "x"}), "unknown param"],
 		["a node property", _turner_1404([0.0, -200.0], {"spin_sign": 9.0}), "unknown param"]]
 	for case: Array in cases:
@@ -74125,6 +74131,17 @@ func _scenario_custom_rotating_platform_spins_and_tilts_1404() -> Array[String]:
 		if absf(slab.rotation_degrees - case[1]) > 2.0:
 			failures.append("%s at 60 deg/s for 1 s: %s, wanted %s" % [case[0], slab.rotation_degrees, case[1]])
 		await _teardown(stage, false)
+	# The hub stays on the slab however tall and narrow it is; a wide one's is as before.
+	for case: Array in [[Vector2(256, 24), 10.8], [Vector2(64, 1000), 28.8], [Vector2(8, 1000), 5.0]]:
+		var turner: Node2D = (load("res://scenes/parts/RotatingPlatform.tscn") as PackedScene).instantiate() as Node2D
+		turner.set("size", case[0])
+		get_root().add_child(turner)
+		var reach: float = 0.0
+		for p: Vector2 in (turner.get_node("Hub") as Polygon2D).polygon:
+			reach = maxf(reach, p.length())
+		if absf(reach - float(case[1])) > 0.01:
+			failures.append("a %s slab has a hub of %.1f px, wanted %.1f" % [case[0], reach, case[1]])
+		turner.free()
 	var tipped: Dictionary = StageBuilder1049.build(_shape_def_1401([_turner_1404([0.0, -100.0], {"mode": "tilt", "max_tilt": 10.0})]))
 	if not bool(tipped["ok"]):
 		return ["the fixture did not build: %s" % tipped["reason"]]
@@ -74242,6 +74259,23 @@ func _scenario_stage_editor_movers_1404() -> Array[String]:
 	editor.undo()
 	if editor.working_def() != before:
 		failures.append("undo did not bring it back")
+	# Started part way, held in each corner: still a stage that saves.
+	editor.set_param("motion", "back_and_forth")
+	editor.set_param("start", 45.0)
+	for path: Array in [[[256.0, 0.0]], [[-424.0, 0.0]], [[-384.0, -480.0]]]:
+		_drag_1401(editor, editor.drawn_part(i)["pos"], Vector2(0, -400))
+		if not editor.set_param("points", path) and part.call()["params"]["points"] != path:
+			failures.append("the path %s was refused: %s" % [path, editor.message_text()])
+		for corner: Vector2 in [Vector2(-9000, -9000), Vector2(9000, -9000), Vector2(9000, 9000), Vector2(-9000, 9000)]:
+			from = editor.drawn_part(i)["pos"]
+			_drag_1401(editor, from, corner)
+			var held: Dictionary = StageDef1049.validate(editor.working_def())
+			if not bool(held["ok"]):
+				failures.append("%s held towards %s: %s (%s)" % [path, corner, held["reason"], part.call()["pos"]])
+	while editor.working_def() != before:
+		if not editor.undo():
+			failures.append("could not undo back")
+			break
 	# The turning one.
 	editor.pick_part("RotatingPlatform")
 	_editor_click_1398(editor, Vector2(400, -200))
@@ -74439,7 +74473,11 @@ func _scenario_stage_editor_path_draw_edit_1404() -> Array[String]:
 	_editor_click_1398(editor, at + Vector2(300, -100))
 	_check_path_1404(editor, i, [[200.0, 0.0], [300.0, -100.0], [400.0, -200.0]], depth, 1, "added", failures)
 	depth = editor.undo_depth()
+	# This leg's dot is 4 px off the right resize handle, which wins until zoomed in.
+	var view: Dictionary = editor.view()
+	editor.set_view(view["center"], 4.0)
 	_drag_1401(editor, editor.path_midpoint(0), at + Vector2(96, -80))
+	editor.set_view(view["center"], view["zoom"])
 	_check_path_1404(editor, i, [[96.0, -80.0], [200.0, 0.0], [300.0, -100.0], [400.0, -200.0]], depth, 1, "added by a drag", failures)
 	depth = editor.undo_depth()
 	editor.world_press(at + Vector2(96, -80), MOUSE_BUTTON_RIGHT)
@@ -74502,11 +74540,117 @@ func _scenario_stage_editor_path_draw_edit_1404() -> Array[String]:
 	if editor.path_point(1) != Vector2(3904, -2988) or not bool(StageDef1049.validate(editor.working_def())["ok"]):
 		failures.append("dragged far up: %s, %s" % [editor.path_point(1), StageDef1049.validate(editor.working_def())["reason"]])
 	_check_drawn_movers_1404(editor, "drawn", failures)
+	_check_drawing_ends_1404(editor, failures)
+	_check_handles_beat_dots_1404(editor, failures)
 	_stage_editor_reset_1047()
 	editor.queue_free()
 	CustomStages1047.dir_override = ""
 	_scenario_completed = true
 	return failures
+
+## Drawing goes on only while the part being drawn is the same one, and undo and
+## redo move only through what was drawn.
+func _check_drawing_ends_1404(editor: Node, failures: Array[String]) -> void:
+	var first := Vector2(-600, -400)
+	var second := Vector2(600, -400)
+	var plain: Array = [[256.0, 0.0]]
+	var points := func(i: int) -> Array: return editor.working_def()["parts"][i]["params"]["points"]
+	# The new platform undone while drawing, and another placed.
+	editor.new_stage()
+	editor.pick_part("MovingPlatform")
+	_editor_click_1398(editor, first)
+	editor.set_path_drawing(true)
+	editor.undo()
+	_editor_click_1398(editor, second)
+	var i: int = int(editor.selection().get("index", -1))
+	if editor.is_drawing_path():
+		failures.append("a platform placed after an undo is being drawn")
+	_editor_click_1398(editor, first)
+	if points.call(i) != plain:
+		failures.append("the click after it replaced its path: %s" % [points.call(i)])
+	# A deleted platform brought back under the one being drawn.
+	editor.new_stage()
+	editor.pick_part("MovingPlatform")
+	_editor_click_1398(editor, first)
+	_editor_click_1398(editor, second)
+	editor.set_tool("select")
+	editor.select_at(first)
+	var a: int = int(editor.selection().get("index", -1))
+	editor.delete_selected()
+	editor.select_at(second)
+	editor.set_path_drawing(true)
+	editor.undo()
+	if editor.is_drawing_path():
+		failures.append("drawing moved to the platform an undo brought back")
+	_editor_click_1398(editor, first + Vector2(0, -200))
+	if points.call(a) != plain:
+		failures.append("the click replaced the restored platform's path: %s" % [points.call(a)])
+	# A redo of a step from before the drawing does not append to what it brings.
+	editor.select_at(second)
+	i = int(editor.selection().get("index", -1))
+	var at: Vector2 = _at_1401(_part_1401(editor, i))
+	editor.set_param("points", [[0.0, -200.0]])
+	editor.undo()
+	editor.set_path_drawing(true)
+	editor.redo()
+	if editor.is_drawing_path():
+		_editor_click_1398(editor, at + Vector2(0, 200))
+		if points.call(i) != [[0.0, 200.0]]:
+			failures.append("after redo the first click did not start a path: %s" % [points.call(i)])
+	# Undo and redo of the points being drawn keep drawing.
+	editor.select_at(second)
+	editor.set_path_drawing(true)
+	_editor_click_1398(editor, at + Vector2(200, 0))
+	_editor_click_1398(editor, at + Vector2(200, -200))
+	editor.undo()
+	editor.redo()
+	_editor_click_1398(editor, at + Vector2(400, -200))
+	if not editor.is_drawing_path() or points.call(i) != [[200.0, 0.0], [200.0, -200.0], [400.0, -200.0]]:
+		failures.append("undo and redo while drawing: %s, drawing %s" % [points.call(i), editor.is_drawing_path()])
+	# Back to where it began, then one step further: drawing is over.
+	for n in 3:
+		editor.undo()
+	if not editor.is_drawing_path():
+		failures.append("undoing every drawn point ended the drawing")
+	editor.undo()
+	if editor.is_drawing_path():
+		failures.append("an undo past where drawing began kept drawing")
+	# A spawn added by the editor's own seam ends it too.
+	editor.select_at(second)
+	editor.set_path_drawing(true)
+	editor.add_spawn(Vector2(0, -600))
+	editor.undo()
+	editor.select_at(second)
+	if editor.is_drawing_path():
+		failures.append("adding a spawn left the path being drawn")
+
+## Resize handles win over path dots and points, and no add-point dot lies inside
+## the platform, where a drag should move it.
+func _check_handles_beat_dots_1404(editor: Node, failures: Array[String]) -> void:
+	editor.new_stage()
+	editor.pick_part("MovingPlatform")
+	_editor_click_1398(editor, Vector2(-300, -400))
+	editor.set_tool("select")
+	var i: int = int(editor.selection().get("index", -1))
+	var part := func() -> Dictionary: return editor.working_def()["parts"][i]
+	var plain: Array = [[256.0, 0.0]]
+	# 256 wide the leg's dot is on the right handle; 512 wide its end point is.
+	for width: float in [256.0, 512.0, 640.0]:
+		var at: Vector2 = editor.handle_point(3)
+		var left: float = editor.handle_point(7).x
+		_drag_1401(editor, at, Vector2(left + width, at.y))
+		if part.call()["size"] != [width, 24.0] or part.call()["params"]["points"] != plain:
+			failures.append("widening to %s: size %s, path %s" % [width, part.call()["size"], part.call()["params"]["points"]])
+	# Started half way, the platform sits on the leg's own dot.
+	editor.set_param("points", [[512.0, 0.0]])
+	editor.set_param("start", 50.0)
+	var centre: Vector2 = editor.drawn_part(i)["pos"]
+	if editor.path_midpoint_at(centre) != -1 or editor.path_midpoint(0) != Vector2.ZERO:
+		failures.append("a dot is offered inside the platform: %s" % editor.path_midpoint(0))
+	var pos: Vector2 = _at_1401(part.call())
+	_drag_1401(editor, centre, centre + Vector2(0, 104))
+	if part.call()["params"]["points"] != [[512.0, 0.0]] or _at_1401(part.call()) != pos + Vector2(0, 104):
+		failures.append("dragging the platform by its centre: pos %s, path %s" % [part.call()["pos"], part.call()["params"]["points"]])
 
 ## The Done-when proof: a path clicked in the editor is the one the round's
 ## platform takes, point by point, and it carries a fighter along.
@@ -74620,6 +74764,17 @@ func _scenario_stage_editor_mover_preview_1404() -> Array[String]:
 	await _tap_key(KEY_ESCAPE)
 	if editor.is_previewing():
 		failures.append("Esc did not end the preview")
+	# Delete and the turn keys would act on the parts where they rest, not where
+	# they are shown: they only end the preview.
+	editor.select_at(Vector2(200, -200))
+	before = editor.working_def()
+	depth = editor.undo_depth()
+	for keycode: Key in [KEY_DELETE, KEY_BACKSPACE, KEY_Q, KEY_E]:
+		button.pressed.emit()
+		await _tap_key(keycode)
+		if editor.is_previewing() or editor.working_def() != before or editor.undo_depth() != depth:
+			failures.append("%s in the preview: playing %s, %d steps" % [OS.get_keycode_string(keycode),
+				editor.is_previewing(), editor.undo_depth() - depth])
 	_stage_editor_reset_1047()
 	editor.queue_free()
 	CustomStages1047.dir_override = ""
@@ -74676,6 +74831,41 @@ func _scenario_stage_editor_crush_warnings_1404() -> Array[String]:
 	var saved: Dictionary = editor.save_stage()
 	if not bool(saved["ok"]):
 		failures.append("a warned stage did not save: %s" % saved["reason"])
+	# A long see-saw's far end moves well over a slab's height between two angles:
+	# nothing is missed between them, and nothing added beside its pivot.
+	var seesaw: Dictionary = _turner_1404([0.0, -800.0], {"mode": "tilt", "max_tilt": 10.0}, [2000.0, 24.0])
+	for case: Array in [["far out, between two angles", [900.0, -760.0], true], ["just above the pivot", [0.0, -840.0], false]]:
+		editor.restore({"def": _shape_def_1401([seesaw,
+			{"type": "Platform", "pos": case[1], "size": [32.0, 24.0], "params": {"one_way": false}}])})
+		if editor.crush_warning(1).contains("ground") != case[2]:
+			failures.append("a platform %s of a see-saw: warned '%s'" % [case[0], editor.crush_warning(1)])
+	# A mover's sweep is worked out again only when the mover itself changes.
+	var many: Array = []
+	for n in 33:
+		many.append(_turner_1404([-3200.0 + 200.0 * n, -1500.0], {"mode": "tilt"}))
+	for n in 30:
+		many.append({"type": "Platform", "pos": [-3000.0 + 200.0 * n, -1400.0], "size": [120.0, 24.0], "params": {"one_way": false}})
+	var began: int = Time.get_ticks_usec()
+	editor.restore({"def": _shape_def_1401(many)})
+	var first_ms: float = (Time.get_ticks_usec() - began) / 1000.0
+	var built: int = editor.sweeps_built()
+	editor.set_tool("select")
+	began = Time.get_ticks_usec()
+	_drag_1401(editor, Vector2(-3000, -1400), Vector2(-3200, -1504))
+	print("      33 see-saws, 30 platforms: opened in %.0f ms, a drag and its release %.0f ms" % [
+		first_ms, (Time.get_ticks_usec() - began) / 1000.0])
+	if editor.sweeps_built() != built:
+		failures.append("dragging a platform rebuilt %d sweeps" % (editor.sweeps_built() - built))
+	if not editor.crush_warning(1).contains("ground"):
+		failures.append("a platform dragged into a see-saw was not warned of")
+	_drag_1401(editor, Vector2(-3200, -1504), Vector2(-3000, -1000))
+	if editor.crush_warning(1) != "":
+		failures.append("the warning stayed once the platform left: '%s'" % editor.crush_warning(1))
+	editor.select_at(Vector2(-3000, -1500))
+	built = editor.sweeps_built()
+	editor.set_param("max_tilt", 30.0, true)
+	if editor.sweeps_built() != built + 1:
+		failures.append("a slider step on one see-saw built %d sweeps" % (editor.sweeps_built() - built))
 	_stage_editor_reset_1047()
 	editor.queue_free()
 	CustomStages1047.dir_override = ""

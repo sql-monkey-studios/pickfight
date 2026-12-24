@@ -227,7 +227,7 @@ const CATALOGUE: Dictionary = {
 			"gust_sec": {"type": "number", "min": 0.5, "max": 2.0, "step": 0.5, "default": 2.0, "label": "STAGE_PARAM_GUST"}}},
 	"MovingPlatform": {"scene": "res://scenes/parts/MovingPlatform.tscn", "mover": "path", "label": "STAGE_PART_MOVING_PLATFORM", "category": "Movers",
 		"placeable": true, "sized": true, "rotatable": false, "shows_direction": false, "cost": 2, "default_size": Vector2(192, 24),
-		"color": Color(0.55, 0.6, 0.85), "icon": "res://art/stage_parts/moving_platform.svg",
+		"min_size": Vector2(64, 24), "color": Color(0.55, 0.6, 0.85), "icon": "res://art/stage_parts/moving_platform.svg",
 		"params": {
 			"points": {"type": "points", "default": [Vector2(256, 0)], "prop": "path_points", "label": "STAGE_PARAM_PATH"},
 			"speed": {"type": "number", "min": 20.0, "max": 600.0, "step": 10.0, "default": 150.0, "label": "STAGE_PARAM_SPEED"},
@@ -236,7 +236,7 @@ const CATALOGUE: Dictionary = {
 			"start": {"type": "number", "min": 0.0, "max": 100.0, "step": 5.0, "default": 0.0, "prop": "path_start", "label": "STAGE_PARAM_START"}}},
 	"RotatingPlatform": {"scene": "res://scenes/parts/RotatingPlatform.tscn", "mover": "turn", "label": "STAGE_PART_ROTATING_PLATFORM", "category": "Movers",
 		"placeable": true, "sized": true, "rotatable": true, "shows_direction": false, "cost": 2, "default_size": Vector2(256, 24),
-		"color": Color(0.62, 0.48, 0.85), "icon": "res://art/stage_parts/rotating_platform.svg",
+		"min_size": Vector2(64, 24), "color": Color(0.62, 0.48, 0.85), "icon": "res://art/stage_parts/rotating_platform.svg",
 		"params": {
 			"mode": {"type": "choice", "options": ["spin", "tilt"], "values": [0, 1], "default": "spin",
 				"option_labels": ["STAGE_OPTION_SPIN", "STAGE_OPTION_TILT"], "label": "STAGE_PARAM_MODE"},
@@ -351,11 +351,7 @@ static func mover_sweep(part: Dictionary, grow: float) -> Array[PackedVector2Arr
 		var vertices: PackedVector2Array = MovingPlatformScript.path_vertices(path_points(part),
 			String(setting(part, "motion")) == MovingPlatformScript.MOTION_LOOP)
 		for i in vertices.size() - 1:
-			var ends: PackedVector2Array = Transform2D(0.0, pos + vertices[i]) * box
-			ends.append_array(Transform2D(0.0, pos + vertices[i + 1]) * box)
-			var hull: PackedVector2Array = Geometry2D.convex_hull(ends)
-			hull.remove_at(hull.size() - 1) # its first corner again
-			out.append(hull)
+			out.append(_hull(Transform2D(0.0, pos + vertices[i]) * box, Transform2D(0.0, pos + vertices[i + 1]) * box))
 	elif String(setting(part, "mode")) == "spin":
 		var disc := PackedVector2Array()
 		var radius: float = (size.length() * 0.5 + grow) / cos(PI / 32.0)
@@ -365,10 +361,29 @@ static func mover_sweep(part: Dictionary, grow: float) -> Array[PackedVector2Arr
 	else:
 		var tilt: float = float(setting(part, "max_tilt"))
 		var steps: int = ceili(tilt * 2.0 / 5.0)
-		for k in steps + 1:
-			var degrees: float = float(part.get("rotation", 0.0)) - tilt + tilt * 2.0 * k / steps
-			out.append(Transform2D(deg_to_rad(degrees), pos) * box)
+		# Each pose joined to the next, so nothing slips between them; in two
+		# halves across the long side, as whole poses joined would also fill
+		# beside the pivot, where nothing passes.
+		var cut: Vector2 = Vector2(half.x, 0.0) if size.x >= size.y else Vector2(0.0, half.y)
+		for side: float in [-0.5, 0.5]:
+			var piece: PackedVector2Array = Transform2D(0.0, cut * side) * geometry_corners(
+				{"pos": Vector2.ZERO, "size": (half - cut * 0.5) * 2.0, "angle": 0.0})
+			var last := PackedVector2Array()
+			for k in steps + 1:
+				var degrees: float = float(part.get("rotation", 0.0)) - tilt + tilt * 2.0 * k / steps
+				var pose: PackedVector2Array = Transform2D(deg_to_rad(degrees), pos) * piece
+				if k > 0:
+					out.append(_hull(last, pose))
+				last = pose
 	return out
+
+## The convex hull round two outlines, its first corner not repeated.
+static func _hull(a: PackedVector2Array, b: PackedVector2Array) -> PackedVector2Array:
+	var points: PackedVector2Array = a.duplicate()
+	points.append_array(b)
+	var hull: PackedVector2Array = Geometry2D.convex_hull(points)
+	hull.remove_at(hull.size() - 1)
+	return hull
 
 ## Whether a mover would leave the stage bounds as it moves.
 static func mover_out_of_bounds(part: Dictionary) -> bool:
@@ -1033,7 +1048,9 @@ static func _check_part(raw: Variant, i: int, schema: int = SCHEMA_VERSION) -> D
 		var turn: float = float(clean.get("rotation", 0.0))
 		var turned: bool = not is_zero_approx(turn)
 		var reach: Vector2 = half_extents(clean["size"], deg_to_rad(turn)) if turned else (clean["size"] as Vector2) * 0.5
-		var slack: float = BOUNDS_SLACK if turned else 0.0
+		# A path mover's "pos" is worked back from where it is drawn, its start,
+		# which rounds a float step out of a corner (#1404).
+		var slack: float = BOUNDS_SLACK if turned or mover_kind(type) == "path" else 0.0
 		if absf(pos.x) + reach.x > BOUNDS_X + slack or absf(pos.y) + reach.y > BOUNDS_Y + slack:
 			return {"reason": "part %d (%s) reaches out of bounds" % [i, type]}
 	var params: Variant = p.get("params", {})
