@@ -69532,7 +69532,7 @@ func _scenario_stage_editor_palette_place_tune_undo_1398() -> Array[String]:
 	var failures: Array[String] = []
 	_stage_editor_reset_1047()
 	var editor: Node = await _stage_editor_1047()
-	if editor.palette_tabs() != ["Terrain", "Movers", "Launch", "Surfaces", "Markers"] or editor.palette_items("Markers") != ["Spawn", "WeaponSpawn"] or editor.palette_items("Terrain") != ["Platform", "Ramp", "Triangle", "Circle", "HalfCircle", "RoundedSlab", "PolygonTool", "FreehandTool"]:
+	if editor.palette_tabs() != ["Terrain", "Movers", "Launch", "Surfaces", "Hazards", "Markers"] or editor.palette_items("Markers") != ["Spawn", "WeaponSpawn"] or editor.palette_items("Terrain") != ["Platform", "Ramp", "Triangle", "Circle", "HalfCircle", "RoundedSlab", "PolygonTool", "FreehandTool"]:
 		failures.append("tabs %s, terrain %s, markers %s" % [editor.palette_tabs(), editor.palette_items("Terrain"), editor.palette_items("Markers")])
 	(editor.find_child("Tab_Launch", true, false) as Button).pressed.emit()
 	var item: Button = editor.find_child("Item_BouncePad", true, false) as Button
