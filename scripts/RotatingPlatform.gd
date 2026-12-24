@@ -55,7 +55,7 @@ enum Mode { SPIN, SEESAW }
 ## screen (Godot's y points down).
 @export var spin_deg_per_sec: float = 30.0
 ## SPIN only: 1 turns as `spin_deg_per_sec` says, -1 the other way (a custom
-## stage's "direction" setting, #1404).
+## stage's "turn" setting, #1404).
 @export var spin_sign: float = 1.0
 ## SEESAW only: the furthest the slab tips either way from its authored angle.
 @export var max_tilt_deg: float = 25.0

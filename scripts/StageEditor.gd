@@ -2715,9 +2715,6 @@ func _draw_arrow(at: Vector2, way: Vector2, color: Color) -> void:
 	_world.draw_line(at - half, tip, color, 3.0 / _zoom)
 	_world.draw_polyline(PackedVector2Array([tip - back + side, tip, tip - back - side]), color, 3.0 / _zoom)
 
-## The selected part's resize handles, or an edited polygon's corners and the
-## dots that add one, and, where it turns, the round turn handle on a stalk from
-## its top.
 ## The red "!" on something warned of, at world point `at`.
 func _draw_bang(at: Vector2) -> void:
 	_world.draw_circle(at, 8.0 / _zoom, StagePreviewsScript.KILL)
@@ -2740,6 +2737,9 @@ func _draw_path_handles() -> void:
 		var last: Vector2 = path_point(StageDefScript.path_points(_parts()[i]).size() - 1)
 		_world.draw_dashed_line(last, snap(_hover, _hover_free), SELECT_COLOR, 2.0 / _zoom, 10.0 / _zoom)
 
+## The selected part's resize handles, or an edited polygon's corners and the
+## dots that add one, and, where it turns, the round turn handle on a stalk from
+## its top.
 func _draw_handles() -> void:
 	if _sel_kind != "part" or not _draft.is_empty() or _preview:
 		return
