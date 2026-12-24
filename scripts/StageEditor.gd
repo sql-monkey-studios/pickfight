@@ -343,8 +343,8 @@ func _ready() -> void:
 	_canvas = Node2D.new()
 	_canvas.name = "Canvas"
 	_canvas.z_as_relative = false
-	_canvas.z_index = StageBackgroundScript.Z - 1
-	_canvas.draw.connect(func() -> void: _canvas.draw_rect(_visible_world_rect(), CANVAS_COLOR))
+	_canvas.z_index = StageBackgroundScript.Z + 1
+	_canvas.draw.connect(_draw_canvas)
 	_world.add_child(_canvas)
 	_build_ui()
 	if not StageTestPlayScript.editor_state.is_empty():
@@ -4324,6 +4324,23 @@ func _visible_world_rect() -> Rect2:
 	var vp: Vector2 = get_viewport_rect().size
 	var a: Vector2 = screen_to_world(Vector2.ZERO)
 	return Rect2(a, vp / _zoom)
+
+## The flat canvas, under the parts. With a chosen backdrop it covers only what
+## lies outside its sky, where drifting clouds and ridge ends would show.
+func _draw_canvas() -> void:
+	var seen: Rect2 = _visible_world_rect()
+	if _backdrop == null:
+		_canvas.draw_rect(seen, CANVAS_COLOR)
+		return
+	var half: Vector2 = (StageBackgroundScript.VIEW_SIZE * 0.5 + Vector2.ONE * StageBackgroundScript.MARGIN) * _backdrop.scale.x
+	var left: float = minf(seen.position.x, -half.x)
+	var right: float = maxf(seen.end.x, half.x)
+	var top: float = minf(seen.position.y, -half.y)
+	var bottom: float = maxf(seen.end.y, half.y)
+	for side: Rect2 in [Rect2(left, top, right - left, -half.y - top), Rect2(left, half.y, right - left, bottom - half.y),
+			Rect2(left, -half.y, -half.x - left, half.y * 2.0), Rect2(half.x, -half.y, right - half.x, half.y * 2.0)]:
+		if side.has_area():
+			_canvas.draw_rect(side, CANVAS_COLOR)
 
 func _draw_world() -> void:
 	var view_rect: Rect2 = _visible_world_rect()
