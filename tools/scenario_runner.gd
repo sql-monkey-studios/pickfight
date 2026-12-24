@@ -79098,7 +79098,8 @@ func _editor_rig_1410(mode: String, stage_name: String, failures: Array[String])
 	var def: Dictionary = editor.working_def()
 	editor.queue_free()
 	await process_frame
-	var rig: Dictionary = await _custom_rig_1410(mode, def, failures, _editor_scenes_1410())
+	# bare: the win must rest on the built stage's own ground, not the fixture's
+	var rig: Dictionary = await _custom_rig_1410(mode, def, failures, _editor_scenes_1410(), true)
 	if not rig.is_empty():
 		rig["def"] = def
 	return rig

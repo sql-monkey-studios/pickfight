@@ -463,8 +463,9 @@ played on. Protocol 15.
   the Flag both flags and bases, Red's left of Blue's, a spawn on each side of
   the flags' midpoint and each flag out of reach of the enemy base. Every object
   the mode needs is inside the stage's view.
-- A stage with a tag it cannot yet play is still valid and keeps the tag, but
-  that tag gives it no rotation weight and lists it nowhere.
+- A stage with a tag it cannot yet play is still valid and keeps the tag. An
+  incomplete Soccer or Capture the Flag tag gives it no rotation weight and
+  lists it nowhere; King of the Hill lists every custom stage, as before.
 - A custom stage ticked for Soccer or Capture the Flag that has everything is
   offered in that mode's stage list, off until the host switches it on. Before
   this, those two modes offered only their built-in stages.
