@@ -54,6 +54,9 @@ enum Mode { SPIN, SEESAW }
 ## SPIN only: turn rate in degrees per second. Positive is clockwise on
 ## screen (Godot's y points down).
 @export var spin_deg_per_sec: float = 30.0
+## SPIN only: 1 turns as `spin_deg_per_sec` says, -1 the other way (a custom
+## stage's "turn" setting, #1404).
+@export var spin_sign: float = 1.0
 ## SEESAW only: the furthest the slab tips either way from its authored angle.
 @export var max_tilt_deg: float = 25.0
 ## SEESAW only: roughly how long, in seconds, the slab takes to settle on the
@@ -135,7 +138,7 @@ func _ready() -> void:
 	var hub := Polygon2D.new()
 	hub.name = "Hub"
 	hub.color = HUB_COLOR
-	var hub_r: float = maxf(size.y * 0.45, 5.0)
+	var hub_r: float = hub_radius(size)
 	var hub_points := PackedVector2Array()
 	for k in 16:
 		hub_points.append(Vector2.RIGHT.rotated(TAU * float(k) / 16.0) * hub_r)
@@ -158,6 +161,11 @@ func _ready() -> void:
 	_detector.add_child(detector_shape)
 	add_child(_detector)
 
+## The hub's radius on a slab of `size`, held to its shorter side: a tall narrow
+## one's would else be a wide disc with nothing to stand on (#1404).
+static func hub_radius(size: Vector2) -> float:
+	return maxf(minf(size.x, size.y) * 0.45, 5.0)
+
 ## How far the slab has turned from its authored angle, in radians. For
 ## SEESAW this is its tilt; positive is clockwise on screen, which is the right
 ## end going down. An observable seam for scenarios.
@@ -173,7 +181,7 @@ func load_moment() -> float:
 func _physics_process(delta: float) -> void:
 	match mode:
 		Mode.SPIN:
-			rotation += deg_to_rad(spin_deg_per_sec) * delta
+			rotation += deg_to_rad(spin_deg_per_sec * spin_sign) * delta
 		Mode.SEESAW:
 			_step_seesaw(delta)
 

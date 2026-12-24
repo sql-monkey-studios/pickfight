@@ -79,7 +79,9 @@ static func _wrap(checked: Dictionary) -> Dictionary:
 ## One part node from its catalogue entry (StageDef.CATALOGUE): the entry's scene,
 ## a shape's outline (#1401), else its size if sized, its rotation if given, and each param set on the node by
 ## its spec's "prop" (default: the param's name). A param left out takes its
-## spec's default. The kill floor is named `KillZone`, which RoundManager rises.
+## spec's default. A choice with "values" sets the chosen option's value, and a
+## path mover (#1404) is placed where its motion starts. The kill floor is named
+## `KillZone`, which RoundManager rises.
 static func _build_part(i: int, part: Dictionary) -> Node2D:
 	var type: String = part["type"]
 	var entry: Dictionary = StageDefScript.CATALOGUE[type]
@@ -97,10 +99,14 @@ static func _build_part(i: int, part: Dictionary) -> Node2D:
 		var value: Variant = given.get(key, spec.get("default"))
 		if bool(spec.get("aim", false)):
 			value = Vector2.from_angle(deg_to_rad(float(value)))
+		if spec.has("values"):
+			value = spec["values"][(spec["options"] as Array).find(value)]
+		if spec["type"] == "points":
+			value = PackedVector2Array(value)
 		node.set(String(spec.get("prop", key)), value)
 	if part.has("rotation"):
 		node.rotation = geometry["angle"]
-	node.position = geometry["pos"]
+	node.position = (geometry["pos"] as Vector2) + StageDefScript.start_offset(part)
 	if entry.has("wind"): # custom wind, limited by direction and overlap (#1403)
 		node.set("capped", true)
 		if StageDefScript.wind_kind(part["type"]) == "gust": # the whole view, wherever its marker sits
