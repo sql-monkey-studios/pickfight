@@ -149,14 +149,14 @@ PASS  stage_editor_freehand_cost_1401
       whooshes: entry 1, staying 0, quick re-entry 0, later re-entry 1, protected 0, dead 0
 PASS  fan_plays_whoosh_on_entry_once_per_second_1084
 PASS  custom_stage_def_round_trips_and_packs_1049
-Controller page: http://10.0.0.137:65130/
-Controller page: http://10.0.0.90:65130/
+Controller page: http://<address>:65130/
+Controller page: http://<address>:65130/
     stage_def frame: fixture 396 bytes, biggest 7445 bytes
 PASS  custom_stage_def_sent_to_pc_joiners_1049
-Controller page: http://10.0.0.137:65132/
-Controller page: http://10.0.0.90:65132/
-Controller page: http://10.0.0.137:65134/
-Controller page: http://10.0.0.90:65134/
+Controller page: http://<address>:65132/
+Controller page: http://<address>:65132/
+Controller page: http://<address>:65134/
+Controller page: http://<address>:65134/
 PASS  title_stage_editor_card_1047
 PASS  stage_editor_new_stage_is_valid_1047
 PASS  stage_editor_draw_move_resize_delete_1047
