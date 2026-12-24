@@ -369,6 +369,6 @@ bump; a schema 1 file still loads).
   `belt_speed` as before.
 - **The top speed is one a fighter can walk against.** The blind walking swing used
   for the wind limit gains ground against level belts at 140, 180 and 240 in 4 s,
-  and loses it at 300. Built-in belts run at 100 to 180.
+  and loses it at 300. Built-in belts run at 140 and 150.
 - **At least 32 by 8 px**, all four; ice, mud and strip have no settings.
 - **Online protocol 10.** A protocol 9 joiner refuses the new types.

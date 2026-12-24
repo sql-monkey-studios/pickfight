@@ -782,25 +782,41 @@ func _push_undo(before: Dictionary) -> void:
 	_dirty = true
 
 ## Puts the patches that were stuck to platform `i` in `before` where it takes
-## them now. Always worked from `before`, so it may run on every step of a drag.
+## them now, and holds it back from the bounds as far as they need. Always worked
+## from `before`, so it may run on every step of a drag.
 func _carry_patches(before: Dictionary, i: int) -> void:
 	var was: Array = before["parts"]
-	if was.size() != _parts().size() or not PatchSnapScript.is_host(was[i]) or was[i]["type"] != _parts()[i]["type"]:
+	if was.size() != _parts().size() or not PatchSnapScript.is_platform(was[i]) or was[i]["type"] != _parts()[i]["type"]:
 		return
-	var still: bool = was[i] == _parts()[i]
+	if was[i] == _parts()[i] and _drag.is_empty(): # not dragged back to where it began
+		return
+	var stuck: Array[int] = []
 	for k in was.size():
-		if not StageDefScript.is_patch(was[k]["type"]) or _host_of(was, k) != i:
-			continue
-		if still:
-			if not _drag.is_empty(): # dragged back to where it began
-				_parts()[k] = (was[k] as Dictionary).duplicate(true)
-		else:
-			_parts()[k] = PatchSnapScript.followed(was[k], was[i], _parts()[i], StageDefScript.min_size(was[k]["type"]).x)
+		if StageDefScript.is_patch(was[k]["type"]) and PatchSnapScript.resting_on(was[k], was[i]) >= 0 and _platform_under(was, k) == i:
+			stuck.append(k)
+	_follow(was, i, stuck)
+	var over := Vector2.ZERO
+	for k in stuck:
+		var out: Vector2 = PatchSnapScript.outside(_parts()[k])
+		for axis in 2:
+			if absf(out[axis]) > maxf(absf(over[axis]), StageDefScript.BOUNDS_SLACK):
+				over[axis] = out[axis]
+	if over != Vector2.ZERO:
+		# Whole pixels, so pushing on at the edge comes to the same place.
+		var back: Vector2 = (over.abs() - Vector2.ONE * StageDefScript.BOUNDS_SLACK).ceil() * over.sign()
+		_parts()[i]["pos"] = _arr(_vec(_parts()[i]["pos"]) - back)
+		_follow(was, i, stuck)
+
+## Puts the `stuck` patches where platform `i`, once as in `was`, takes them.
+func _follow(was: Array, i: int, stuck: Array[int]) -> void:
+	for k in stuck:
+		_parts()[k] = (was[k] as Dictionary).duplicate(true) if was[i] == _parts()[i] \
+				else PatchSnapScript.followed(was[k], was[i], _parts()[i], StageDefScript.min_size(was[k]["type"]).x)
 
 ## The platform in `parts` that patch `k` is stuck to, or -1.
-static func _host_of(parts: Array, k: int) -> int:
+static func _platform_under(parts: Array, k: int) -> int:
 	for i in parts.size():
-		if PatchSnapScript.is_host(parts[i]) and PatchSnapScript.resting_on(parts[k], parts[i]) >= 0:
+		if PatchSnapScript.is_platform(parts[i]) and PatchSnapScript.resting_on(parts[k], parts[i]) >= 0:
 			return i
 	return -1
 
@@ -1882,8 +1898,7 @@ func _laid(type: String, at: Vector2, size: Vector2) -> Dictionary:
 func _lay(i: int, laid: Dictionary) -> void:
 	var part: Dictionary = _parts()[i]
 	part.merge(laid, true)
-	if is_zero_approx(float(part["rotation"])): # level parts carry none
-		part.erase("rotation")
+	PatchSnapScript.level(part)
 
 ## The turn handle dragged to `p`: the angle swept about the part's centre since
 ## the press, added to where it began and snapped. Always worked from the part as

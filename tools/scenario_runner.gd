@@ -1510,14 +1510,15 @@ const SCENARIO_NAMES: PackedStringArray = [
 	"drawn_path_carries_fighter_1404",
 	"stage_editor_mover_preview_1404",
 	"stage_editor_crush_warnings_1404",
+	"relay_link_first_refused_then_relay_up_goes_online_1428",
+	"relay_link_first_failure_retries_are_bounded_1428",
+	"relay_link_accepted_but_silent_is_a_failure_1428",
 	"stage_def_surface_patches_1405",
 	"custom_surface_patches_act_on_fighter_1405",
 	"stage_editor_surface_patches_1405",
 	"stage_editor_patches_follow_platform_1405",
 	"surface_patches_online_1405",
-	"relay_link_first_refused_then_relay_up_goes_online_1428",
-	"relay_link_first_failure_retries_are_bounded_1428",
-	"relay_link_accepted_but_silent_is_a_failure_1428",
+	"conveyor_walk_limit_1405",
 	"online_off_or_left_during_retry_stays_offline_1428",
 	"online_says_connecting_while_retrying_and_new_try_is_at_once_1428",
 	"relay_tcp_timeout_leaves_time_for_a_second_address_1428",
@@ -4969,6 +4970,12 @@ func _run_scenario(name: String) -> Array[String]:
 			return await _scenario_stage_editor_mover_preview_1404()
 		"stage_editor_crush_warnings_1404":
 			return await _scenario_stage_editor_crush_warnings_1404()
+		"relay_link_first_refused_then_relay_up_goes_online_1428":
+			return await _scenario_relay_link_first_refused_then_relay_up_goes_online_1428()
+		"relay_link_first_failure_retries_are_bounded_1428":
+			return await _scenario_relay_link_first_failure_retries_are_bounded_1428()
+		"relay_link_accepted_but_silent_is_a_failure_1428":
+			return await _scenario_relay_link_accepted_but_silent_is_a_failure_1428()
 		"stage_def_surface_patches_1405":
 			return await _scenario_stage_def_surface_patches_1405()
 		"custom_surface_patches_act_on_fighter_1405":
@@ -4979,12 +4986,8 @@ func _run_scenario(name: String) -> Array[String]:
 			return await _scenario_stage_editor_patches_follow_platform_1405()
 		"surface_patches_online_1405":
 			return await _scenario_surface_patches_online_1405()
-		"relay_link_first_refused_then_relay_up_goes_online_1428":
-			return await _scenario_relay_link_first_refused_then_relay_up_goes_online_1428()
-		"relay_link_first_failure_retries_are_bounded_1428":
-			return await _scenario_relay_link_first_failure_retries_are_bounded_1428()
-		"relay_link_accepted_but_silent_is_a_failure_1428":
-			return await _scenario_relay_link_accepted_but_silent_is_a_failure_1428()
+		"conveyor_walk_limit_1405":
+			return await _scenario_conveyor_walk_limit_1405()
 		"online_off_or_left_during_retry_stays_offline_1428":
 			return await _scenario_online_off_or_left_during_retry_stays_offline_1428()
 		"online_says_connecting_while_retrying_and_new_try_is_at_once_1428":
@@ -75349,7 +75352,24 @@ func _scenario_stage_editor_patches_follow_platform_1405() -> Array[String]:
 			failures.append("the block peaked, the mud is %s" % _part_1401(editor, on))
 		while editor.undo_depth() > 0 and editor.working_def()["parts"].size() > block:
 			editor.undo()
-	# Pushed into each corner of the stage, it stays a stage that saves.
+	# An upside-down ramp flipped: ice on its flat side stays on it.
+	editor.set_tool("select")
+	editor.select_at(Vector2(690, -270))
+	editor.set_param("flipped", false)
+	editor.set_angle(180.0)
+	editor.pick_part("IcePatch")
+	_editor_click_1398(editor, Vector2(600, -350))
+	var flat: int = int(editor.selection()["index"])
+	var lying: Dictionary = _part_1401(editor, flat)
+	editor.set_tool("select")
+	editor.select_at(_at_1401(_part_1401(editor, ramp)) + Vector2(-60, -30))
+	if int(editor.selection()["index"]) != ramp or lying.has("rotation"):
+		failures.append("the ramp is not upside down with ice on it: %s" % lying)
+	editor.set_param("flipped", true)
+	if _part_1401(editor, flat) != lying:
+		failures.append("an upside-down ramp flipped, the ice went from %s to %s" % [lying, _part_1401(editor, flat)])
+	# Pushed into each corner of the stage, it stays a stage that saves, with the
+	# patches still on it, there and when it comes back.
 	editor._load_def(start, "")
 	editor.set_tool("select")
 	editor.select_at(Vector2(0, -280))
@@ -75358,6 +75378,21 @@ func _scenario_stage_editor_patches_follow_platform_1405() -> Array[String]:
 		_drag_1401(editor, _at_1401(_part_1401(editor, slab)), corner)
 		if not bool(StageDef1049.validate(editor.working_def())["ok"]):
 			failures.append("pushed towards %s: %s" % [corner, StageDef1049.validate(editor.working_def())["reason"]])
+		check.call("pushed towards %s" % corner, editor.undo_depth())
+		var there: Dictionary = editor.working_def()
+		var depth: int = editor.undo_depth()
+		_drag_1401(editor, _at_1401(_part_1401(editor, slab)), corner)
+		if editor.working_def() != there or editor.undo_depth() != depth:
+			failures.append("pushed on towards %s, it changed" % corner)
+	_drag_1401(editor, _at_1401(_part_1401(editor, slab)), Vector2.ZERO)
+	check.call("back from the edge", editor.undo_depth())
+	# Drawn along a slope longer than any part may be, a patch stops at the limit.
+	editor._load_def(_shape_def_1401([{"type": "Ramp", "pos": [0.0, -1000.0], "size": [2000.0, 1000.0]}]), "")
+	editor.pick_part("IcePatch")
+	_drag_1401(editor, Vector2(-990, -510), Vector2(990, -1510))
+	var long: Dictionary = _part_1401(editor, int(editor.selection()["index"]))
+	if long["type"] != "IcePatch" or long["size"][0] != StageDef1049.MAX_PART_WIDTH or not bool(StageDef1049.validate(editor.working_def())["ok"]):
+		failures.append("along a slope of 2236 the ice is %s" % long)
 	_stage_editor_reset_1047()
 	editor.queue_free()
 	_scenario_completed = true
@@ -75369,10 +75404,11 @@ func _scenario_surface_patches_online_1405() -> Array[String]:
 	var failures: Array[String] = []
 	var rig: Dictionary = {"nodes": [], "relay": null}
 	var custom_id: int = RemoteClientScript241.stage_paths().size()
-	var tilted: Dictionary = _patch_1405("SpeedStrip", [300.0, -300.0])
-	tilted["rotation"] = -20.0
-	var def: Dictionary = _shape_def_1401([_patch_1405("IcePatch", [-400.0, 184.0]), _patch_1405("MudPatch", [-200.0, 183.0], {}, [160.0, 10.0]),
-		tilted, _patch_1405("Conveyor", [200.0, 182.0], {"direction": "left", "speed": 220.0}, [240.0, 12.0])], "Online patches")
+	var patches: Array = [_patch_1405("IcePatch", [-400.0, 184.0]), _patch_1405("MudPatch", [-200.0, 100.0], {}, [160.0, 10.0]),
+		_patch_1405("SpeedStrip", [300.0, -300.0]), _patch_1405("Conveyor", [200.0, 100.0], {"direction": "left", "speed": 220.0}, [240.0, 12.0])]
+	for i in 4:
+		patches[i]["rotation"] = [12.0, 35.0, -20.0, -30.0][i]
+	var def: Dictionary = _shape_def_1401(patches, "Online patches")
 	var client: Node = await _rc_client_241(rig, "ws://127.0.0.1:1")
 	client._on_host_text(JSON.stringify({"t": "stage_def", "id": custom_id, "def": def}))
 	_pf_feed_976(client, _rc_world_241(custom_id, 1))
@@ -75383,9 +75419,8 @@ func _scenario_surface_patches_online_1405() -> Array[String]:
 	var host_stage: Node2D = StageBuilder1049.build(def)["stage"]
 	host_stage.set("stage_index", custom_id)
 	holder.add_child(host_stage)
-	await _await_ticks(47) # the host's belt well out of step with the client's
+	await physics_frame
 	var belt: Node2D = host_stage.get_node("Part4")
-	belt.call("_animate", 0.07)
 	var pairs: Array = []
 	for i in range(1, 5):
 		var node: Node2D = host_stage.get_node("Part%d" % i)
@@ -75396,6 +75431,8 @@ func _scenario_surface_patches_online_1405() -> Array[String]:
 			failures.append("the client has no Part%d" % i)
 			continue
 		pairs.append([node, copy])
+	if pairs.size() == 4: # half a chevron out of step, as far as it goes
+		belt.set("_scroll", fposmod(float(pairs[3][1].get("_scroll")) + 20.0, 40.0))
 	var world: Dictionary = _rc_world_241(custom_id, 1)
 	world["parts"] = [{"part_id": NetSyncScript976.part_id(host_stage, belt), "state": NetSyncScript976.part_state(belt)}]
 	_pf_feed_976(client, world)
@@ -75409,7 +75446,7 @@ func _scenario_surface_patches_online_1405() -> Array[String]:
 	if pairs.size() == 4:
 		var copy: Node2D = pairs[3][1]
 		var apart: float = absf(wrapf(float(copy.get("_scroll")) - float(belt.get("_scroll")), -20.0, 20.0))
-		if copy.get("belt_speed") != -220.0 or belt.get("belt_speed") != -220.0 or apart > 12.0:
+		if copy.get("belt_speed") != -220.0 or belt.get("belt_speed") != -220.0 or apart > 8.0: # the clock's tolerance, and a tick
 			failures.append("belts run %s and %s, %.1f px apart" % [belt.get("belt_speed"), copy.get("belt_speed"), apart])
 	var bad: Array = [_patch_1405("Conveyor", [0.0, 0.0], {"speed": 9000.0}), _patch_1405("IcePatch", [0.0, 0.0], {}, [8.0, 8.0])]
 	for i in bad.size():
@@ -75420,5 +75457,41 @@ func _scenario_surface_patches_online_1405() -> Array[String]:
 		failures.append("protocol %d: a joiner from before patches would be let in" % ControllerServerScript.PROTOCOL_VERSION)
 	holder.queue_free()
 	await _rc_close_241(rig)
+	_scenario_completed = true
+	return failures
+
+## How far right a fighter swinging blindly gets in 4 s against a level belt at
+## `speed`, one swing every `beat` ticks.
+func _belt_walk_1405(speed: float, beat: int) -> float:
+	var built: Dictionary = StageBuilder1049.build(_shape_def_1401([
+		{"type": "Platform", "pos": [0.0, -300.0], "size": [2000.0, 24.0]},
+		_patch_1405("Conveyor", [0.0, -318.0], {"direction": "left"}, [2000.0, 12.0])]))
+	var stage: Node2D = built["stage"]
+	stage.get_node("Part2").set("belt_speed", speed) # past the limit too
+	get_root().add_child(stage)
+	var player: RigidBody2D = _spawn_player(stage, Vector2(-300, -560))
+	player.set_input_vector(Vector2.UP)
+	await _await_ticks(75)
+	var from: float = player.global_position.x
+	for tick in 240:
+		var part: float = float(tick % beat) / beat
+		player.set_input_vector(Vector2.from_angle(lerpf(-0.6, PI * 0.85, part / 0.6) if part < 0.6 \
+				else lerpf(-PI * 1.15, -0.6, (part - 0.6) / 0.4)))
+		await physics_frame
+	var went: float = player.global_position.x - from
+	await _teardown(stage, false)
+	return went
+
+## The fastest belt the format takes is one a fighter can still walk against.
+func _scenario_conveyor_walk_limit_1405() -> Array[String]:
+	var failures: Array[String] = []
+	var fastest: float = StageDef1049.CATALOGUE["Conveyor"]["params"]["speed"]["max"]
+	for speed: float in [fastest, 300.0]:
+		var went: Array[float] = []
+		for beat: int in [34, 40, 46]:
+			went.append(await _belt_walk_1405(speed, beat))
+		print("      against %.0f, swinging every 34, 40 and 46 ticks: %.0f, %.0f, %.0f px" % [speed, went[0], went[1], went[2]])
+		if speed == fastest and went.max() < 100.0:
+			failures.append("no rhythm gained ground against the fastest belt (%.0f): %s" % [speed, went])
 	_scenario_completed = true
 	return failures
