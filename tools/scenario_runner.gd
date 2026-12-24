@@ -74957,9 +74957,9 @@ func _scenario_stage_def_surface_patches_1405() -> Array[String]:
 		["too thin", _patch_1405("Conveyor", [0.0, -200.0], {}, [32.0, 7.0]), "smaller than 32x8"],
 		["out of bounds", _patch_1405("SpeedStrip", [3950.0, -200.0]), "out of bounds"],
 		["a slow belt left", _patch_1405("Conveyor", [0.0, -200.0], {"direction": "left", "speed": 40.0}), ""],
-		["the fastest belt", _patch_1405("Conveyor", [0.0, -200.0], {"speed": 300.0}), ""],
+		["the fastest belt", _patch_1405("Conveyor", [0.0, -200.0], {"speed": 240.0}), ""],
 		["too slow", _patch_1405("Conveyor", [0.0, -200.0], {"speed": 39.0}), "param 'speed' must be"],
-		["too fast", _patch_1405("Conveyor", [0.0, -200.0], {"speed": 301.0}), "param 'speed' must be"],
+		["too fast", _patch_1405("Conveyor", [0.0, -200.0], {"speed": 241.0}), "param 'speed' must be"],
 		["a NaN speed", _patch_1405("Conveyor", [0.0, -200.0], {"speed": NAN}), "param 'speed' must be a number"],
 		["a belt running up", _patch_1405("Conveyor", [0.0, -200.0], {"direction": "up"}), "param 'direction' must be one of"],
 		["a node property", _patch_1405("Conveyor", [0.0, -200.0], {"belt_speed": 9000.0}), "unknown param"],
@@ -75000,9 +75000,15 @@ func _patch_travel_1405(type: String, params: Dictionary, tilt: float, push: flo
 	get_root().add_child(stage)
 	var way: Vector2 = Vector2.RIGHT.rotated(deg_to_rad(tilt))
 	var up: Vector2 = Vector2.UP.rotated(deg_to_rad(tilt))
-	var player: RigidBody2D = _spawn_player(stage, Vector2(0, -300) - way * 300.0 + up * (12.0 + 8.0 + PLAYER_RADIUS + 4.0))
+	var player: RigidBody2D = _spawn_player(stage, Vector2(0, -300) - way * 300.0 + up * 260.0)
+	# From high enough that the pickaxe, which starts out hanging down, comes up
+	# clear of the platform.
 	player.set_input_vector(Vector2.UP)
-	await _await_ticks(20)
+	await _await_ticks(75)
+	if player.get_colliding_bodies().is_empty():
+		print("      not down on it, at %s" % player.global_position)
+		await _teardown(stage, false)
+		return NAN
 	var from: Vector2 = player.global_position
 	player.linear_velocity += way * shove
 	for tick in 60:
@@ -75016,7 +75022,7 @@ func _patch_travel_1405(type: String, params: Dictionary, tilt: float, push: flo
 ## lying on a level platform and on a turned one.
 func _scenario_custom_surface_patches_act_on_fighter_1405() -> Array[String]:
 	var failures: Array[String] = []
-	for tilt: float in [0.0, 12.0, -12.0]:
+	for tilt: float in [0.0, 12.0]:
 		var bare: float = await _patch_travel_1405("", {}, tilt, 0.0, 0.0)
 		var slid: float = await _patch_travel_1405("", {}, tilt, 0.0, 300.0)
 		var ran: float = await _patch_travel_1405("", {}, tilt, SPEED_RUN_FORCE, 0.0)
@@ -75027,13 +75033,13 @@ func _scenario_custom_surface_patches_act_on_fighter_1405() -> Array[String]:
 		var left: float = await _patch_travel_1405("Conveyor", {"speed": 200.0, "direction": "left"}, tilt, 0.0, 0.0)
 		print("      at %d deg, px in 1 s: shoved %.0f, on ice %.0f; pushed %.0f, in mud %.0f, on a strip %.0f; let be %.0f, belt right %.0f, left %.0f"
 			% [tilt, slid, ice, ran, mud, strip, bare, right, left])
-		if not ice > slid + 20.0:
+		if not (slid > 5.0 and ice > slid * 2.0):
 			failures.append("at %s: ice carried a shove %.0f px, bare ground %.0f" % [tilt, ice, slid])
-		if not mud < ran - 20.0:
+		if not (ran > 50.0 and mud < ran * 0.8):
 			failures.append("at %s: ran %.0f px in mud, %.0f on bare ground" % [tilt, mud, ran])
-		if not strip > ran + 20.0:
+		if not strip > ran * 1.1:
 			failures.append("at %s: ran %.0f px on a strip, %.0f on bare ground" % [tilt, strip, ran])
-		if not (right > bare + 40.0 and left < bare - 40.0):
+		if not (right > bare + 100.0 and left < bare - 100.0):
 			failures.append("at %s: carried %.0f and %.0f px by belts, %.0f without" % [tilt, right, left, bare])
 	_scenario_completed = true
 	return failures

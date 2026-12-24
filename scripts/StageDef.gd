@@ -269,7 +269,7 @@ const CATALOGUE: Dictionary = {
 		"params": {
 			"direction": {"type": "choice", "options": ["right", "left"], "values": [false, true], "default": "right",
 				"option_labels": ["STAGE_OPTION_RIGHT", "STAGE_OPTION_LEFT"], "prop": "reversed", "label": "STAGE_PARAM_BELT_DIRECTION"},
-			"speed": {"type": "number", "min": 40.0, "max": 300.0, "step": 10.0, "default": 140.0, "prop": "belt_speed", "label": "STAGE_PARAM_SPEED"}}},
+			"speed": {"type": "number", "min": 40.0, "max": 240.0, "step": 10.0, "default": 140.0, "prop": "belt_speed", "label": "STAGE_PARAM_SPEED"}}},
 }
 const PATCH_MIN_SIZE: Vector2 = Vector2(32, 8)
 const SHAPE_SCENE: String = "res://scenes/parts/ShapePart.tscn"
