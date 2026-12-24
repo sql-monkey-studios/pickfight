@@ -55,8 +55,6 @@ var menu: Node = null
 var source: Node = null
 var fps_reader: Callable = func() -> int: return int(Engine.get_frames_per_second())
 var snapshot_every_sec: float = SNAPSHOT_SEC
-## Whether the mouse is captured; headless captures none, so a scenario sets it.
-var mouse_captured_reader: Callable = func() -> bool: return Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
 
 var link: Node
 var name_edit: LineEdit
@@ -70,8 +68,6 @@ var section_button: Button
 var recorder: Node = null
 var _recorder_box: CheckBox
 var _recorder_status: Label
-## The recorder's ring at the pointer.
-var _pointer_ring: CanvasItem
 var _was_joined: bool = false
 var _body: VBoxContainer
 ## The last status line's translation key, shown while not joined.
@@ -165,7 +161,6 @@ func attach_recorder(node: Node) -> void:
 	recorder.recording_changed.connect(func() -> void:
 		if recorder.is_recording():
 			_recorder_status.visible = false)
-	_pointer_ring = recorder.find_child("PointerRing", true, false)
 
 ## The recorder's half of the call. The code field is secret while joined, before
 ## the recorder can start, so the code is not in the video. `call_ended` only on
@@ -179,12 +174,9 @@ func _follow_call() -> void:
 	if recorder != null and link.is_confirmed():
 		recorder.call_confirmed(link.code(), link.player_name())
 
-## Uploads wait while an Online round is on, so they do not share its line; and
-## the recorder's pointer ring would sit mid-screen over a captured mouse.
+## Uploads wait while an Online round is on, so they do not share its line.
 func _tend_recorder() -> void:
 	recorder.hold_uploads(_online_round_on())
-	if _pointer_ring != null:
-		_pointer_ring.modulate.a = 0.0 if mouse_captured_reader.call() else 1.0
 
 func _online_round_on() -> bool:
 	var node: Node = _source()

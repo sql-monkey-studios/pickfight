@@ -72283,13 +72283,14 @@ func _scenario_dev_call_record_stop_and_pointer_ring_1412() -> Array[String]:
 		failures.append("uploaded to %s" % transport.sent[0]["url"])
 	# The ring stands in for a free pointer; over a captured mouse it shows nothing.
 	var ring: CanvasItem = rec.find_child("PointerRing", true, false)
-	var reader: Callable = dev.mouse_captured_reader
-	for captured: bool in [true, false]:
-		dev.mouse_captured_reader = func() -> bool: return captured
+	var marks: Node = ring.get_parent()
+	var mouse_mode: Callable = marks.mouse_mode
+	for mode: Input.MouseMode in [Input.MOUSE_MODE_CAPTURED, Input.MOUSE_MODE_VISIBLE]:
+		marks.mouse_mode = func() -> Input.MouseMode: return mode
 		await _rec_pump_1412([r], [dev.link], 5)
-		if not is_equal_approx(ring.modulate.a, 0.0 if captured else 1.0) or not ring.visible:
-			failures.append("mouse captured %s: ring alpha %s, visible %s" % [captured, ring.modulate.a, ring.visible])
-	dev.mouse_captured_reader = reader
+		if ring.visible != (mode != Input.MOUSE_MODE_CAPTURED):
+			failures.append("mouse mode %s: ring visible %s" % [mode, ring.visible])
+	marks.mouse_mode = mouse_mode
 	var stop: Button = rec.find_child("RecStop", true, false)
 	if not stop.is_visible_in_tree():
 		failures.append("no Stop button while recording")
