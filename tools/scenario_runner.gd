@@ -1536,6 +1536,7 @@ const SCENARIO_NAMES: PackedStringArray = [
 	"stage_def_teleporter_pair_1407",
 	"custom_teleporter_pair_sends_both_ways_1407",
 	"stage_editor_teleporter_pairs_1407",
+	"teleporter_pairs_online_1407",
 ]
 const ANGLE_TOLERANCE: float = 0.01
 const ROTATION_TOLERANCE: float = 0.001
@@ -5036,6 +5037,8 @@ func _run_scenario(name: String) -> Array[String]:
 			return await _scenario_custom_teleporter_pair_sends_both_ways_1407()
 		"stage_editor_teleporter_pairs_1407":
 			return await _scenario_stage_editor_teleporter_pairs_1407()
+		"teleporter_pairs_online_1407":
+			return await _scenario_teleporter_pairs_online_1407()
 		_:
 			return ["unknown scenario '%s'" % name]
 ## AC-1: for a spread of input vectors, the weapon's world angle equals the
@@ -76608,5 +76611,61 @@ func _scenario_stage_editor_teleporter_pairs_1407() -> Array[String]:
 	_stage_editor_reset_1047()
 	editor.queue_free()
 	CustomStages1047.dir_override = ""
+	_scenario_completed = true
+	return failures
+
+## An Online joiner builds the host's pairs where the host has them, numbered and
+## coloured alike, its rings pulsing with the host's; a bad pair is not kept.
+func _scenario_teleporter_pairs_online_1407() -> Array[String]:
+	var failures: Array[String] = []
+	var rig: Dictionary = {"nodes": [], "relay": null}
+	var custom_id: int = RemoteClientScript241.stage_paths().size()
+	var def: Dictionary = _shape_def_1401([_pair_1407([-300.0, -200.0], [600.0, -200.0]),
+		_pair_1407([-300.0, -600.0], [600.0, 0.0])], "Online pairs")
+	var client: Node = await _rc_client_241(rig, "ws://127.0.0.1:1")
+	client._on_host_text(JSON.stringify({"t": "stage_def", "id": custom_id, "def": def}))
+	_pf_feed_976(client, _rc_world_241(custom_id, 1))
+	await process_frame
+	var holder := SubViewport.new()
+	holder.world_2d = World2D.new()
+	get_root().add_child(holder)
+	var host_stage: Node2D = StageBuilder1049.build(def)["stage"]
+	host_stage.set("stage_index", custom_id)
+	holder.add_child(host_stage)
+	await physics_frame
+	var pairs: Array = []
+	for path: String in ["Part1", "Part1B", "Part2", "Part2B"]:
+		var node: Node2D = host_stage.get_node(path)
+		var copy: Node2D = client.part_node(NetSyncScript976.part_id(host_stage, node)) as Node2D
+		if copy == null:
+			failures.append("the client has no %s" % path)
+			continue
+		if copy.get_script() != node.get_script() or copy.position != node.position or copy.get("number") != node.get("number") \
+				or copy.get("ring_color") != node.get("ring_color") or (copy.get_node("Number") as Label).text != (node.get_node("Number") as Label).text:
+			failures.append("%s: the client's is %s at %s, the host's %s at %s" % [path, copy.get("number"), copy.position, node.get("number"), node.position])
+		pairs.append([node, copy])
+	if pairs.size() == 4:
+		var player: RigidBody2D = _spawn_player(host_stage, Vector2(-300, -200))
+		await _await_ticks(5)
+		var world: Dictionary = _rc_world_241(custom_id, 1)
+		world["parts"] = pairs.map(func(pair: Array) -> Dictionary:
+			return {"part_id": NetSyncScript976.part_id(host_stage, pair[0]), "state": NetSyncScript976.part_state(pair[0])})
+		_pf_feed_976(client, world)
+		for k in 4:
+			var host_scale: Vector2 = NetSyncScript976.read(pairs[k][0], ["_ring:scale"])[0]
+			var seen: Vector2 = NetSyncScript976.read(pairs[k][1], ["_ring:scale"])[0]
+			if seen.distance_to(host_scale) > 0.01 or (k < 2 and host_scale.x <= 1.0):
+				failures.append("%s pulses %s on the client, %s on the host" % [pairs[k][0].name, seen, host_scale])
+		player.queue_free()
+	var bad: Array = [{"type": "TeleporterPair", "pos": [0.0, -200.0]}, _pair_1407([0.0, -200.0], [50.0, 0.0]),
+		_pair_1407([0.0, 200.0], [0.0, -500.0])]
+	for i in bad.size():
+		client._on_host_text(JSON.stringify({"t": "stage_def", "id": custom_id + 1 + i, "def": _shape_def_1401([bad[i]], "Bad")}))
+		if client._custom_stages.has(custom_id + 1 + i):
+			failures.append("the client kept hostile definition %d" % i)
+	if ControllerServerScript.PROTOCOL_VERSION < 12:
+		failures.append("protocol %d: a joiner from before pairs would be let in" % ControllerServerScript.PROTOCOL_VERSION)
+	holder.queue_free()
+	await _rc_close_241(rig)
 	_scenario_completed = true
 	return failures
