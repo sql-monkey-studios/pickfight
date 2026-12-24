@@ -1308,6 +1308,11 @@ static func _json_params(params: Dictionary) -> Dictionary:
 static func _arr(v: Vector2) -> Array:
 	return [v.x, v.y]
 
+## Why `validate()` would refuse this JSON-shaped part by itself, or "" (#1408:
+## the editor checks the parts of a group before it takes them).
+static func part_problem(part: Dictionary) -> String:
+	return String(_check_part(part, 0).get("reason", ""))
+
 static func _check_part(raw: Variant, i: int, schema: int = SCHEMA_VERSION) -> Dictionary:
 	if typeof(raw) != TYPE_DICTIONARY:
 		return {"reason": "part %d must be an object" % i}
