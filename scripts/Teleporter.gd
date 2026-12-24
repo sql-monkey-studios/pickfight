@@ -26,6 +26,9 @@ const PartKitScript := preload("res://scripts/PartKit.gd")
 @export var radius: float = 30.0
 ## Ring colour; give a pair the same one.
 @export var ring_color: Color = Color(0.4, 0.8, 1.0, 1)
+## The pair's number, shown in the ring; 0 shows none (the built-in stages).
+## A custom stage numbers its pairs, so colour is not the only cue (#1407).
+@export var number: int = 0
 
 ## Seconds both portals ignore a body after it travels.
 const COOLDOWN_SEC: float = 1.0
@@ -66,6 +69,23 @@ func _ready() -> void:
 			pts.append(Vector2(cos(a), sin(a)) * r)
 		ring.points = pts
 		_ring.add_child(ring)
+	if number > 0:
+		_add_number()
+
+func _add_number() -> void:
+	var label := Label.new()
+	label.name = "Number"
+	label.text = str(number)
+	label.add_theme_font_size_override("font_size", 24)
+	label.add_theme_color_override("font_color", ring_color.lightened(0.5))
+	label.add_theme_color_override("font_outline_color", Color("1B2036"))
+	label.add_theme_constant_override("outline_size", 8)
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	label.size = Vector2.ONE * radius * 2.0
+	label.position = Vector2.ONE * -radius
+	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(label)
 
 ## The twin portal, or null when unset or not a teleporter.
 func get_twin() -> Node2D:

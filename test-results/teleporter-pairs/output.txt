@@ -1,0 +1,229 @@
+$ godot --headless --fixed-fps 60 --path . -s tools/scenario_runner.gd -- --scenarios=stage_def_teleporter_pair_1407,custom_teleporter_pair_sends_both_ways_1407,stage_editor_teleporter_pairs_1407,teleporter_pairs_online_1407,teleporter_moves_player_to_twin,teleporter_plays_own_sound,stage_teleporters_pair_up,online_part_teleporter_976
+Godot Engine v4.6.2.stable.official.71f334935 - https://godotengine.org
+PASS  stage_def_teleporter_pair_1407
+PASS  custom_teleporter_pair_sends_both_ways_1407
+PASS  stage_editor_teleporter_pairs_1407
+PASS  teleporter_pairs_online_1407
+PASS  teleporter_moves_player_to_twin
+PASS  teleporter_plays_own_sound
+PASS  stage_teleporters_pair_up
+PASS  online_part_teleporter_976
+---
+8 passed, 0 failed, 8 total
+
+$ ... --scenarios=<127 related: stage editor, stage definition, custom stage, teleporter, online/protocol, translation, scene load>
+exit=0
+PASS  teleporter_moves_player_to_twin
+PASS  teleporter_plays_own_sound
+PASS  stage_teleporters_pair_up
+PASS  online_part_bounce_pad_976
+PASS  online_part_breakable_wall_976
+PASS  online_part_breakable_wall_broken_976
+PASS  online_part_collapsing_floor_976
+PASS  online_part_crumbling_ledge_976
+PASS  online_part_conveyor_clock_976
+PASS  online_part_fan_976
+PASS  online_part_moving_platform_976
+PASS  online_part_saw_976
+PASS  online_part_rotating_platform_976
+PASS  online_part_teleporter_976
+PASS  online_part_wind_zone_976
+PASS  online_part_falling_rock_976
+PASS  online_part_kill_zone_rising_976
+PASS  online_part_clocks_resync_976
+PASS  every_tr_key_is_in_strings_csv
+PASS  relay_proxy_protocol_supplies_real_client_ip_580
+PASS  every_scene_loads_and_instantiates_802
+PASS  cjk_subsets_cover_every_translated_character_849
+PASS  language_picker_draws_cjk_names_in_every_locale_849
+PASS  stage_def_good_and_hostile_1045
+PASS  stage_def_schema_2_catalogue_and_capacity_1398
+PASS  stage_editor_palette_place_tune_undo_1398
+PASS  stage_editor_every_placeable_part_1398
+PASS  stage_editor_draws_what_the_round_builds_1398
+PASS  stage_editor_pad_launches_in_test_play_1398
+PASS  online_remote_builds_custom_pad_stage_1398
+PASS  stage_editor_pad_reopens_and_off_step_value_kept_1398
+PASS  stage_editor_thin_pad_drags_by_its_middle_1398
+PASS  stage_editor_card_takes_no_keys_or_wheel_1398
+PASS  stage_def_rotated_bounds_1398
+PASS  stage_editor_pad_shows_direction_1398
+PASS  stage_editor_delete_or_tool_ends_drag_1398
+PASS  stage_def_turned_platform_and_one_way_limit_1400
+PASS  stage_editor_turns_by_handle_and_keys_1400
+PASS  stage_editor_turn_keys_go_by_place_1400
+PASS  stage_editor_angle_field_1400
+PASS  stage_editor_resizes_a_turned_part_1400
+PASS  stage_editor_turn_stays_in_bounds_and_picks_turned_1400
+PASS  stage_editor_refuses_a_steep_one_way_1400
+PASS  stage_turned_platform_round_trips_to_play_and_online_1400
+PASS  stage_one_way_tilt_limit_is_vaulted_and_stood_on_1400
+PASS  fighter_walks_up_a_turned_platform_1400
+PASS  bot_route_map_of_ramps_1400
+PASS  bot_crosses_a_stage_by_its_only_ramp_1400
+PASS  stage_editor_typed_angle_applies_before_buttons_1400
+PASS  bot_turns_its_anchor_only_on_a_turned_rectangle_1400
+PASS  stage_shape_def_presets_and_polygon_validate_1401
+PASS  stage_shape_round_trips_save_json_online_1401
+PASS  stage_shape_outline_matches_editor_and_preview_1401
+PASS  fighter_stands_and_walks_across_each_shape_1401
+PASS  bot_route_map_of_shapes_1401
+PASS  bot_crosses_a_stage_built_from_shapes_1401
+PASS  stage_editor_presets_place_edit_1401
+PASS  stage_editor_polygon_tool_1401
+PASS  stage_editor_freehand_tool_1401
+PASS  stage_editor_corner_edit_1401
+PASS  stage_editor_shape_refusals_1401
+PASS  stage_editor_shapes_save_test_play_1401
+PASS  stage_shape_keeps_collision_at_every_turn_1401
+PASS  stage_shape_pieces_stay_convex_1401
+PASS  stage_shape_split_fuzz_1401
+PASS  bot_route_search_cost_on_many_shapes_1401
+PASS  stage_editor_draft_is_not_lost_1401
+PASS  stage_editor_freehand_cost_1401
+PASS  custom_stage_def_round_trips_and_packs_1049
+PASS  custom_stage_def_sent_to_pc_joiners_1049
+PASS  custom_stage_round_shares_def_1049
+PASS  remote_client_builds_custom_stage_1049
+PASS  custom_stages_store_1047
+PASS  custom_stages_off_by_default_1047
+PASS  round_manager_loads_custom_stages_1047
+PASS  custom_stage_preview_drawn_1047
+PASS  stage_test_play_round_trip_1047
+PASS  title_stage_editor_card_1047
+PASS  stage_editor_new_stage_is_valid_1047
+PASS  stage_editor_draw_move_resize_delete_1047
+PASS  stage_editor_save_open_import_export_1047
+PASS  stage_editor_test_play_round_trip_1047
+PASS  stage_editor_asks_before_replacing_1047
+PASS  stage_editor_reports_failed_recovery_1253
+PASS  custom_stage_recovery_keeps_differing_copies_1255
+PASS  dev_call_custom_stage_is_custom_1411
+PASS  stage_def_weapon_spawns_1402
+PASS  weapon_spawns_round_offline_1402
+PASS  weapon_spawns_online_1402
+PASS  stage_editor_weapon_spawns_1402
+PASS  wind_strength_limit_1403
+PASS  stage_def_wind_1403
+PASS  wind_pushes_along_arrow_1403
+PASS  stage_editor_wind_parts_1403
+PASS  wind_parts_online_1403
+PASS  stage_def_movers_1404
+PASS  custom_moving_platform_follows_path_1404
+PASS  custom_moving_platform_carries_fighter_1404
+PASS  custom_rotating_platform_spins_and_tilts_1404
+PASS  stage_editor_movers_1404
+PASS  moving_platform_custom_stage_online_1404
+PASS  bot_custom_movers_1404
+PASS  stage_editor_path_draw_edit_1404
+PASS  drawn_path_carries_fighter_1404
+PASS  stage_editor_mover_preview_1404
+PASS  stage_editor_crush_warnings_1404
+PASS  stage_def_surface_patches_1405
+PASS  custom_surface_patches_act_on_fighter_1405
+PASS  stage_editor_surface_patches_1405
+PASS  stage_editor_patches_follow_platform_1405
+PASS  surface_patches_online_1405
+PASS  conveyor_walk_limit_1405
+PASS  stage_def_hazards_1406
+PASS  custom_hazards_act_on_fighter_1406
+PASS  custom_breakables_break_and_return_1406
+PASS  custom_hazards_reset_each_round_1406
+PASS  stage_editor_hazards_1406
+PASS  stage_editor_hazard_warnings_1406
+PASS  hazards_online_1406
+PASS  turned_hazards_avoided_1406
+PASS  custom_ledge_waits_for_room_1406
+PASS  custom_rock_width_landing_1406
+PASS  stage_editor_rock_landings_1406
+PASS  stage_def_teleporter_pair_1407
+PASS  custom_teleporter_pair_sends_both_ways_1407
+PASS  stage_editor_teleporter_pairs_1407
+PASS  teleporter_pairs_online_1407
+---
+127 passed, 0 failed, 127 total
+
+$ godot --headless --path . --quit | grep -E 'SCRIPT ERROR|Parse Error|Failed to load script'
+(grep exit=1, 1 = no match)
+$ godot --headless --path . --check-only -s tools/scenario_runner.gd | grep -E 'SCRIPT ERROR|Parse Error'
+(grep exit=1, 1 = no match)
+
+## Review fixes: scenarios naming stage_editor, stage_def, teleporter, translation, cjk or tr_key
+
+$ godot --headless --fixed-fps 60 --path . -s tools/scenario_runner.gd -- --scenarios=<those 70>
+PASS  teleporter_moves_player_to_twin
+PASS  teleporter_plays_own_sound
+PASS  stage_teleporters_pair_up
+PASS  online_part_teleporter_976
+PASS  translations_have_a_value_in_every_language_column_688
+PASS  ui_fonts_allow_system_fallback_for_cjk_688
+PASS  every_tr_key_is_in_strings_csv
+PASS  translations_have_no_blank_or_mismatched_cells_794
+PASS  translation_cell_check_flags_bad_fixture_794
+PASS  cjk_subsets_cover_every_translated_character_849
+PASS  cjk_subset_check_reports_an_uncovered_character_849
+PASS  cjk_fallback_chain_starts_with_bundled_subset_849
+PASS  language_picker_draws_cjk_names_in_every_locale_849
+PASS  stage_def_good_and_hostile_1045
+PASS  stage_def_schema_2_catalogue_and_capacity_1398
+PASS  stage_editor_palette_place_tune_undo_1398
+PASS  stage_editor_every_placeable_part_1398
+PASS  stage_editor_draws_what_the_round_builds_1398
+PASS  stage_editor_pad_launches_in_test_play_1398
+PASS  stage_editor_pad_reopens_and_off_step_value_kept_1398
+PASS  stage_editor_thin_pad_drags_by_its_middle_1398
+PASS  stage_editor_card_takes_no_keys_or_wheel_1398
+PASS  stage_def_rotated_bounds_1398
+PASS  stage_editor_pad_shows_direction_1398
+PASS  stage_editor_delete_or_tool_ends_drag_1398
+PASS  stage_def_turned_platform_and_one_way_limit_1400
+PASS  stage_editor_turns_by_handle_and_keys_1400
+PASS  stage_editor_turn_keys_go_by_place_1400
+PASS  stage_editor_angle_field_1400
+PASS  stage_editor_resizes_a_turned_part_1400
+PASS  stage_editor_turn_stays_in_bounds_and_picks_turned_1400
+PASS  stage_editor_refuses_a_steep_one_way_1400
+PASS  stage_editor_typed_angle_applies_before_buttons_1400
+PASS  stage_editor_presets_place_edit_1401
+PASS  stage_editor_polygon_tool_1401
+PASS  stage_editor_freehand_tool_1401
+PASS  stage_editor_corner_edit_1401
+PASS  stage_editor_shape_refusals_1401
+PASS  stage_editor_shapes_save_test_play_1401
+PASS  stage_editor_draft_is_not_lost_1401
+PASS  stage_editor_freehand_cost_1401
+PASS  custom_stage_def_round_trips_and_packs_1049
+PASS  custom_stage_def_sent_to_pc_joiners_1049
+PASS  title_stage_editor_card_1047
+PASS  stage_editor_new_stage_is_valid_1047
+PASS  stage_editor_draw_move_resize_delete_1047
+PASS  stage_editor_save_open_import_export_1047
+PASS  stage_editor_test_play_round_trip_1047
+PASS  stage_editor_asks_before_replacing_1047
+PASS  stage_editor_reports_failed_recovery_1253
+PASS  stage_def_weapon_spawns_1402
+PASS  stage_editor_weapon_spawns_1402
+PASS  stage_def_wind_1403
+PASS  stage_editor_wind_parts_1403
+PASS  stage_def_movers_1404
+PASS  stage_editor_movers_1404
+PASS  stage_editor_path_draw_edit_1404
+PASS  stage_editor_mover_preview_1404
+PASS  stage_editor_crush_warnings_1404
+PASS  stage_def_surface_patches_1405
+PASS  stage_editor_surface_patches_1405
+PASS  stage_editor_patches_follow_platform_1405
+PASS  stage_def_hazards_1406
+PASS  stage_editor_hazards_1406
+PASS  stage_editor_hazard_warnings_1406
+PASS  stage_editor_rock_landings_1406
+PASS  stage_def_teleporter_pair_1407
+PASS  custom_teleporter_pair_sends_both_ways_1407
+PASS  stage_editor_teleporter_pairs_1407
+PASS  teleporter_pairs_online_1407
+70 passed, 0 failed, 70 total
+(exit=0)
+$ godot --headless --path . --quit | grep -E "SCRIPT ERROR|Parse Error|Failed to load script"
+(grep exit=1, 1 = no match)
+$ godot --headless --path . --check-only -s tools/scenario_runner.gd | grep -E "SCRIPT ERROR|Parse Error"
+(grep exit=1, 1 = no match)

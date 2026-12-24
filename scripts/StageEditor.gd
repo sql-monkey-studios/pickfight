@@ -27,6 +27,11 @@ extends Node2D
 ## inside terrain or with no ground below it, without blocking a save; the
 ## panel's help is hidden while it shows.
 ##
+## A teleporter pair (#1407) takes two clicks, one an end (Esc, right-click or
+## undo drops the first). Either end is dragged on its own; deleting either
+## deletes both, and Ctrl+D or the card's button copies both. Each pair shows its
+## number and colour, and a dashed line joining its ends (editor only).
+##
 ## Shapes (#1401): the sized presets are placed like a platform. The Terrain tab
 ## also holds two drawing tools that make a "Polygon": Polygon (G) takes a click
 ## per corner, closed by a click on the first one or Enter (Backspace or a
@@ -126,6 +131,8 @@ const SCREEN_SIZE: Vector2 = Vector2(1600, 900)
 ## letters and digits (`CustomStages.file_key()`).
 const NEW_STAGE_NAME: String = "New stage"
 const UNDO_CAP: int = 100
+## How far a copy of a teleporter pair is looked for room (#1407).
+const COPY_REACH_PX: float = 1600.0
 const ZOOM_MIN: float = 0.1
 const ZOOM_MAX: float = 4.0
 const ZOOM_STEP: float = 1.15
@@ -200,6 +207,10 @@ var _zoom: float = 0.5
 var _drag: Dictionary = {}
 ## The polygon tool's corners so far (world), and the freehand stroke.
 var _draft := PackedVector2Array()
+## #1407: the first end of a pair being placed (empty: none), and which end of
+## the selected pair was picked.
+var _pair_first := PackedVector2Array()
+var _sel_end: int = 0
 var _stroke := PackedVector2Array()
 ## The last shape refusal shown, cleared by the next accepted edit.
 var _refusal: String = ""
@@ -386,12 +397,24 @@ func weapon_warning_text() -> String:
 	return "\n".join(lines)
 
 func _warning_text() -> String:
-	return "\n".join(PackedStringArray([weapon_warning_text(), crush_warning_text()])).strip_edges()
+	var lines := PackedStringArray()
+	for line: String in [weapon_warning_text(), crush_warning_text(), pair_warning_text()]:
+		if line != "":
+			lines.append(line)
+	return "\n".join(lines)
+
+## The side panel's line about a teleporter pair the stage cannot be saved with
+## (#1407), such as ground moved over an end; "" without one.
+func pair_warning_text() -> String:
+	var found: Dictionary = StageDefScript.pair_fault(_parts())
+	return "" if found.is_empty() else _pair_fault_text(found["fault"])
 
 ## Which movers could crush someone (#1404): they pass through solid ground
 ## (any part but a mover, wind or hazard) or within a body of a player spawn.
 ## A hazard (#1406) is "hazard" when a body at a spawn is where it can hurt, or
 ## falls from a spawn on to it (spikes); a rock starting in ground is "blocked".
+## With teleporter pairs (#1407), a mover passing through an end is "portal" and
+## a pair with an end on a spawn is "sent".
 func _crush_warnings() -> Array[String]:
 	var out: Array[String] = []
 	var solid: Array[PackedVector2Array] = []
@@ -399,11 +422,17 @@ func _crush_warnings() -> Array[String]:
 		if part.get("type") != StageDefScript.KILL_FLOOR and not StageDefScript.is_wind(part.get("type")) \
 				and StageDefScript.mover_kind(part.get("type")) == "" and StageDefScript.hazard_kind(part.get("type")) == "":
 			solid.append(StageDefScript.world_outline(part))
+	var portals: Array[PackedVector2Array] = []
+	for end: Vector2 in _other_ends(-1):
+		portals.append(_disc(end, StageDefScript.TELEPORTER_RADIUS))
 	# Kept from the last time, so only a mover or ground that changed is redone.
 	var kept: Dictionary = {}
 	for i in _parts().size():
 		var part: Dictionary = _parts()[i]
 		var why := PackedStringArray()
+		if StageDefScript.is_pair(part.get("type")) \
+				and Array(StageDefScript.pair_ends(part)).any(_end_on_spawn):
+			why.append("sent")
 		if StageDefScript.hazard_kind(part.get("type")) != "":
 			var kind: String = StageDefScript.hazard_kind(part.get("type"))
 			var landing: Variant = _rock_landing(i) if kind == "rock" else null
@@ -419,17 +448,30 @@ func _crush_warnings() -> Array[String]:
 			if sweep.is_empty():
 				sweep = _sweep_of(part)
 			var hits: Dictionary = {}
-			for ground: PackedVector2Array in solid:
+			for ground: PackedVector2Array in solid + portals:
 				hits[ground] = sweep["hits"][ground] if sweep["hits"].has(ground) else _crosses(sweep, ground)
 			sweep["hits"] = hits
 			kept[key] = sweep
-			if hits.values().has(true):
+			if solid.any(func(ground: PackedVector2Array) -> bool: return hits[ground]):
 				why.append("ground")
+			if portals.any(func(portal: PackedVector2Array) -> bool: return hits[portal]):
+				why.append("portal")
 			if (sweep["near"] as Array).any(func(area: PackedVector2Array) -> bool:
 					return _spawns().any(func(spawn: Variant) -> bool: return Geometry2D.is_point_in_polygon(_vec(spawn), area))):
 				why.append("spawn")
 		out.append(" ".join(why))
 	_sweeps = kept
+	return out
+
+## Whether a fighter at a player spawn would touch a teleporter end at `end`.
+func _end_on_spawn(end: Vector2) -> bool:
+	return _spawns().any(func(spawn: Variant) -> bool:
+			return _vec(spawn).distance_to(end) < StageDefScript.TELEPORTER_RADIUS + SPAWN_BODY_PX)
+
+static func _disc(center: Vector2, radius: float) -> PackedVector2Array:
+	var out := PackedVector2Array()
+	for k in 32:
+		out.append(center + Vector2.from_angle(TAU * k / 32.0) * radius)
 	return out
 
 ## What mover `part` covers: "areas" for ground, shrunk by a px so one that only
@@ -466,10 +508,10 @@ func crush_warning(i: int) -> String:
 	return _crush[i] if i >= 0 and i < _crush.size() else ""
 
 ## The side panel's lines about movers that could crush someone, hazards on a
-## spawn and blocked rocks, "" without any.
+## spawn, blocked rocks and teleporter ends in the way, "" without any.
 func crush_warning_text() -> String:
 	var lines := PackedStringArray()
-	for kind: String in ["ground", "spawn", "hazard", "blocked"]:
+	for kind: String in ["ground", "spawn", "hazard", "blocked", "portal", "sent"]:
 		if _crush.any(func(why: String) -> bool: return why.contains(kind)):
 			lines.append(tr("STAGE_EDITOR_CRUSH_" + kind.to_upper()))
 	return "\n".join(lines)
@@ -680,6 +722,11 @@ func _hold_mover(i: int) -> void:
 ## part's pushed "areas" too.
 func drawn_part(i: int) -> Dictionary:
 	var geometry: Dictionary = _drawn_geometry(_parts()[i])
+	if StageDefScript.is_pair(_parts()[i]["type"]): # two rings (#1407)
+		var number: int = StageDefScript.pair_number(_parts(), i)
+		geometry.merge({"corners": StageDefScript.geometry_corners(geometry), "ends": StageDefScript.pair_ends(_parts()[i]),
+			"number": number, "color": StageDefScript.pair_color(number), "chevron": PackedVector2Array()})
+		return geometry
 	geometry["corners"] = StageDefScript.world_outline(_parts()[i])
 	if _preview and StageDefScript.mover_kind(_parts()[i]["type"]) != "":
 		_pose_preview(_parts()[i], geometry)
@@ -795,6 +842,7 @@ func _load_def(data: Dictionary, key: String) -> void:
 	_last_action = ""
 	_drag = {}
 	_draft.clear()
+	_pair_first.clear()
 	_stroke.clear()
 	_path_for = -1
 	_preview = false
@@ -894,7 +942,7 @@ func undo() -> bool:
 
 func redo() -> bool:
 	_end_drag()
-	if not _draft.is_empty() or _redo.is_empty(): # corners being drawn are kept
+	if not _draft.is_empty() or not _pair_first.is_empty() or _redo.is_empty(): # what is being drawn is kept
 		return false
 	if _redo.size() <= _path_redo_floor: # likewise
 		_path_for = -1
@@ -950,6 +998,11 @@ func item_at(p: Vector2) -> Dictionary:
 	var tolerance: float = PICK_PX / _zoom
 	for air: bool in [false, true]: # a tunnel is all air, and lies under the terrain (#1403)
 		for i in range(parts.size() - 1, -1, -1):
+			if StageDefScript.is_pair(parts[i]["type"]): # either end (#1407)
+				var end: int = -1 if air else _pair_end_at(parts[i], p, tolerance * 0.5)
+				if end >= 0:
+					return {"kind": "part", "index": i, "end": end}
+				continue
 			if _is_box(i) and (StageDefScript.wind_kind(parts[i]["type"]) == "tunnel") == air and _part_has_point(parts[i], p, tolerance * 0.5):
 				return {"kind": "part", "index": i}
 	var kill: int = _kill_floor_index()
@@ -978,6 +1031,7 @@ func select_at(p: Vector2) -> bool:
 	else:
 		_sel_kind = item["kind"]
 		_sel_index = item["index"]
+		_sel_end = item.get("end", 0)
 	_refresh()
 	return not item.is_empty()
 
@@ -1269,7 +1323,8 @@ func draft_points() -> PackedVector2Array:
 
 ## Drops the polygon or freehand outline being drawn. True when there was one.
 func cancel_draft() -> bool:
-	var drawing: bool = not _draft.is_empty()
+	var drawing: bool = not _draft.is_empty() or not _pair_first.is_empty()
+	_pair_first.clear()
 	if not _drag.is_empty() and _drag["mode"] == "freehand":
 		_drag = {}
 		drawing = true
@@ -1282,6 +1337,8 @@ func cancel_draft() -> bool:
 
 ## Takes back the polygon tool's last corner. True when there was one.
 func remove_draft_point() -> bool:
+	if not _pair_first.is_empty(): # a pair has only the one point to take back
+		return cancel_draft()
 	if _draft.is_empty():
 		return false
 	_draft.remove_at(_draft.size() - 1)
@@ -1753,6 +1810,156 @@ func _remove_drawn_path_point() -> bool:
 		delete_path_point(count - 1)
 	return true
 
+# --- Teleporter pairs (#1407) ----------------------------------------------------
+
+## The selected part when it is a pair, else -1.
+func _selected_pair() -> int:
+	return _sel_index if _sel_kind == "part" and StageDefScript.is_pair(_parts()[_sel_index]["type"]) else -1
+
+## Both ends of every pair but part `skip`'s.
+func _other_ends(skip: int) -> PackedVector2Array:
+	var out := PackedVector2Array()
+	for i in _parts().size():
+		if i != skip and StageDefScript.is_pair(_parts()[i]["type"]):
+			out.append_array(StageDefScript.pair_ends(_parts()[i]))
+	return out
+
+## Which end of pair `part` is at `p`, or -1; the second is drawn on top.
+static func _pair_end_at(part: Dictionary, p: Vector2, slack: float) -> int:
+	var ends: PackedVector2Array = StageDefScript.pair_ends(part)
+	for k in [1, 0]:
+		if ends[k].distance_to(p) <= StageDefScript.TELEPORTER_RADIUS + slack:
+			return k
+	return -1
+
+static func _set_ends(part: Dictionary, ends: PackedVector2Array) -> void:
+	part["pos"] = _arr(ends[0])
+	part["params"]["exit"] = _arr(ends[1] - ends[0])
+
+## Why a pair's end is refused (`StageDef.end_fault()`, or "count").
+func _pair_fault_text(fault: String) -> String:
+	match fault:
+		"count":
+			return _trf("STAGE_EDITOR_PAIR_TOO_MANY", StageDefScript.MAX_TELEPORTER_PAIRS)
+		"close":
+			return _trf("STAGE_EDITOR_PAIR_TOO_CLOSE", int(StageDefScript.TELEPORTER_MIN_GAP))
+		"ground":
+			return tr("STAGE_EDITOR_PAIR_IN_GROUND")
+		"bounds":
+			return tr("STAGE_EDITOR_PAIR_OUT")
+	return ""
+
+## Why the stage takes no further pair, or "".
+func _pair_room_refusal() -> String:
+	if StageDefScript.pair_count(_parts()) >= StageDefScript.MAX_TELEPORTER_PAIRS:
+		return _pair_fault_text("count")
+	return _room_refusal(StageDefScript.TELEPORTER_PAIR, 0)
+
+## A click placing a pair: the first end, then the other, which adds the part
+## (one undo step). A refused click changes nothing.
+func _click_pair(p: Vector2, shift: bool) -> void:
+	var at: Vector2 = _clamp_point(snap(p, shift))
+	var why: String = ""
+	if _pair_first.is_empty():
+		_clear_selection()
+		why = _pair_room_refusal()
+	if why == "":
+		why = _pair_fault_text(StageDefScript.end_fault(_parts(), at, _other_ends(-1) + _pair_first))
+	if why != "":
+		_refuse(why)
+	elif _pair_first.is_empty():
+		_pair_first = PackedVector2Array([at])
+		_refuse(tr("STAGE_EDITOR_PAIR_SECOND"))
+	else:
+		var part: Dictionary = {"type": StageDefScript.TELEPORTER_PAIR, "pos": [0.0, 0.0], "params": {"exit": [0.0, 0.0]}}
+		_set_ends(part, PackedVector2Array([_pair_first[0], at]))
+		_pair_first.clear()
+		_add_pair(part, 1)
+
+## Appends the pair `part` as one undo step, its end `end` selected.
+func _add_pair(part: Dictionary, end: int) -> void:
+	var before: Dictionary = working_def()
+	_parts().append(part)
+	_push_undo(before)
+	_clear_refusal()
+	_message = ""
+	_sel_kind = "part"
+	_sel_index = _parts().size() - 1
+	_sel_end = end
+	_path_for = -1
+
+## The picked end of a pair follows the pointer, the other staying; a place it
+## may not be leaves it where it last could, with why shown.
+func _drag_pair(p: Vector2, shift: bool) -> void:
+	var i: int = _drag["index"]
+	var k: int = _drag["end"]
+	var from: Dictionary = _drag["part"]
+	var press: Vector2 = _drag["press"]
+	if press.distance_to(p) * _zoom < CLICK_PX:
+		_parts()[i] = from.duplicate(true)
+		_clear_refusal()
+		return
+	var ends: PackedVector2Array = StageDefScript.pair_ends(from)
+	ends[k] = _clamp_point(snap(ends[k] + p - press, shift))
+	var why: String = StageDefScript.end_fault(_parts(), ends[k], _other_ends(i) + PackedVector2Array([ends[1 - k]]))
+	if why != "":
+		_refuse(_pair_fault_text(why))
+		return
+	_set_ends(_parts()[i], ends)
+	_clear_refusal()
+
+## Copies the selected pair, both ends, as one undo step, to the nearest place
+## beside it where the copy may be. False for anything else, or with no room.
+func duplicate_selected() -> bool:
+	# A part being dragged out or a stroke is not thrown away for a copy.
+	if _selected_pair() < 0 or _drag.get("mode") in ["draw", "freehand"]:
+		return false
+	_apply_pending_angle()
+	_end_drag()
+	var i: int = _selected_pair()
+	var why: String = _pair_room_refusal()
+	var ends: PackedVector2Array = StageDefScript.pair_ends(_parts()[i])
+	var reach: float = StageDefScript.TELEPORTER_MIN_GAP
+	while why == "" and reach <= COPY_REACH_PX:
+		for way: Vector2 in [Vector2.UP, Vector2.RIGHT, Vector2.LEFT, Vector2.DOWN]:
+			var moved: PackedVector2Array = Transform2D(0.0, way * reach) * ends
+			var others: PackedVector2Array = _other_ends(-1)
+			if StageDefScript.end_fault(_parts(), moved[0], others) == "" \
+					and StageDefScript.end_fault(_parts(), moved[1], others + PackedVector2Array([moved[0]])) == "":
+				var part: Dictionary = (_parts()[i] as Dictionary).duplicate(true)
+				_set_ends(part, moved)
+				_add_pair(part, _sel_end)
+				_refresh()
+				return true
+		reach += GRID * 8.0
+	_refuse(why if why != "" else tr("STAGE_EDITOR_PAIR_NO_ROOM"))
+	_refresh()
+	return false
+
+## One end as the round draws it, with its number.
+func _draw_end(at: Vector2, number: int, color: Color) -> void:
+	var radius: float = StageDefScript.TELEPORTER_RADIUS
+	_world.draw_circle(at, radius, Color(UiThemeScript.INK, 0.55))
+	_world.draw_arc(at, radius, 0.0, TAU, 32, color, 3.0)
+	_world.draw_arc(at, radius * 0.65, 0.0, TAU, 32, color.lightened(0.5), 1.5)
+	_world.draw_string(ThemeDB.fallback_font, at + Vector2(-radius, 9.0), str(number), HORIZONTAL_ALIGNMENT_CENTER, radius * 2.0, 24, color.lightened(0.5))
+
+## A pair: its two ends and the line joining them.
+func _draw_pair(i: int, hovered: Dictionary) -> void:
+	var drawn: Dictionary = drawn_part(i)
+	var ends: PackedVector2Array = drawn["ends"]
+	var selected: bool = _sel_kind == "part" and _sel_index == i
+	var lit: bool = hovered.get("kind") == "part" and hovered.get("index") == i
+	var color: Color = drawn["color"]
+	_world.draw_dashed_line(ends[0], ends[1], Color(color, 1.0 if selected else 0.6), (3.0 if selected else 2.0) / _zoom, 10.0 / _zoom)
+	for k in 2:
+		_draw_end(ends[k], drawn["number"], color)
+		if selected or lit:
+			_world.draw_arc(ends[k], StageDefScript.TELEPORTER_RADIUS + 5.0 / _zoom, 0.0, TAU, 32,
+				SELECT_COLOR if selected else HOVER_COLOR, 2.0 / _zoom)
+		if StageDefScript.in_ground(_parts(), ends[k]) or _end_on_spawn(ends[k]):
+			_draw_bang(ends[k] + Vector2(StageDefScript.TELEPORTER_RADIUS, -StageDefScript.TELEPORTER_RADIUS))
+
 # --- Preview (#1404) ------------------------------------------------------------
 
 ## Plays the movers on the canvas as a round would, without starting one.
@@ -1847,7 +2054,10 @@ func world_press(p: Vector2, button: MouseButton = MOUSE_BUTTON_LEFT, shift: boo
 		TOOL_SELECT:
 			_press_select(p)
 		TOOL_PLATFORM, TOOL_PART:
-			_drag = {"mode": "draw", "press": p, "start": snap(p, shift)}
+			if StageDefScript.is_pair(_picked):
+				_click_pair(p, shift)
+			else:
+				_drag = {"mode": "draw", "press": p, "start": snap(p, shift)}
 		TOOL_SPAWN:
 			add_spawn(p, shift)
 		TOOL_WEAPON_SPAWN:
@@ -1872,6 +2082,10 @@ func _press_select(p: Vector2) -> void:
 			"rect": _part_rect(_parts()[_sel_index]), "before": working_def()}
 		return
 	if not select_at(p):
+		return
+	if _selected_pair() >= 0:
+		_drag = {"mode": "pair", "press": p, "index": _sel_index, "end": _sel_end,
+			"part": (_parts()[_sel_index] as Dictionary).duplicate(true), "before": working_def()}
 		return
 	var origin: Vector2
 	if _is_marker(_sel_kind):
@@ -1901,6 +2115,8 @@ func world_drag(p: Vector2, shift: bool = false) -> void:
 			_drag_corner(p, shift)
 		"point":
 			_drag_point(p, shift)
+		"pair":
+			_drag_pair(p, shift)
 		"freehand":
 			_extend_stroke(p)
 			return # nothing in the stage changes until it is let go
@@ -2045,6 +2261,15 @@ func _wind_refused(i: int, was: Dictionary) -> bool:
 func _limit_refused(i: int, was: Dictionary) -> bool:
 	if _wind_refused(i, was):
 		return true
+	if StageDefScript.is_pair(was["type"]):
+		var ends: PackedVector2Array = StageDefScript.pair_ends(_parts()[i])
+		for k in 2:
+			var why: String = StageDefScript.end_fault(_parts(), ends[k], _other_ends(i) + PackedVector2Array([ends[1 - k]]))
+			if why != "":
+				_parts()[i] = was
+				_refuse(_pair_fault_text(why))
+				return true
+		return false
 	if not StageDefScript.mover_out_of_bounds(_parts()[i]):
 		return false
 	_parts()[i] = was
@@ -2137,6 +2362,12 @@ func ghost() -> Dictionary:
 			"pos": _clamp_point(snap(_hover, _hover_free)), "size": Vector2.ZERO, "angle": 0.0}
 	if _picked == "":
 		return {}
+	if StageDefScript.is_pair(_picked):
+		var end: Dictionary = {"type": _picked, "pos": _clamp_point(snap(_hover, _hover_free)),
+			"size": StageDefScript.CATALOGUE[_picked]["default_size"], "angle": 0.0}
+		if not _pair_first.is_empty():
+			end["from"] = _pair_first[0]
+		return end
 	var laid: Dictionary = _placing_laid(_drag, _hover, _hover_free)
 	if not laid.is_empty():
 		return {"type": _picked, "pos": _vec(laid["pos"]), "size": _vec(laid["size"]), "angle": deg_to_rad(laid["rotation"])}
@@ -2342,6 +2573,8 @@ func save_stage(overwrite: bool = false) -> Dictionary:
 		_message = _trf("STAGE_EDITOR_SAVED", _key)
 	else:
 		_message = _trf("STAGE_EDITOR_NOT_SAVED", res["reason"])
+	if not _pair_first.is_empty(): # its first end still waits (#1407)
+		_refuse(_message + "\n" + tr("STAGE_EDITOR_PAIR_SECOND"))
 	_refresh()
 	return res
 
@@ -2422,7 +2655,8 @@ func _guard_unsaved(action: Callable) -> void:
 func editor_state() -> Dictionary:
 	return {"def": working_def(), "key": _key, "dirty": _dirty, "tool": _tool, "part": _picked,
 		"view_center": _view_center, "zoom": _zoom, "selection": selection(),
-		"undo": _undo.duplicate(true), "redo": _redo.duplicate(true), "draft": _draft.duplicate()}
+		"undo": _undo.duplicate(true), "redo": _redo.duplicate(true), "draft": _draft.duplicate(),
+		"pair_first": _pair_first.duplicate()}
 
 ## Takes back what `editor_state()` gave.
 func restore(state: Dictionary) -> void:
@@ -2434,6 +2668,9 @@ func restore(state: Dictionary) -> void:
 	else:
 		set_tool(tool_name)
 	_draft = state.get("draft", PackedVector2Array())
+	_pair_first = state.get("pair_first", PackedVector2Array())
+	if not _pair_first.is_empty():
+		_refuse(tr("STAGE_EDITOR_PAIR_SECOND"))
 	for step: Variant in state.get("undo", []):
 		_undo.append(step as Dictionary)
 	for step: Variant in state.get("redo", []):
@@ -2480,6 +2717,8 @@ func frame_stage() -> void:
 	for part: Dictionary in _parts():
 		if part.get("type") == StageDefScript.KILL_FLOOR:
 			points.append(_vec(part["pos"]))
+		elif StageDefScript.is_pair(part.get("type")):
+			points.append_array(Array(StageDefScript.pair_ends(part)))
 		elif StageDefScript.wind_kind(part.get("type")) == "fan": # its column and travel (#1403)
 			points.append(_vec(part["pos"]))
 			for area: PackedVector2Array in StageDefScript.wind_areas(part) + StageDefScript.wind_swept(part):
@@ -2508,7 +2747,7 @@ func frame_stage() -> void:
 func _keyboard_pan(delta: float) -> void:
 	_s_held_sec = _s_held_sec + delta if Input.is_physical_key_pressed(KEY_S) else 0.0
 	# A focused field takes the arrow keys itself.
-	if _overlay != null or Input.is_key_pressed(KEY_CTRL) or get_viewport().gui_get_focus_owner() != null:
+	if _overlay != null or Input.is_key_pressed(KEY_CTRL) or Input.is_key_pressed(KEY_META) or get_viewport().gui_get_focus_owner() != null:
 		return
 	var dir := Vector2.ZERO
 	if Input.is_physical_key_pressed(KEY_A) or Input.is_physical_key_pressed(KEY_LEFT):
@@ -2611,6 +2850,8 @@ func _key_pressed(key: InputEventKey) -> bool:
 				redo()
 			KEY_S:
 				save_stage()
+			KEY_D:
+				duplicate_selected()
 			_:
 				return false
 		return true
@@ -2634,7 +2875,7 @@ func _key_pressed(key: InputEventKey) -> bool:
 			set_tool(TOOL_PLATFORM)
 		KEY_S:
 			# While drawing, S only pans: picking Spawn would drop the outline or path.
-			if _draft.is_empty() and _drag.get("mode") != "freehand" and not is_drawing_path():
+			if _draft.is_empty() and _pair_first.is_empty() and _drag.get("mode") != "freehand" and not is_drawing_path():
 				set_tool(TOOL_SPAWN)
 		KEY_G:
 			set_tool(TOOL_POLYGON)
@@ -2683,7 +2924,8 @@ func _draw_world() -> void:
 	var screen := Rect2(-SCREEN_SIZE * 0.5, SCREEN_SIZE)
 	_world.draw_rect(screen, Color(UiThemeScript.SKY, 0.8), false, 2.0 / _zoom)
 	_draw_text(screen.position + Vector2(6, -8) / _zoom, tr("STAGE_EDITOR_SCREEN_LABEL"), 16, UiThemeScript.SKY)
-	var hovered: Dictionary = item_at(_hover) if _hover_valid and _drag.is_empty() and _draft.is_empty() and not _preview else {}
+	var hovered: Dictionary = item_at(_hover) if _hover_valid and _drag.is_empty() and _draft.is_empty() \
+			and _pair_first.is_empty() and not _preview else {}
 	var parts: Array = _parts()
 	for i in parts.size():
 		if _is_box(i) and StageDefScript.is_wind(parts[i]["type"]):
@@ -2696,7 +2938,9 @@ func _draw_world() -> void:
 	for i in parts.size():
 		if not _is_box(i):
 			continue
-		if not StageDefScript.is_wind(parts[i]["type"]):
+		if StageDefScript.is_pair(parts[i]["type"]):
+			_draw_pair(i, hovered)
+		elif not StageDefScript.is_wind(parts[i]["type"]):
 			_draw_part(i, hovered)
 		elif StageDefScript.wind_kind(parts[i]["type"]) != "tunnel": # solid, in list order as the round builds it
 			_draw_wind_marker(i, hovered)
@@ -2708,7 +2952,7 @@ func _draw_world() -> void:
 	for i in spawns.size():
 		_draw_spawn(i, hovered)
 	for i in parts.size():
-		if crush_warning(i) != "":
+		if crush_warning(i) != "" and not StageDefScript.is_pair(parts[i]["type"]): # `_draw_pair()` marks its ends
 			var geometry: Dictionary = drawn_part(i)
 			_draw_bang((geometry["corners"] as PackedVector2Array)[1])
 	_draw_handles() # on top, as they are picked first
@@ -2718,6 +2962,9 @@ func _draw_world() -> void:
 ## The polygon being clicked, with a line on to the cursor and a ring on the
 ## first corner once a click there would close it; or the freehand stroke.
 func _draw_draft() -> void:
+	if not _pair_first.is_empty(): # the end already placed
+		var number: int = StageDefScript.pair_count(_parts()) + 1
+		_draw_end(_pair_first[0], number, StageDefScript.pair_color(number))
 	if _stroke.size() > 1:
 		_world.draw_polyline(_stroke, SELECT_COLOR, 3.0 / _zoom)
 	if _draft.is_empty():
@@ -2744,6 +2991,13 @@ func _draw_ghost() -> void:
 		return
 	if shown["type"] == SPAWN_ITEM:
 		_world.draw_circle(shown["pos"], SPAWN_RADIUS_PX / _zoom, Color(StagePreviewsScript.SPAWN, 0.45))
+		return
+	if StageDefScript.is_pair(shown["type"]):
+		var color: Color = StageDefScript.pair_color(StageDefScript.pair_count(_parts()) + 1)
+		if shown.has("from"):
+			_world.draw_dashed_line(shown["from"], shown["pos"], color, 2.0 / _zoom, 10.0 / _zoom)
+		_world.draw_circle(shown["pos"], StageDefScript.TELEPORTER_RADIUS, Color(color, 0.35))
+		_world.draw_arc(shown["pos"], StageDefScript.TELEPORTER_RADIUS, 0.0, TAU, 32, SELECT_COLOR, 2.0 / _zoom)
 		return
 	if shown["type"] == WEAPON_SPAWN_ITEM:
 		_draw_crate(shown["pos"], 0.45, Color(SELECT_COLOR, 0.8), 2.0)
@@ -3437,6 +3691,8 @@ func _build_settings(entry: Dictionary) -> void:
 		var spec: Dictionary = specs[key]
 		var label: String = tr(String(spec["label"]))
 		var control: Control = null
+		if bool(spec.get("canvas", false)): # set on the canvas
+			continue
 		match String(spec["type"]):
 			"bool":
 				var check := CheckButton.new()
@@ -3484,6 +3740,13 @@ func _build_settings(entry: Dictionary) -> void:
 		if control != null:
 			control.name = "Param_" + key
 			_settings_rows.add_child(control)
+	if bool(entry.get("pair", false)): # #1407
+		var copy: Button = ScreenKitScript.themed_button(tr("STAGE_EDITOR_PAIR_COPY"), UiThemeScript.ACTION_BUTTON, "CopyPair")
+		copy.focus_mode = Control.FOCUS_NONE
+		copy.add_theme_font_size_override("font_size", 18)
+		copy.pressed.connect(func() -> void: duplicate_selected())
+		_settings_rows.add_child(copy)
+		_build_hint("STAGE_EDITOR_PAIR_HINT")
 	if String(entry.get("mover", "")) == "path": # how its path is edited
 		_build_hint("STAGE_EDITOR_PATH_HINT")
 	if bool(entry["rotatable"]) or entry.has("wind"):

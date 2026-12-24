@@ -395,3 +395,20 @@ loads). Each is the built-in stages' own scene and script.
 - **A hazard on a spawn warns, and does not block a save.**
 - **Online protocol 11.** A protocol 10 joiner refuses the new types. They follow
   the host's state (`NET_VARS`, #976).
+
+## Amendment: teleporter pairs (#1407)
+
+`TeleporterPair` is a schema 2 part (no schema bump; a schema 1 file still
+loads).
+
+- **One part holds both ends.** `pos` is one end; the `exit` setting is the other,
+  an offset from `pos` (so up to twice a bound). A file cannot hold half a pair.
+  `StageBuilder` makes two `Teleporter.tscn` nodes, `PartN` and `PartNB`, each
+  the other's `twin`.
+- **Number and colour are not in the file.** Both come from the pair's order among
+  the file's pairs.
+- **Limits** (`StageDef.pair_fault()`): at most 4 pairs; every two ends at least
+  160 px apart, a pair's own too, so a fighter is never in two rings or sent
+  straight on; no end where a fighter (24 px round) would overlap solid ground as
+  the round starts; every ring inside the stage bounds.
+- **Online protocol 12.** A protocol 11 joiner refuses the new type.

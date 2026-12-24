@@ -16,8 +16,9 @@ extends RefCounted
 ## scenes already in the project.
 ##
 ## Parts are named `Part0`, `Part1`, ... in definition order (a definition
-## carries no part names). Not wired into the rotation or the host toggles yet;
-## that waits for the editor (#1047).
+## carries no part names). A teleporter pair (#1407) is two Teleporter nodes,
+## `PartN` and `PartNB`, each the other's `twin`. Not wired into the rotation
+## or the host toggles yet; that waits for the editor (#1047).
 ##
 ## #1049: every built stage carries its definition, in its JSON shape
 ## (`StageDef.to_json_data()`), as the `DEF_META` metadata, which `pack()` keeps.
@@ -96,6 +97,8 @@ static func _build_part(i: int, part: Dictionary) -> Node2D:
 	var specs: Dictionary = entry["params"]
 	for key: String in specs:
 		var spec: Dictionary = specs[key]
+		if bool(entry.get("pair", false)):
+			break # the other end is a node of its own (`_build_exit()`)
 		var value: Variant = given.get(key, spec.get("default"))
 		if bool(spec.get("aim", false)):
 			value = Vector2.from_angle(deg_to_rad(float(value)))
@@ -118,6 +121,22 @@ static func _build_part(i: int, part: Dictionary) -> Node2D:
 			node.position = Vector2.ZERO
 	return node
 
+## The other end of the pair `parts[i]`, built as `node`: the two are linked and
+## given the pair's number and colour (#1407).
+static func _build_exit(node: Node2D, parts: Array, i: int) -> Node2D:
+	var other: Node2D = (load(node.scene_file_path) as PackedScene).instantiate() as Node2D
+	other.name = "%sB" % node.name
+	var ends: PackedVector2Array = StageDefScript.pair_ends(parts[i])
+	other.position = ends[1]
+	var number: int = StageDefScript.pair_number(parts, i)
+	for end: Node2D in [node, other]:
+		end.set("radius", StageDefScript.TELEPORTER_RADIUS)
+		end.set("number", number)
+		end.set("ring_color", StageDefScript.pair_color(number))
+	node.set("twin", NodePath("../%s" % other.name))
+	other.set("twin", NodePath("../%s" % node.name))
+	return other
+
 static func _build_valid(def: Dictionary) -> Node2D:
 	var stage := Node2D.new()
 	stage.set_script(StageScript)
@@ -133,7 +152,10 @@ static func _build_valid(def: Dictionary) -> Node2D:
 		stage.mode_weights = weights
 	var parts: Array = def["parts"]
 	for i in parts.size():
-		stage.add_child(_build_part(i, parts[i]))
+		var node: Node2D = _build_part(i, parts[i])
+		stage.add_child(node)
+		if StageDefScript.is_pair(parts[i]["type"]):
+			stage.add_child(_build_exit(node, parts, i))
 	var spawns: Array = def["spawns"]
 	for i in spawns.size():
 		var marker := Marker2D.new()
