@@ -17,8 +17,8 @@ extends RefCounted
 ##
 ## Parts are named `Part0`, `Part1`, ... in definition order (a definition
 ## carries no part names). A teleporter pair (#1407) is two Teleporter nodes,
-## `PartN` and `PartNB`, each the other's `twin`. Not wired into the rotation or the host toggles yet;
-## that waits for the editor (#1047).
+## `PartN` and `PartNB`, each the other's `twin`. Not wired into the rotation
+## or the host toggles yet; that waits for the editor (#1047).
 ##
 ## #1049: every built stage carries its definition, in its JSON shape
 ## (`StageDef.to_json_data()`), as the `DEF_META` metadata, which `pack()` keeps.

@@ -76407,29 +76407,38 @@ func _scenario_stage_def_teleporter_pair_1407() -> Array[String]:
 func _scenario_custom_teleporter_pair_sends_both_ways_1407() -> Array[String]:
 	var failures: Array[String] = []
 	var parts: Array = [_pair_1407([-300.0, -200.0], [600.0, -200.0]), _pair_1407([-300.0, -600.0], [600.0, 0.0])]
-	# [start, where it must come out]
-	for way: Array in [[Vector2(-300, -200), Vector2(300, -400)], [Vector2(300, -400), Vector2(-300, -200)],
-			[Vector2(-300, -600), Vector2(300, -600)], [Vector2(300, -600), Vector2(-300, -600)]]:
-		var stage: Node2D = _built_1406(parts)
+	# Built directly, then through `pack()` as the rotation holds it.
+	for packed: bool in [false, true]:
+		var stage: Node2D = _packed_1407(parts) if packed else _built_1406(parts)
 		if stage == null:
-			return ["the stage with two pairs was not built"]
-		var player: RigidBody2D = _spawn_player(stage, way[0])
-		player.linear_velocity = Vector2(120, 0)
-		var arrived: bool = false
-		var was: float = player.linear_velocity.x
-		for _tick in 10:
-			await physics_frame
-			if player.global_position.distance_to(way[1]) <= 12.0:
-				arrived = true
-				break
-			was = player.linear_velocity.x
-		if not arrived or absf(player.linear_velocity.x - was) > 5.0:
-			failures.append("from %s: at %s going %s, wanted out at %s" % [way[0], player.global_position, player.linear_velocity, way[1]])
-		# It does not bounce straight back.
-		await _await_ticks(20)
-		if player.global_position.distance_to(way[1]) > 100.0:
-			failures.append("from %s: went on to %s" % [way[0], player.global_position])
+			return ["the stage with two pairs was not %s" % ("packed" if packed else "built")]
+		for link: Array in [["Part1", "Part1B"], ["Part2", "Part2B"]]:
+			var one: Node = stage.get_node_or_null(String(link[0]))
+			var two: Node = stage.get_node_or_null(String(link[1]))
+			if one == null or two == null or one.call("get_twin") != two or two.call("get_twin") != one:
+				failures.append("packed %s: %s and %s are not twins" % [packed, link[0], link[1]])
 		await _teardown(stage, false)
+		# [start, where it must come out]
+		for way: Array in [[Vector2(-300, -200), Vector2(300, -400)], [Vector2(300, -400), Vector2(-300, -200)],
+				[Vector2(-300, -600), Vector2(300, -600)], [Vector2(300, -600), Vector2(-300, -600)]]:
+			stage = _packed_1407(parts) if packed else _built_1406(parts)
+			var player: RigidBody2D = _spawn_player(stage, way[0])
+			player.linear_velocity = Vector2(120, 0)
+			var arrived: bool = false
+			var was: float = player.linear_velocity.x
+			for _tick in 10:
+				await physics_frame
+				if player.global_position.distance_to(way[1]) <= 12.0:
+					arrived = true
+					break
+				was = player.linear_velocity.x
+			if not arrived or absf(player.linear_velocity.x - was) > 5.0:
+				failures.append("packed %s, from %s: at %s going %s, wanted out at %s" % [packed, way[0], player.global_position, player.linear_velocity, way[1]])
+			# It does not bounce straight back.
+			await _await_ticks(20)
+			if player.global_position.distance_to(way[1]) > 100.0:
+				failures.append("packed %s, from %s: went on to %s" % [packed, way[0], player.global_position])
+			await _teardown(stage, false)
 	var stage: Node2D = _built_1406(parts)
 	var looks: Array = []
 	for path: String in ["Part1", "Part1B", "Part2", "Part2B"]:
@@ -76443,6 +76452,18 @@ func _scenario_custom_teleporter_pair_sends_both_ways_1407() -> Array[String]:
 		failures.append("the ends are numbered and coloured %s" % [looks])
 	await _teardown(stage)
 	return failures
+
+## The stage as the rotation holds it: built, `pack()`ed and instantiated.
+func _packed_1407(parts: Array) -> Node2D:
+	var built: Dictionary = StageBuilder1049.build(_shape_def_1401(parts, "Hazards"))
+	if not bool(built["ok"]):
+		push_error("pair fixture: %s" % built["reason"])
+		return null
+	var scene: PackedScene = StageBuilder1049.pack(built["stage"])
+	(built["stage"] as Node2D).free()
+	var stage: Node2D = scene.instantiate() as Node2D
+	get_root().add_child(stage)
+	return stage
 
 ## Two clicks place a pair; either end drags; delete and copy act on both; each
 ## edit is one undo step; a bad place is refused with a reason.
@@ -76608,6 +76629,78 @@ func _scenario_stage_editor_teleporter_pairs_1407() -> Array[String]:
 	var problem: String = editor.test_play()
 	if problem != "" or went.is_empty():
 		failures.append("test play: '%s' %s" % [problem, went])
+	var prompt: String = TranslationServer.translate("STAGE_EDITOR_PAIR_SECOND")
+	# A first end waits over a test round, with its prompt.
+	editor.new_stage()
+	editor.pick_part("TeleporterPair")
+	click.call(Vector2(-400, -200))
+	var state: Dictionary = editor.editor_state()
+	editor.new_stage()
+	editor.restore(state)
+	editor.world_drag(Vector2(-200, -200))
+	if editor.ghost().get("from") != Vector2(-400, -200) or editor.message_text() != prompt:
+		failures.append("after a test round: ghost %s, said '%s'" % [editor.ghost(), editor.message_text()])
+	# A save keeps the end placed and asks for the other again.
+	editor.set_stage_name("Half a pair")
+	saved = editor.save_stage()
+	editor.world_drag(Vector2(-200, -200))
+	if not bool(saved["ok"]) or editor.ghost().get("from") != Vector2(-400, -200) or not editor.message_text().ends_with(prompt):
+		failures.append("saving half a pair: ghost %s, said '%s'" % [editor.ghost(), editor.message_text()])
+	base = (editor.working_def()["parts"] as Array).size()
+	click.call(Vector2(200, -200))
+	if count.call() != 1 or editor.message_text() != "":
+		failures.append("the second end after a save: %d pairs, said '%s'" % [count.call(), editor.message_text()])
+	# Ctrl+D leaves a platform being dragged out, and a stroke, as they are.
+	editor.pick_part("Platform")
+	editor.select_at(Vector2(-400, -200))
+	editor.world_press(Vector2(-200, -800))
+	editor.world_drag(Vector2(200, -704))
+	var copied: bool = editor.duplicate_selected()
+	editor.world_release(Vector2(200, -704))
+	if copied or count.call() != 2:
+		failures.append("Ctrl+D while dragging out a platform: copied %s, %d parts" % [copied, count.call()])
+	editor.set_tool("freehand")
+	editor.select_at(Vector2(-400, -200))
+	editor.world_press(Vector2(400, -800))
+	for p: Vector2 in [Vector2(504, -800), Vector2(600, -800), Vector2(600, -704), Vector2(600, -600), Vector2(504, -600)]:
+		editor.world_drag(p)
+	copied = editor.duplicate_selected()
+	for p: Vector2 in [Vector2(400, -600), Vector2(400, -704)]:
+		editor.world_drag(p)
+	editor.world_release(Vector2(400, -792))
+	if copied or count.call() != 3:
+		failures.append("Ctrl+D during a stroke: copied %s, %d parts, said '%s'" % [copied, count.call(), editor.message_text()])
+	# A mover through an end, or an end on a player spawn, is warned of.
+	editor.new_stage()
+	var label: Label = editor.find_child("Warning", true, false) as Label
+	var portal: String = TranslationServer.translate("STAGE_EDITOR_CRUSH_PORTAL")
+	var sent: String = TranslationServer.translate("STAGE_EDITOR_CRUSH_SENT")
+	if portal.begins_with("STAGE_") or sent.begins_with("STAGE_"):
+		failures.append("the pair warnings are not translated")
+	var mover: Dictionary = {"type": "MovingPlatform", "pos": [-400.0, -600.0], "size": [160.0, 24.0], "params": {"points": [[800.0, 0.0]]}}
+	var spawn: Array = editor.working_def()["spawns"][0]
+	var above := func(rise: float) -> Array: return [spawn[0], float(spawn[1]) - rise]
+	var pair_at := func(one: Array, two: Array) -> Dictionary:
+		return _pair_1407(one, [float(two[0]) - float(one[0]), float(two[1]) - float(one[1])])
+	# [what, the pair, mover warned, pair warned]
+	for case: Array in [["clear", pair_at.call([0.0, -900.0], [0.0, -300.0]), false, false],
+			["a mover through the first end", pair_at.call([0.0, -600.0], [0.0, -300.0]), true, false],
+			["a mover through the other end", pair_at.call([0.0, -300.0], [0.0, -600.0]), true, false],
+			["the first end on a spawn", pair_at.call(above.call(0.0), [0.0, -300.0]), false, true],
+			["the other end on a spawn", pair_at.call([0.0, -300.0], above.call(0.0)), false, true],
+			["an end touching a fighter at a spawn", pair_at.call(above.call(53.0), [0.0, -300.0]), false, true],
+			["an end just above a fighter at a spawn", pair_at.call(above.call(55.0), [0.0, -300.0]), false, false]]:
+		var warned: Dictionary = editor.working_def()
+		(warned["parts"] as Array).resize(2)
+		(warned["parts"] as Array).append_array([mover, case[1]])
+		editor.restore({"def": warned})
+		var text: String = editor.crush_warning_text()
+		if editor.crush_warning(2) != ("portal" if case[2] else "") or editor.crush_warning(3) != ("sent" if case[3] else "") \
+				or text.contains(portal) != case[2] or text.contains(sent) != case[3] or label.visible != (case[2] or case[3]):
+			failures.append("%s: warned '%s', parts '%s' and '%s'" % [case[0], text, editor.crush_warning(2), editor.crush_warning(3)])
+		editor.set_stage_name("Warned")
+		if not bool(editor.save_stage(true)["ok"]):
+			failures.append("%s: a warned stage did not save" % case[0])
 	_stage_editor_reset_1047()
 	editor.queue_free()
 	CustomStages1047.dir_override = ""
