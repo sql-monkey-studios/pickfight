@@ -1499,6 +1499,17 @@ const SCENARIO_NAMES: PackedStringArray = [
 	"wind_pushes_along_arrow_1403",
 	"stage_editor_wind_parts_1403",
 	"wind_parts_online_1403",
+	"stage_def_movers_1404",
+	"custom_moving_platform_follows_path_1404",
+	"custom_moving_platform_carries_fighter_1404",
+	"custom_rotating_platform_spins_and_tilts_1404",
+	"stage_editor_movers_1404",
+	"moving_platform_custom_stage_online_1404",
+	"bot_custom_movers_1404",
+	"stage_editor_path_draw_edit_1404",
+	"drawn_path_carries_fighter_1404",
+	"stage_editor_mover_preview_1404",
+	"stage_editor_crush_warnings_1404",
 	"relay_link_first_refused_then_relay_up_goes_online_1428",
 	"relay_link_first_failure_retries_are_bounded_1428",
 	"relay_link_accepted_but_silent_is_a_failure_1428",
@@ -4931,6 +4942,28 @@ func _run_scenario(name: String) -> Array[String]:
 			return await _scenario_stage_editor_wind_parts_1403()
 		"wind_parts_online_1403":
 			return await _scenario_wind_parts_online_1403()
+		"stage_def_movers_1404":
+			return await _scenario_stage_def_movers_1404()
+		"custom_moving_platform_follows_path_1404":
+			return await _scenario_custom_moving_platform_follows_path_1404()
+		"custom_moving_platform_carries_fighter_1404":
+			return await _scenario_custom_moving_platform_carries_fighter_1404()
+		"custom_rotating_platform_spins_and_tilts_1404":
+			return await _scenario_custom_rotating_platform_spins_and_tilts_1404()
+		"stage_editor_movers_1404":
+			return await _scenario_stage_editor_movers_1404()
+		"moving_platform_custom_stage_online_1404":
+			return await _scenario_moving_platform_custom_stage_online_1404()
+		"bot_custom_movers_1404":
+			return await _scenario_bot_custom_movers_1404()
+		"stage_editor_path_draw_edit_1404":
+			return await _scenario_stage_editor_path_draw_edit_1404()
+		"drawn_path_carries_fighter_1404":
+			return await _scenario_drawn_path_carries_fighter_1404()
+		"stage_editor_mover_preview_1404":
+			return await _scenario_stage_editor_mover_preview_1404()
+		"stage_editor_crush_warnings_1404":
+			return await _scenario_stage_editor_crush_warnings_1404()
 		"relay_link_first_refused_then_relay_up_goes_online_1428":
 			return await _scenario_relay_link_first_refused_then_relay_up_goes_online_1428()
 		"relay_link_first_failure_retries_are_bounded_1428":
@@ -69449,7 +69482,7 @@ func _scenario_stage_editor_palette_place_tune_undo_1398() -> Array[String]:
 	var failures: Array[String] = []
 	_stage_editor_reset_1047()
 	var editor: Node = await _stage_editor_1047()
-	if editor.palette_tabs() != ["Terrain", "Launch", "Markers"] or editor.palette_items("Markers") != ["Spawn", "WeaponSpawn"] or editor.palette_items("Terrain") != ["Platform", "Ramp", "Triangle", "Circle", "HalfCircle", "RoundedSlab", "PolygonTool", "FreehandTool"]:
+	if editor.palette_tabs() != ["Terrain", "Movers", "Launch", "Markers"] or editor.palette_items("Markers") != ["Spawn", "WeaponSpawn"] or editor.palette_items("Terrain") != ["Platform", "Ramp", "Triangle", "Circle", "HalfCircle", "RoundedSlab", "PolygonTool", "FreehandTool"]:
 		failures.append("tabs %s, terrain %s, markers %s" % [editor.palette_tabs(), editor.palette_items("Terrain"), editor.palette_items("Markers")])
 	(editor.find_child("Tab_Launch", true, false) as Button).pressed.emit()
 	var item: Button = editor.find_child("Item_BouncePad", true, false) as Button
@@ -73907,5 +73940,733 @@ func _scenario_wind_parts_online_1403() -> Array[String]:
 		failures.append("protocol %d: a joiner from before wind parts would be let in" % ControllerServerScript.PROTOCOL_VERSION)
 	holder.queue_free()
 	await _rc_close_241(rig)
+	_scenario_completed = true
+	return failures
+
+# --- Issue #1404: moving and rotating platforms as custom-stage parts -----------
+
+func _mover_1404(pos: Array, params: Dictionary = {}, size: Array = [192.0, 24.0]) -> Dictionary:
+	return {"type": "MovingPlatform", "pos": pos, "size": size, "params": params}
+
+func _turner_1404(pos: Array, params: Dictionary = {}, size: Array = [256.0, 24.0]) -> Dictionary:
+	return {"type": "RotatingPlatform", "pos": pos, "size": size, "params": params}
+
+## Every new setting at and past its limit, the point cap, the whole path (and a
+## turning part's reach) inside the bounds; a round trip and a schema 1 file.
+func _scenario_stage_def_movers_1404() -> Array[String]:
+	var failures: Array[String] = []
+	var accepts := func(part: Dictionary) -> Dictionary: return StageDef1049.validate(_shape_def_1401([part]))
+	var eight: Array = []
+	for i in 8:
+		eight.append([16.0 * i, -32.0])
+	var cases: Array = [
+		["a plain mover", _mover_1404([0.0, -200.0]), ""],
+		["a plain turner", _turner_1404([0.0, -200.0]), ""],
+		["8 points", _mover_1404([0.0, -200.0], {"points": eight}), ""],
+		["9 points", _mover_1404([0.0, -200.0], {"points": eight + [[0.0, 0.0]]}), "1 to 8 points"],
+		["no points", _mover_1404([0.0, -200.0], {"points": []}), "1 to 8 points"],
+		["points not a list", _mover_1404([0.0, -200.0], {"points": 5}), "param 'points'"],
+		["a point not numbers", _mover_1404([0.0, -200.0], {"points": [["a", 0]]}), "list of [x, y]"],
+		["an infinite point", _mover_1404([0.0, -200.0], {"points": [[INF, 0.0]]}), "list of [x, y]"],
+		["a NaN point", _mover_1404([0.0, -200.0], {"points": [[0.0, NAN]]}), "list of [x, y]"],
+		["a path to the edge", _mover_1404([3000.0, -200.0], {"points": [[904.0, 0.0]]}), ""],
+		["a path past the edge", _mover_1404([3000.0, -200.0], {"points": [[905.0, 0.0]]}), "path reaches out of bounds"],
+		["a path right across the stage", _mover_1404([-3900.0, -2900.0], {"points": [[7800.0, 5800.0]]}), ""],
+		["a middle point past the edge", _mover_1404([0.0, -2900.0], {"points": [[0.0, -89.0], [100.0, 0.0]]}), "path reaches out of bounds"],
+		["a turner to the edge", _turner_1404([3871.0, -200.0]), ""],
+		["a turner past the edge", _turner_1404([0.0, -2900.0]), "turns out of bounds"],
+		["slow", _mover_1404([0.0, -200.0], {"speed": 20.0}), ""], ["fast", _mover_1404([0.0, -200.0], {"speed": 600.0}), ""],
+		["too slow", _mover_1404([0.0, -200.0], {"speed": 19.0}), "param 'speed' must be"],
+		["too fast", _mover_1404([0.0, -200.0], {"speed": 601.0}), "param 'speed' must be"],
+		["a NaN speed", _mover_1404([0.0, -200.0], {"speed": NAN}), "param 'speed' must be a number"],
+		["a loop", _mover_1404([0.0, -200.0], {"motion": "loop"}), ""],
+		["a bad motion", _mover_1404([0.0, -200.0], {"motion": "warp"}), "param 'motion' must be one of"],
+		["start at the end", _mover_1404([0.0, -200.0], {"start": 100.0}), ""],
+		["start past it", _mover_1404([0.0, -200.0], {"start": 101.0}), "param 'start'"],
+		["a turned mover", {"type": "MovingPlatform", "pos": [0.0, 0.0], "size": [192.0, 24.0], "rotation": 10.0}, "takes no rotation"],
+		["tilt", _turner_1404([0.0, -200.0], {"mode": "tilt", "max_tilt": 60.0}), ""],
+		["a bad mode", _turner_1404([0.0, -200.0], {"mode": 1}), "param 'mode' must be one of"],
+		["a bad way round", _turner_1404([0.0, -200.0], {"turn": "up"}), "param 'turn' must be one of"],
+		["spin too slow", _turner_1404([0.0, -200.0], {"spin_speed": 4.0}), "param 'spin_speed' must be"],
+		["spin too fast", _turner_1404([0.0, -200.0], {"spin_speed": 181.0}), "param 'spin_speed' must be"],
+		["tilt too far", _turner_1404([0.0, -200.0], {"max_tilt": 61.0}), "param 'max_tilt' must be"],
+		["tilt too little", _turner_1404([0.0, -200.0], {"max_tilt": 4.0}), "param 'max_tilt' must be"],
+		["a script", _mover_1404([0.0, -200.0], {"script": "x"}), "unknown param"],
+		["a node property", _turner_1404([0.0, -200.0], {"spin_sign": 9.0}), "unknown param"]]
+	for case: Array in cases:
+		var res: Dictionary = accepts.call(case[1])
+		if bool(res["ok"]) != (case[2] == "") or (case[2] != "" and not String(res["reason"]).contains(case[2])):
+			failures.append("%s: accepted %s (%s)" % [case[0], res["ok"], res["reason"]])
+	var whole: Dictionary = _shape_def_1401([
+		_mover_1404([-200.0, -100.0], {"points": [[200.0, 0.0], [200.0, -150.0]], "speed": 100.0, "motion": "loop", "start": 50.0}),
+		{"type": "RotatingPlatform", "pos": [400.0, -200.0], "size": [256.0, 24.0], "rotation": 30.0,
+			"params": {"mode": "tilt", "spin_speed": 60.0, "turn": "anticlockwise", "max_tilt": 10.0}}], "Movers")
+	var first: Dictionary = StageDef1049.validate(whole)
+	if not bool(first["ok"]):
+		failures.append("the mover stage was refused: %s" % first["reason"])
+	else:
+		var json: String = JSON.stringify(StageDef1049.to_json_data(first["def"]))
+		var again: Dictionary = StageDef1049.validate_text(json)
+		if not bool(again["ok"]) or JSON.stringify(JSON.parse_string(JSON.stringify(StageDef1049.to_json_data(again["def"])))) != JSON.stringify(JSON.parse_string(json)):
+			failures.append("the mover stage did not round trip: %s" % again["reason"])
+	var older: Dictionary = _stage_with_part_1398("Old", {"type": "Platform", "pos": [0.0, -200.0], "size": [120.0, 24.0]})
+	older["schema"] = 1
+	if not bool(StageDef1049.validate(older)["ok"]):
+		failures.append("a schema 1 file was refused: %s" % StageDef1049.validate(older)["reason"])
+	older["parts"][1] = _mover_1404([0.0, -200.0])
+	if bool(StageDef1049.validate(older)["ok"]):
+		failures.append("a schema 1 file took a moving platform")
+	_scenario_completed = true
+	return failures
+
+## A custom platform follows its path at its speed, out and back or round a
+## loop, from the chosen start. Expected places are worked by hand: legs of 200
+## across and 150 up, closed by a 250 px leg.
+func _scenario_custom_moving_platform_follows_path_1404() -> Array[String]:
+	var failures: Array[String] = []
+	var path: Array = [[200.0, 0.0], [200.0, -150.0]]
+	# [motion, start %, [[seconds, offset from pos], ...]]
+	var cases: Array = [
+		["back_and_forth", 0.0, [[0.0, Vector2(0, 0)], [1.0, Vector2(100, 0)], [2.5, Vector2(200, -50)],
+			[4.0, Vector2(200, -100)], [6.0, Vector2(100, 0)], [8.0, Vector2(100, 0)]]],
+		["loop", 0.0, [[0.0, Vector2(0, 0)], [1.0, Vector2(100, 0)], [2.5, Vector2(200, -50)],
+			[4.75, Vector2(100, -75)], [7.0, Vector2(100, 0)]]],
+		["back_and_forth", 50.0, [[0.0, Vector2(175, 0)], [1.0, Vector2(200, -75)]]],
+		["loop", 50.0, [[0.0, Vector2(200, -100)], [1.0, Vector2(160, -120)]]],
+		["back_and_forth", 100.0, [[0.0, Vector2(200, -150)], [1.0, Vector2(200, -50)]]]]
+	var pos := Vector2(-300, -200)
+	for case: Array in cases:
+		var built: Dictionary = StageBuilder1049.build(_shape_def_1401([
+			_mover_1404([pos.x, pos.y], {"points": path, "speed": 100.0, "motion": case[0], "start": case[1]})]))
+		if not bool(built["ok"]):
+			return ["the fixture did not build: %s" % built["reason"]]
+		var stage: Node2D = built["stage"]
+		get_root().add_child(stage)
+		var platform: Node2D = stage.get_node("Part1")
+		var ticks: int = 0
+		for sample: Array in case[2]:
+			var until: int = roundi(float(sample[0]) * 60.0)
+			if until > ticks:
+				await _await_ticks(until - ticks)
+				ticks = until
+			var want: Vector2 = pos + sample[1]
+			if platform.global_position.distance_to(want) > 4.0:
+				failures.append("%s from %d%% at %s s: at %s, wanted %s" % [case[0], case[1], sample[0], platform.global_position, want])
+		await _teardown(stage, false)
+	# A built-in platform is untouched by any of this.
+	var plain: Node2D = MovingPlatformScene.instantiate() as Node2D
+	plain.position = Vector2(50, 60)
+	var holder := Node2D.new()
+	get_root().add_child(holder)
+	holder.add_child(plain)
+	await _await_ticks(61)
+	if plain.global_position.distance_to(Vector2(250, 60)) > 6.0 or plain.call("bot_travel") != Vector2(400, 0):
+		failures.append("the default platform is at %s after 1 s (travel %s)" % [plain.global_position, plain.call("bot_travel")])
+	await _teardown(holder)
+	return failures
+
+## A fighter standing on a custom stage's moving platform goes where it goes,
+## along the flat leg and up the next.
+func _scenario_custom_moving_platform_carries_fighter_1404() -> Array[String]:
+	var failures: Array[String] = []
+	var built: Dictionary = StageBuilder1049.build(_shape_def_1401([
+		_mover_1404([-300.0, 60.0], {"points": [[300.0, 0.0], [300.0, -200.0]], "speed": 100.0}, [240.0, 24.0])]))
+	if not bool(built["ok"]):
+		return ["the fixture did not build: %s" % built["reason"]]
+	var stage: Node2D = built["stage"]
+	get_root().add_child(stage)
+	var platform: Node2D = stage.get_node("Part1")
+	var player: RigidBody2D = _spawn_player(stage, Vector2(-300, 20))
+	player.set_input_vector(Vector2.DOWN * 0.05)
+	await _await_ticks(60)
+	var from: Vector2 = platform.global_position
+	var rel: Vector2 = player.global_position - from
+	var off: float = 0.0
+	for tick in 240:
+		await physics_frame
+		off = maxf(off, ((player.global_position - platform.global_position) - rel).length())
+	var moved: Vector2 = platform.global_position - from
+	print("      platform moved %s, the fighter strayed %.1f px from its place on it" % [moved, off])
+	if moved.x < 180.0 or moved.y > -180.0:
+		failures.append("the platform did not travel both legs: %s" % moved)
+	if off > 30.0 or rel.y > -20.0 or rel.y < -70.0:
+		failures.append("the fighter was not carried: %.1f px astray, stood at %s" % [off, rel])
+	await _teardown(stage)
+	return failures
+
+## A custom turning platform spins at its speed and way, or tips under a
+## fighter no further than its limit.
+func _scenario_custom_rotating_platform_spins_and_tilts_1404() -> Array[String]:
+	var failures: Array[String] = []
+	var spun: Array = [["clockwise", 90.0], ["anticlockwise", -30.0]]
+	for case: Array in spun:
+		var part: Dictionary = _turner_1404([0.0, -200.0], {"spin_speed": 60.0, "turn": case[0]})
+		part["rotation"] = 30.0
+		var built: Dictionary = StageBuilder1049.build(_shape_def_1401([part]))
+		if not bool(built["ok"]):
+			return ["the fixture did not build: %s" % built["reason"]]
+		var stage: Node2D = built["stage"]
+		get_root().add_child(stage)
+		var slab: Node2D = stage.get_node("Part1")
+		if absf(slab.rotation_degrees - 30.0) > 0.01 or slab.get("size") != Vector2(256, 24):
+			failures.append("built at %s, size %s" % [slab.rotation_degrees, slab.get("size")])
+		await _await_ticks(60)
+		if absf(slab.rotation_degrees - case[1]) > 2.0:
+			failures.append("%s at 60 deg/s for 1 s: %s, wanted %s" % [case[0], slab.rotation_degrees, case[1]])
+		await _teardown(stage, false)
+	var tipped: Dictionary = StageBuilder1049.build(_shape_def_1401([_turner_1404([0.0, -100.0], {"mode": "tilt", "max_tilt": 10.0})]))
+	if not bool(tipped["ok"]):
+		return ["the fixture did not build: %s" % tipped["reason"]]
+	var see_saw: Node2D = tipped["stage"]
+	get_root().add_child(see_saw)
+	var beam: Node2D = see_saw.get_node("Part1")
+	await _await_ticks(60)
+	if absf(beam.rotation_degrees) > 0.5:
+		failures.append("an unloaded see-saw turned to %s" % beam.rotation_degrees)
+	var player: RigidBody2D = _spawn_player(see_saw, Vector2(100, -140))
+	player.set_input_vector(Vector2.DOWN * 0.05)
+	var most: float = 0.0
+	for tick in 120:
+		await physics_frame
+		most = maxf(most, beam.rotation_degrees)
+		if absf(beam.rotation_degrees) > 10.1:
+			failures.append("tipped past its 10 degrees: %s" % beam.rotation_degrees)
+			break
+	print("      the see-saw tipped %.1f degrees at most" % most)
+	if most < 3.0:
+		failures.append("the see-saw barely tipped under a fighter: %s" % most)
+	await _teardown(see_saw)
+	return failures
+
+## Every mover of `editor`'s stage is drawn where, as big and as turned as the
+## round builds it.
+func _check_drawn_movers_1404(editor: Node, what: String, failures: Array[String]) -> void:
+	var built: Dictionary = StageBuilder1049.build(editor.working_def())
+	if not bool(built["ok"]):
+		failures.append("%s: not buildable: %s" % [what, built["reason"]])
+		return
+	var stage: Node2D = built["stage"]
+	var parts: Array = editor.working_def()["parts"]
+	for i in parts.size():
+		if StageDef1049.mover_kind(parts[i]["type"]) == "":
+			continue
+		var node: Node2D = stage.get_node("Part%d" % i)
+		var drawn: Dictionary = editor.drawn_part(i)
+		if (drawn["pos"] as Vector2).distance_to(node.position) > 0.1 or drawn["size"] != node.get("size") \
+				or absf(angle_difference(float(drawn["angle"]), node.rotation)) > 0.001:
+			failures.append("%s: drawn at %s %s turned %s, built at %s %s turned %s" % [what, drawn["pos"], drawn["size"],
+				drawn["angle"], node.position, node.get("size"), node.rotation])
+	stage.free()
+
+## Both movers from the palette: placed, picked, moved, resized, set up in the
+## settings card, one undo step each, held in bounds, saved and test-played.
+func _scenario_stage_editor_movers_1404() -> Array[String]:
+	var failures: Array[String] = []
+	var editor: Node = await _shape_editor_1401()
+	_stages_dir_1047()
+	editor.set_stage_name("Movers")
+	if not editor.palette_tabs().has("Movers") or editor.palette_items("Movers") != ["MovingPlatform", "RotatingPlatform"]:
+		failures.append("the Movers tab holds %s" % [editor.palette_items("Movers")])
+	var depth: int = editor.undo_depth()
+	editor.pick_part("MovingPlatform")
+	_editor_click_1398(editor, Vector2(0, -204))
+	editor.set_tool("select")
+	var i: int = int(editor.selection().get("index", -1))
+	var part := func() -> Dictionary: return editor.working_def()["parts"][i]
+	var wanted: Dictionary = {"points": [[256.0, 0.0]], "speed": 150.0, "motion": "back_and_forth", "start": 0.0}
+	if editor.undo_depth() != depth + 1 or part.call()["params"] != wanted or part.call()["size"] != [192.0, 24.0]:
+		failures.append("a new moving platform is %s in %d steps" % [part.call(), editor.undo_depth() - depth])
+	_check_drawn_movers_1404(editor, "placed", failures)
+	depth = editor.undo_depth()
+	_drag_1401(editor, Vector2(0, -204), Vector2(-400, -204))
+	if part.call()["pos"] != [-400.0, -204.0] or editor.undo_depth() != depth + 1:
+		failures.append("moved to %s in %d steps" % [part.call()["pos"], editor.undo_depth() - depth])
+	depth = editor.undo_depth()
+	_drag_1401(editor, editor.handle_point(3), Vector2(-240, -204))
+	if part.call()["size"] != [256.0, 24.0] or editor.undo_depth() != depth + 1:
+		failures.append("resized to %s" % [part.call()["size"]])
+	await process_frame
+	for name: String in ["Param_speed", "Param_start"]:
+		if not editor.find_child(name, true, false) is HSlider:
+			failures.append("no slider %s" % name)
+	var motion: OptionButton = editor.find_child("Param_motion", true, false) as OptionButton
+	if motion == null or motion.item_count != 2 or motion.get_item_text(0).begins_with("STAGE_"):
+		failures.append("no translated motion picker")
+	else:
+		motion.item_selected.emit(1)
+		if part.call()["params"]["motion"] != "loop":
+			failures.append("the motion picker set %s" % part.call()["params"]["motion"])
+	depth = editor.undo_depth()
+	(editor.find_child("Param_start", true, false) as HSlider).value = 25.0
+	(editor.find_child("Param_start", true, false) as HSlider).value = 50.0
+	(editor.find_child("Param_start", true, false) as HSlider).drag_ended.emit(true)
+	if editor.undo_depth() != depth + 1:
+		failures.append("one slider drag was %d steps" % (editor.undo_depth() - depth))
+	# A lap of 512 px, half way: at the far point, where it is now drawn and picked.
+	_check_drawn_movers_1404(editor, "started half way", failures)
+	if (editor.drawn_part(i)["pos"] as Vector2) != Vector2(-112, -204):
+		failures.append("started half way, drawn at %s" % editor.drawn_part(i)["pos"])
+	editor.select_at(Vector2(500, -204))
+	if editor.item_at(Vector2(-112, -204)) != {"kind": "part", "index": i}:
+		failures.append("not picked where it is drawn: %s" % editor.item_at(Vector2(-112, -204)))
+	_drag_1401(editor, Vector2(-112, -204), Vector2(-112, -404))
+	if part.call()["pos"] != [-368.0, -404.0]:
+		failures.append("dragged by where it is drawn, pos %s" % [part.call()["pos"]])
+	# A points edit is one step through the editor's own seam.
+	depth = editor.undo_depth()
+	if not editor.set_param("points", [[0.0, -160.0], [240.0, -160.0]]) or editor.undo_depth() != depth + 1:
+		failures.append("the path was not set in one step")
+	_check_drawn_movers_1404(editor, "a new path", failures)
+	var before: Dictionary = editor.working_def()
+	depth = editor.undo_depth()
+	if editor.set_param("points", [[3900.0, 0.0], [-3900.0, 0.0]]) or editor.working_def() != before \
+			or editor.undo_depth() != depth or editor.message_text() == "":
+		failures.append("a path out of bounds was taken: %s" % [part.call()["params"]])
+	# Dragged far right, it stops where the whole path still fits.
+	var from: Vector2 = editor.drawn_part(i)["pos"]
+	_drag_1401(editor, from, from + Vector2(9000, 0))
+	var reach: Rect2 = StageDef1049.mover_reach(part.call())
+	if absf(reach.end.x - StageDef1049.BOUNDS_X) > 0.1 or not bool(StageDef1049.validate(editor.working_def())["ok"]):
+		failures.append("dragged far right, it reaches %s" % reach)
+	editor.undo()
+	if editor.working_def() != before:
+		failures.append("undo did not bring it back")
+	# The turning one.
+	editor.pick_part("RotatingPlatform")
+	_editor_click_1398(editor, Vector2(400, -200))
+	editor.set_tool("select")
+	var j: int = int(editor.selection().get("index", -1))
+	var turner := func() -> Dictionary: return editor.working_def()["parts"][j]
+	wanted = {"mode": "spin", "spin_speed": 30.0, "turn": "clockwise", "max_tilt": 25.0}
+	if turner.call()["params"] != wanted or turner.call()["size"] != [256.0, 24.0]:
+		failures.append("a new rotating platform is %s" % turner.call())
+	editor.set_angle(30.0)
+	await process_frame
+	var tilt: HSlider = editor.find_child("Param_max_tilt", true, false) as HSlider
+	var spin: HSlider = editor.find_child("Param_spin_speed", true, false) as HSlider
+	var way: OptionButton = editor.find_child("Param_turn", true, false) as OptionButton
+	if tilt == null or spin == null or way == null or tilt.editable or not spin.editable or way.disabled:
+		failures.append("the spin settings are wrong")
+	else:
+		way.item_selected.emit(1)
+		spin.value = 60.0
+		(editor.find_child("Param_mode", true, false) as OptionButton).item_selected.emit(1)
+		if not tilt.editable or spin.editable or not way.disabled:
+			failures.append("the tilt settings are wrong")
+		tilt.value = 10.0
+		wanted = {"mode": "tilt", "spin_speed": 60.0, "turn": "anticlockwise", "max_tilt": 10.0}
+		if turner.call()["params"] != wanted:
+			failures.append("set up as %s" % turner.call()["params"])
+	_check_drawn_movers_1404(editor, "the turner", failures)
+	_drag_1401(editor, Vector2(400, -200), Vector2(400, -9000))
+	if not bool(StageDef1049.validate(editor.working_def())["ok"]):
+		failures.append("dragged far up: %s" % StageDef1049.validate(editor.working_def())["reason"])
+	editor.undo()
+	if StagePreviews1047.draw_preview(editor.working_def()) == null:
+		failures.append("no preview")
+	var def: Dictionary = editor.working_def()
+	var saved: Dictionary = editor.save_stage()
+	if not bool(saved["ok"]):
+		failures.append("not saved: %s" % saved["reason"])
+	else:
+		editor.new_stage()
+		editor.open_key(saved["key"])
+		if editor.working_def() != def:
+			failures.append("reopened as %s, saved %s" % [editor.working_def(), def])
+	var went: Array = []
+	StageTestPlayEd1047.change_scene = func(path: String) -> void: went.append(path)
+	var problem: String = editor.test_play()
+	if problem != "" or went.is_empty():
+		failures.append("test play: '%s' %s" % [problem, went])
+	editor.frame_stage()
+	await process_frame
+	_stage_editor_reset_1047()
+	editor.queue_free()
+	CustomStages1047.dir_override = ""
+	_scenario_completed = true
+	return failures
+
+## A joiner builds the host's movers from its definition and draws them where
+## the host's are, refuses a hostile one, and an older joiner is turned away.
+func _scenario_moving_platform_custom_stage_online_1404() -> Array[String]:
+	var failures: Array[String] = []
+	var rig: Dictionary = {"nodes": [], "relay": null}
+	var custom_id: int = RemoteClientScript241.stage_paths().size()
+	var def: Dictionary = _shape_def_1401([
+		_mover_1404([-300.0, -200.0], {"points": [[200.0, 0.0], [200.0, -150.0]], "motion": "loop", "start": 50.0}),
+		_turner_1404([400.0, -200.0], {"spin_speed": 90.0, "turn": "anticlockwise"})], "Online movers")
+	var client: Node = await _rc_client_241(rig, "ws://127.0.0.1:1")
+	client._on_host_text(JSON.stringify({"t": "stage_def", "id": custom_id, "def": def}))
+	_pf_feed_976(client, _rc_world_241(custom_id, 1))
+	await process_frame
+	var holder := SubViewport.new()
+	holder.world_2d = World2D.new()
+	get_root().add_child(holder)
+	var host_stage: Node2D = StageBuilder1049.build(def)["stage"]
+	host_stage.set("stage_index", custom_id)
+	holder.add_child(host_stage)
+	await _await_ticks(150)
+	var states: Array = []
+	var pairs: Array = []
+	for path: String in ["Part1", "Part2"]:
+		var node: Node2D = host_stage.get_node_or_null(path) as Node2D
+		var copy: Node2D = client.part_node(NetSyncScript976.part_id(host_stage, node)) as Node2D
+		if copy == null:
+			failures.append("the client has no part under the host's id for %s" % path)
+			continue
+		pairs.append([path, node, copy])
+		states.append({"part_id": NetSyncScript976.part_id(host_stage, node), "state": NetSyncScript976.part_state(node)})
+	var world: Dictionary = _rc_world_241(custom_id, 1)
+	world["parts"] = states
+	_pf_feed_976(client, world)
+	await _await_ticks(2)
+	for pair: Array in pairs:
+		var node: Node2D = pair[1]
+		var copy: Node2D = pair[2]
+		# The host's has moved on two ticks since it was read.
+		if copy.position.distance_to(node.position) > 6.0 or absf(angle_difference(copy.rotation, node.rotation)) > 0.06 \
+				or copy.get("size") != node.get("size"):
+			failures.append("%s: the client's at %s turned %s, host %s %s" % [pair[0], copy.position, copy.rotation, node.position, node.rotation])
+	var bad: Array = [_mover_1404([3900.0, 0.0]), _mover_1404([0.0, 0.0], {"speed": 5000.0})]
+	for i in bad.size():
+		client._on_host_text(JSON.stringify({"t": "stage_def", "id": custom_id + 1 + i, "def": _shape_def_1401([bad[i]], "Bad")}))
+		if client._custom_stages.has(custom_id + 1 + i):
+			failures.append("the client kept hostile definition %d" % i)
+	if ControllerServerScript.PROTOCOL_VERSION < 9:
+		failures.append("protocol %d: a joiner from before movers would be let in" % ControllerServerScript.PROTOCOL_VERSION)
+	holder.queue_free()
+	await _rc_close_241(rig)
+	_scenario_completed = true
+	return failures
+
+## Bots judge a custom platform by its path, and play on a stage with both
+## movers without trouble.
+func _scenario_bot_custom_movers_1404() -> Array[String]:
+	var failures: Array[String] = []
+	var built: Dictionary = StageBuilder1049.build(_shape_def_1401([
+		_mover_1404([-300.0, 80.0], {"points": [[0.0, -40.0]], "speed": 60.0}),
+		_mover_1404([-300.0, -200.0], {"points": [[0.0, -40.0], [500.0, -40.0]]}),
+		_turner_1404([300.0, 40.0])], "Bot movers"))
+	if not bool(built["ok"]):
+		return ["the fixture did not build: %s" % built["reason"]]
+	var stage: Node2D = built["stage"]
+	get_root().add_child(stage)
+	var short_hop: Vector2 = stage.get_node("Part1").call("bot_travel")
+	var ferry: Vector2 = stage.get_node("Part2").call("bot_travel")
+	if short_hop != Vector2(0, 40) or ferry != Vector2(500, 40):
+		failures.append("bots are told the platforms go %s and %s" % [short_hop, ferry])
+	var player: RigidBody2D = _spawn_player(stage, Vector2(-450, 150))
+	var rival: RigidBody2D = _spawn_player(stage, Vector2(450, 150))
+	await _await_ticks(30)
+	var bot: Node = BotScript.new()
+	bot.rng.seed = BOT_SEED
+	bot.player = player
+	bot.output = player.set_input_vector
+	stage.add_child(bot)
+	var start: Vector2 = player.global_position
+	var far: float = 0.0
+	for tick in 600:
+		await physics_frame
+		far = maxf(far, player.global_position.distance_to(start))
+	if far < 200.0 or not is_instance_valid(rival):
+		failures.append("the bot went only %.0f px in 10 s" % far)
+	await _teardown(stage)
+	return failures
+
+## The editor with a moving platform placed at `at` and selected, and its index.
+func _path_editor_1404(at: Vector2) -> Array:
+	var editor: Node = await _shape_editor_1401()
+	_stages_dir_1047()
+	editor.set_stage_name("Paths")
+	editor.pick_part("MovingPlatform")
+	_editor_click_1398(editor, at)
+	editor.set_tool("select")
+	await process_frame
+	return [editor, int(editor.selection().get("index", -1))]
+
+func _draw_button_1404(editor: Node) -> Button:
+	return editor.find_child("Param_points", true, false) as Button
+
+## Fails unless part `i`'s path is `want` and `steps` undo steps were made since
+## `depth`.
+func _check_path_1404(editor: Node, i: int, want: Array, depth: int, steps: int, what: String, failures: Array[String]) -> void:
+	var points: Array = editor.working_def()["parts"][i]["params"]["points"]
+	if points != want or editor.undo_depth() != depth + steps:
+		failures.append("%s: path %s in %d steps, wanted %s in %d" % [what, points, editor.undo_depth() - depth, want, steps])
+
+## A path clicked onto the stage, and its points dragged, added and deleted,
+## each one undo step; never fewer than one point, never more than eight, and
+## never out of bounds.
+func _scenario_stage_editor_path_draw_edit_1404() -> Array[String]:
+	var failures: Array[String] = []
+	var rig: Array = await _path_editor_1404(Vector2(-300, -200))
+	var editor: Node = rig[0]
+	var i: int = rig[1]
+	# Where the platform was placed: path points are offsets from here, on the grid.
+	var at: Vector2 = _at_1401(_part_1401(editor, i))
+	var button: Button = _draw_button_1404(editor)
+	if button == null or button.text.begins_with("STAGE_"):
+		return ["no translated Draw path button on the card"]
+	var depth: int = editor.undo_depth()
+	button.pressed.emit()
+	if not editor.is_drawing_path() or editor.undo_depth() != depth:
+		failures.append("the button did not start drawing")
+	# The first click starts a new path, the next ones go on from it.
+	_editor_click_1398(editor, at + Vector2(199, 2)) # snapped
+	_check_path_1404(editor, i, [[200.0, 0.0]], depth, 1, "first click", failures)
+	_editor_click_1398(editor, at + Vector2(200, -200))
+	_check_path_1404(editor, i, [[200.0, 0.0], [200.0, -200.0]], depth, 2, "second click", failures)
+	await _tap_key(KEY_ENTER)
+	if editor.is_drawing_path() or editor.path_point(1) != at + Vector2(200, -200):
+		failures.append("Enter did not finish, or point 1 is drawn at %s" % editor.path_point(1))
+	depth = editor.undo_depth()
+	_drag_1401(editor, at + Vector2(200, -200), at + Vector2(400, -200))
+	_check_path_1404(editor, i, [[200.0, 0.0], [400.0, -200.0]], depth, 1, "dragged", failures)
+	depth = editor.undo_depth()
+	if editor.path_midpoint(1) != at + Vector2(300, -100):
+		failures.append("the dot of the second leg is at %s" % editor.path_midpoint(1))
+	_editor_click_1398(editor, at + Vector2(300, -100))
+	_check_path_1404(editor, i, [[200.0, 0.0], [300.0, -100.0], [400.0, -200.0]], depth, 1, "added", failures)
+	depth = editor.undo_depth()
+	_drag_1401(editor, editor.path_midpoint(0), at + Vector2(96, -80))
+	_check_path_1404(editor, i, [[96.0, -80.0], [200.0, 0.0], [300.0, -100.0], [400.0, -200.0]], depth, 1, "added by a drag", failures)
+	depth = editor.undo_depth()
+	editor.world_press(at + Vector2(96, -80), MOUSE_BUTTON_RIGHT)
+	_check_path_1404(editor, i, [[200.0, 0.0], [300.0, -100.0], [400.0, -200.0]], depth, 1, "right-click", failures)
+	depth = editor.undo_depth()
+	editor.world_drag(at + Vector2(300, -100))
+	await _tap_key(KEY_DELETE)
+	_check_path_1404(editor, i, [[200.0, 0.0], [400.0, -200.0]], depth, 1, "Delete key over a point", failures)
+	# A loop's closing leg has a dot too, which appends.
+	editor.set_param("motion", "loop")
+	depth = editor.undo_depth()
+	_editor_click_1398(editor, editor.path_midpoint(2))
+	_check_path_1404(editor, i, [[200.0, 0.0], [400.0, -200.0], [200.0, -100.0]], depth, 1, "closing leg", failures)
+	editor.delete_path_point(2)
+	editor.delete_path_point(1)
+	depth = editor.undo_depth()
+	editor.world_press(at + Vector2(200, 0), MOUSE_BUTTON_RIGHT)
+	_check_path_1404(editor, i, [[200.0, 0.0]], depth, 0, "the last point", failures)
+	if editor.working_def()["parts"].size() != 3 or editor.message_text() == "":
+		failures.append("deleting the last point: %d parts, '%s'" % [editor.working_def()["parts"].size(), editor.message_text()])
+	editor.undo()
+	_check_path_1404(editor, i, [[200.0, 0.0], [400.0, -200.0]], depth, -1, "undo", failures)
+	editor.redo()
+	_check_path_1404(editor, i, [[200.0, 0.0]], depth, 0, "redo", failures)
+	# While drawing: right-click takes the last point back; an undo to where
+	# drawing began starts the path afresh; clicking the last point finishes.
+	_draw_button_1404(editor).pressed.emit()
+	depth = editor.undo_depth()
+	_editor_click_1398(editor, at + Vector2(0, -200))
+	editor.undo()
+	_editor_click_1398(editor, at + Vector2(104, -200))
+	_check_path_1404(editor, i, [[104.0, -200.0]], depth, 1, "afresh after undo", failures)
+	_editor_click_1398(editor, at + Vector2(304, -200))
+	editor.world_press(Vector2(500, 0), MOUSE_BUTTON_RIGHT)
+	_check_path_1404(editor, i, [[104.0, -200.0]], depth, 3, "right-click while drawing", failures)
+	_editor_click_1398(editor, at + Vector2(104, -200))
+	if editor.is_drawing_path():
+		failures.append("clicking the last point did not finish")
+	# Eight points, then drawing is over and a click adds nothing.
+	_draw_button_1404(editor).pressed.emit()
+	for k in 8:
+		_editor_click_1398(editor, at + Vector2(96 + 64 * k, -280 - 64 * (k % 2)))
+	if editor.is_drawing_path() or editor.working_def()["parts"][i]["params"]["points"].size() != 8:
+		failures.append("eight points: %s, drawing %s" % [editor.working_def()["parts"][i]["params"]["points"].size(), editor.is_drawing_path()])
+	depth = editor.undo_depth()
+	_editor_click_1398(editor, editor.path_midpoint(0))
+	if editor.working_def()["parts"][i]["params"]["points"].size() != 8 or editor.undo_depth() != depth or editor.message_text() == "":
+		failures.append("a ninth point was taken")
+	# Points stay where the platform's box fits the stage, and a path may run
+	# right across it.
+	editor.select_at(Vector2(2000, 2000))
+	editor.select_at(at)
+	_draw_button_1404(editor).pressed.emit()
+	_editor_click_1398(editor, Vector2(-9000, at.y))
+	_editor_click_1398(editor, Vector2(9000, at.y))
+	await _tap_key(KEY_ESCAPE)
+	if editor.path_point(0) != Vector2(-3904, at.y) or editor.path_point(1) != Vector2(3904, at.y) or editor.is_drawing_path():
+		failures.append("out of bounds clicks drew %s, %s" % [editor.path_point(0), editor.path_point(1)])
+	_drag_1401(editor, editor.path_point(1), Vector2(3904, -9000))
+	if editor.path_point(1) != Vector2(3904, -2988) or not bool(StageDef1049.validate(editor.working_def())["ok"]):
+		failures.append("dragged far up: %s, %s" % [editor.path_point(1), StageDef1049.validate(editor.working_def())["reason"]])
+	_check_drawn_movers_1404(editor, "drawn", failures)
+	_stage_editor_reset_1047()
+	editor.queue_free()
+	CustomStages1047.dir_override = ""
+	_scenario_completed = true
+	return failures
+
+## The Done-when proof: a path clicked in the editor is the one the round's
+## platform takes, point by point, and it carries a fighter along.
+func _scenario_drawn_path_carries_fighter_1404() -> Array[String]:
+	var failures: Array[String] = []
+	var rig: Array = await _path_editor_1404(Vector2(-296, 64))
+	var editor: Node = rig[0]
+	var at: Vector2 = _at_1401(_part_1401(editor, rig[1]))
+	_draw_button_1404(editor).pressed.emit()
+	var drawn: Array = [at + Vector2(296, 0), at + Vector2(296, -200)]
+	for point: Vector2 in drawn:
+		_editor_click_1398(editor, point)
+	await _tap_key(KEY_ENTER)
+	var saved: Dictionary = editor.save_stage()
+	if not bool(saved["ok"]):
+		return ["not saved: %s" % saved["reason"]]
+	var loaded: Dictionary = CustomStages1047.load_stage(saved["key"])
+	_stage_editor_reset_1047()
+	editor.queue_free()
+	CustomStages1047.dir_override = ""
+	var built: Dictionary = StageBuilder1049.build(loaded["def"])
+	if not bool(built["ok"]):
+		return ["the drawn stage did not build: %s" % built["reason"]]
+	await process_frame
+	var stage: Node2D = built["stage"]
+	get_root().add_child(stage)
+	var platform: Node2D = stage.get_node("Part%d" % rig[1])
+	var player: RigidBody2D = _spawn_player(stage, at + Vector2(0, -40))
+	player.set_input_vector(Vector2.DOWN * 0.05)
+	# At 150 px/s: the first drawn point after 296 px, the second 200 further.
+	var reach_ticks: Array[int] = [roundi(296.0 / 150.0 * 60.0), roundi(496.0 / 150.0 * 60.0)]
+	var rel := Vector2.ZERO
+	var off: float = 0.0
+	for tick in range(1, reach_ticks[1] + 1):
+		await physics_frame
+		if tick == 30:
+			rel = player.global_position - platform.global_position
+		elif tick > 30:
+			off = maxf(off, ((player.global_position - platform.global_position) - rel).length())
+		var k: int = reach_ticks.find(tick)
+		if k >= 0 and platform.global_position.distance_to(drawn[k]) > 4.0:
+			failures.append("drawn point %d is %s, the platform was at %s" % [k, drawn[k], platform.global_position])
+	print("      the platform reached %s; the fighter ended at %s, strayed %.1f px from its place on it" % [platform.global_position, player.global_position, off])
+	if off > 30.0 or rel.y > -20.0 or rel.y < -70.0 or player.global_position.y > -100.0:
+		failures.append("the fighter was not carried: %.1f px astray, stood at %s, ended %s" % [off, rel, player.global_position])
+	await _teardown(stage)
+	return failures
+
+## Preview plays the movers in the editor as the round would, changing nothing
+## and starting no round.
+func _scenario_stage_editor_mover_preview_1404() -> Array[String]:
+	var failures: Array[String] = []
+	var rig: Array = await _path_editor_1404(Vector2(-400, -200))
+	var editor: Node = rig[0]
+	var mover: int = rig[1]
+	editor.set_param("points", [[200.0, 0.0], [200.0, -152.0]])
+	editor.set_param("motion", "loop")
+	editor.set_param("start", 25.0)
+	for at: Vector2 in [Vector2(200, -200), Vector2(600, -200)]:
+		editor.pick_part("RotatingPlatform")
+		_editor_click_1398(editor, at)
+	editor.set_param("mode", "tilt")
+	editor.set_param("max_tilt", 20.0)
+	editor.set_tool("select")
+	editor.select_at(Vector2(200, -200))
+	editor.set_param("spin_speed", 60.0)
+	editor.set_param("turn", "anticlockwise")
+	editor.set_angle(30.0)
+	var button: Button = editor.find_child("Preview", true, false) as Button
+	if button == null or button.text.begins_with("STAGE_"):
+		return ["no translated Preview button"]
+	var went: Array = []
+	StageTestPlayEd1047.change_scene = func(path: String) -> void: went.append(path)
+	var before: Dictionary = editor.working_def()
+	var depth: int = editor.undo_depth()
+	var at_rest: Dictionary = editor.drawn_part(mover)
+	var built: Dictionary = StageBuilder1049.build(before)
+	var stage: Node2D = built["stage"]
+	await physics_frame
+	get_root().add_child(stage)
+	button.pressed.emit()
+	if not editor.is_previewing():
+		failures.append("the button did not start the preview")
+	var ticks: int = 0
+	var most_tilt: float = 0.0
+	for until: int in [20, 75, 200]:
+		while ticks < until:
+			await physics_frame
+			ticks += 1
+			most_tilt = maxf(most_tilt, absf(float(editor.drawn_part(mover + 2)["angle"])))
+		for i: int in [mover, mover + 1]:
+			var node: Node2D = stage.get_node("Part%d" % i)
+			var shown: Dictionary = editor.drawn_part(i)
+			if (shown["pos"] as Vector2).distance_to(node.position) > 4.0 \
+					or absf(angle_difference(float(shown["angle"]), node.rotation)) > 0.03:
+				failures.append("part %d after %d ticks: preview %s turned %s, round %s turned %s" % [i, ticks,
+					shown["pos"], shown["angle"], node.position, node.rotation])
+	if (editor.drawn_part(mover)["pos"] as Vector2) == (at_rest["pos"] as Vector2):
+		failures.append("the moving platform did not move in the preview")
+	if most_tilt < deg_to_rad(18.0) or most_tilt > deg_to_rad(20.01):
+		failures.append("the see-saw was previewed to %.1f degrees of 20" % rad_to_deg(most_tilt))
+	stage.queue_free()
+	# A press on the canvas only ends it.
+	editor.world_press(Vector2(900, -600))
+	editor.world_release(Vector2(900, -600))
+	if editor.is_previewing() or editor.working_def() != before or editor.undo_depth() != depth \
+			or editor.drawn_part(mover) != at_rest or not went.is_empty():
+		failures.append("after the preview: playing %s, %d steps, drawn %s, scenes %s" % [
+			editor.is_previewing(), editor.undo_depth() - depth, editor.drawn_part(mover), went])
+	button.pressed.emit()
+	await _tap_key(KEY_ESCAPE)
+	if editor.is_previewing():
+		failures.append("Esc did not end the preview")
+	_stage_editor_reset_1047()
+	editor.queue_free()
+	CustomStages1047.dir_override = ""
+	_scenario_completed = true
+	return failures
+
+## A platform that passes through solid ground or a player spawn is warned of,
+## and the stage still saves.
+func _scenario_stage_editor_crush_warnings_1404() -> Array[String]:
+	var failures: Array[String] = []
+	var rig: Array = await _path_editor_1404(Vector2(-304, -300))
+	var editor: Node = rig[0]
+	var i: int = rig[1]
+	var ground: String = TranslationServer.translate("STAGE_EDITOR_CRUSH_GROUND")
+	var spawn: String = TranslationServer.translate("STAGE_EDITOR_CRUSH_SPAWN")
+	var label: Label = editor.find_child("Warning", true, false) as Label
+	var expect := func(what: String, index: int, on_ground: bool, on_spawn: bool) -> void:
+		var text: String = editor.crush_warning_text()
+		if text.contains(ground) != on_ground or text.contains(spawn) != on_spawn \
+				or (editor.crush_warning(index) != "") != (on_ground or on_spawn) or label.visible != (on_ground or on_spawn):
+			failures.append("%s: warned '%s' (part %d: '%s')" % [what, text, index, editor.crush_warning(index)])
+	if ground.begins_with("STAGE_") or spawn.begins_with("STAGE_"):
+		failures.append("the warnings are not translated")
+	expect.call("clear of everything", i, false, false)
+	# Down through the floor, between the spawns at x -375 and -225.
+	editor.set_param("points", [[0.0, 600.0]])
+	expect.call("through the floor past spawns", i, true, true)
+	editor.undo()
+	expect.call("undone", i, false, false)
+	# A second floor, out of every spawn's way: its top edge at -288.
+	editor.pick_part("Platform")
+	_editor_click_1398(editor, Vector2(400, -276))
+	editor.set_tool("select")
+	editor.select_at(Vector2(-304, -300))
+	editor.set_param("points", [[704.0, 0.0]])
+	expect.call("sliding along the top of a platform", i, false, false)
+	editor.set_param("points", [[704.0, 24.0]])
+	expect.call("through a platform", i, true, false)
+	editor.set_param("points", [[256.0, 0.0]])
+	editor.add_spawn(Vector2(-176, -328))
+	expect.call("past a spawn", i, false, true)
+	editor.undo()
+	# A spinning platform sweeps its whole circle; a see-saw only its tilt.
+	editor.pick_part("RotatingPlatform")
+	_editor_click_1398(editor, Vector2(400, -372))
+	editor.set_tool("select")
+	var j: int = int(editor.selection().get("index", -1))
+	expect.call("spinning over a platform", j, true, false)
+	editor.set_param("mode", "tilt")
+	editor.set_param("max_tilt", 5.0)
+	expect.call("tilting clear of it", j, false, false)
+	editor.set_param("max_tilt", 45.0)
+	expect.call("tilting into it", j, true, false)
+	var saved: Dictionary = editor.save_stage()
+	if not bool(saved["ok"]):
+		failures.append("a warned stage did not save: %s" % saved["reason"])
+	_stage_editor_reset_1047()
+	editor.queue_free()
+	CustomStages1047.dir_override = ""
 	_scenario_completed = true
 	return failures

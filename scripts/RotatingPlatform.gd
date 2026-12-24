@@ -54,6 +54,9 @@ enum Mode { SPIN, SEESAW }
 ## SPIN only: turn rate in degrees per second. Positive is clockwise on
 ## screen (Godot's y points down).
 @export var spin_deg_per_sec: float = 30.0
+## SPIN only: 1 turns as `spin_deg_per_sec` says, -1 the other way (a custom
+## stage's "direction" setting, #1404).
+@export var spin_sign: float = 1.0
 ## SEESAW only: the furthest the slab tips either way from its authored angle.
 @export var max_tilt_deg: float = 25.0
 ## SEESAW only: roughly how long, in seconds, the slab takes to settle on the
@@ -173,7 +176,7 @@ func load_moment() -> float:
 func _physics_process(delta: float) -> void:
 	match mode:
 		Mode.SPIN:
-			rotation += deg_to_rad(spin_deg_per_sec) * delta
+			rotation += deg_to_rad(spin_deg_per_sec * spin_sign) * delta
 		Mode.SEESAW:
 			_step_seesaw(delta)
 

@@ -2373,7 +2373,7 @@ func _ground_kind(collider: Object, past_danger: bool = false) -> int:
 	# step a moment later, and a lift a long way up or down is soon far from
 	# where it was stepped on; a piston's short stroke is ground enough.
 	if script == MovingPlatformScript:
-		var travel: Vector2 = collider.get("travel")
+		var travel: Vector2 = collider.call("bot_travel")
 		if absf(travel.x) > SIDEWAYS_TRAVEL or absf(travel.y) > LIFT_TRAVEL:
 			return FOOT_RIDE
 	return FOOT_SOLID

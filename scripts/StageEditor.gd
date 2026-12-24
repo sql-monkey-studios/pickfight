@@ -129,6 +129,12 @@ const GUST_ARROW_PX: float = 90.0
 const WIND_ARROW_GAP: float = 160.0
 const WIND_ARROW_PX: float = 28.0
 const WindZoneScript := preload("res://scripts/WindZone.gd")
+const RotatingPlatformScript := preload("res://scripts/RotatingPlatform.gd")
+const MovingPlatformScript := preload("res://scripts/MovingPlatform.gd")
+## A fighter's body radius: how near a spawn a mover may pass unwarned (#1404).
+const SPAWN_BODY_PX: float = 24.0
+## One see-saw rock in the preview, s: in a round it tips only under weight.
+const TILT_PREVIEW_SEC: float = 3.0
 ## What a turn snaps to, and what Q and E add (degrees).
 const TURN_STEP: float = 15.0
 ## The direction chevron: its gap above the part's top face, height and half width.
@@ -180,6 +186,16 @@ var _draft := PackedVector2Array()
 var _stroke := PackedVector2Array()
 ## The last shape refusal shown, cleared by the next accepted edit.
 var _refusal: String = ""
+## The part whose path is being clicked out (#1404), -1 none; whether the next
+## click starts it afresh, and the stage as drawing began.
+var _path_for: int = -1
+var _path_fresh: bool = false
+var _path_base: Dictionary = {}
+var _preview: bool = false
+var _preview_sec: float = 0.0
+var _preview_button: Button
+## Per part, why a mover is warned of: "ground", "spawn", both or "".
+var _crush: Array[String] = []
 var _panning: bool = false
 var _hover: Vector2 = Vector2.ZERO
 var _hover_valid: bool = false
@@ -236,6 +252,10 @@ func _process(delta: float) -> void:
 	_keyboard_pan(delta)
 	_apply_view()
 
+func _physics_process(delta: float) -> void:
+	if _preview: # in step with the physics, as a round's movers are
+		_preview_sec += delta
+
 # --- The definition -------------------------------------------------------------
 
 ## A new stage that validates at once: one 1200x24 platform at (0, 200), the
@@ -271,7 +291,7 @@ func new_stage() -> void:
 ## to save"; then the part, spawn and weapon spawn counts, and any warning.
 func status_text() -> String:
 	var lines := PackedStringArray([_status_line(), _counts_line()])
-	var warning: String = weapon_warning_text()
+	var warning: String = _warning_text()
 	if warning != "":
 		lines.append(warning)
 	return "\n".join(lines)
@@ -333,6 +353,43 @@ func weapon_warning_text() -> String:
 		lines.append(tr("STAGE_EDITOR_WEAPON_NO_GROUND"))
 	return "\n".join(lines)
 
+func _warning_text() -> String:
+	return "\n".join(PackedStringArray([weapon_warning_text(), crush_warning_text()])).strip_edges()
+
+## Which movers could crush someone (#1404): they pass through solid ground
+## (any part but a mover or wind) or within a body of a player spawn.
+func _crush_warnings() -> Array[String]:
+	var out: Array[String] = []
+	var solid: Array[PackedVector2Array] = []
+	for part: Dictionary in _parts():
+		if part.get("type") != StageDefScript.KILL_FLOOR and not StageDefScript.is_wind(part.get("type")) \
+				and StageDefScript.mover_kind(part.get("type")) == "":
+			solid.append(StageDefScript.world_outline(part))
+	for part: Dictionary in _parts():
+		var why := PackedStringArray()
+		# Shrunk by a px, so a mover that only touches ground is left alone.
+		if StageDefScript.mover_sweep(part, -1.0).any(func(area: PackedVector2Array) -> bool:
+				return solid.any(func(ground: PackedVector2Array) -> bool:
+					return not Geometry2D.intersect_polygons(area, ground).is_empty())):
+			why.append("ground")
+		if StageDefScript.mover_sweep(part, SPAWN_BODY_PX).any(func(area: PackedVector2Array) -> bool:
+				return _spawns().any(func(spawn: Variant) -> bool: return Geometry2D.is_point_in_polygon(_vec(spawn), area))):
+			why.append("spawn")
+		out.append(" ".join(why))
+	return out
+
+## The warning of part `i`, as `_crush_warnings()` names it.
+func crush_warning(i: int) -> String:
+	return _crush[i] if i >= 0 and i < _crush.size() else ""
+
+## The side panel's lines about movers that could crush someone, "" without any.
+func crush_warning_text() -> String:
+	var lines := PackedStringArray()
+	for kind: String in ["ground", "spawn"]:
+		if _crush.any(func(why: String) -> bool: return why.contains(kind)):
+			lines.append(tr("STAGE_EDITOR_CRUSH_" + kind.to_upper()))
+	return "\n".join(lines)
+
 ## `tr(key) % args`; when the translation row is missing (a fresh CSV row not
 ## yet imported) the key and its arguments plainly, never a format error.
 func _trf(key: String, args: Variant) -> String:
@@ -378,6 +435,7 @@ func set_tool(tool_name: String) -> void:
 		return
 	_apply_pending_angle()
 	_end_drag()
+	_path_for = -1
 	if tool_name != _tool:
 		cancel_draft()
 	_tool = tool_name
@@ -396,6 +454,7 @@ func pick_part(type: String) -> bool:
 	_apply_pending_angle()
 	_end_drag()
 	cancel_draft()
+	_path_for = -1
 	_picked = type
 	_tool = TOOL_PLATFORM if type == "Platform" else TOOL_PART
 	_tab = String(StageDefScript.CATALOGUE[type]["category"])
@@ -508,17 +567,38 @@ static func _vec(a: Variant) -> Vector2:
 static func _arr(v: Vector2) -> Array:
 	return [float(v.x), float(v.y)]
 
-## The part's box before its rotation.
-static func _part_rect(part: Dictionary) -> Rect2:
+## `StageDef.part_geometry()` where the part is drawn: a path mover where it
+## starts (#1404).
+static func _drawn_geometry(part: Dictionary) -> Dictionary:
 	var geometry: Dictionary = StageDefScript.part_geometry(part)
+	geometry["pos"] = (geometry["pos"] as Vector2) + StageDefScript.start_offset(part)
+	return geometry
+
+## The part's box before its rotation, as drawn.
+static func _part_rect(part: Dictionary) -> Rect2:
+	var geometry: Dictionary = _drawn_geometry(part)
 	var size: Vector2 = geometry["size"]
 	return Rect2((geometry["pos"] as Vector2) - size * 0.5, size)
 
+## Shifts mover `i` (#1404) in as far as all it covers needs to stay in bounds.
+func _hold_mover(i: int) -> void:
+	var part: Dictionary = _parts()[i]
+	var reach: Rect2 = StageDefScript.mover_reach(part)
+	if not reach.has_area():
+		return
+	var bounds := Vector2(StageDefScript.BOUNDS_X, StageDefScript.BOUNDS_Y)
+	var shift: Vector2 = (-bounds - reach.position).max(Vector2.ZERO) + (bounds - reach.end).min(Vector2.ZERO)
+	if shift != Vector2.ZERO:
+		part["pos"] = _arr(_vec(part["pos"]) + shift)
+
 ## What the canvas draws and picks for part `i`: StageDef.part_geometry(), what
-## the round builds, and its "corners"; a wind part's pushed "areas" too.
+## the round builds (a path mover at its start), and its "corners"; a wind
+## part's pushed "areas" too.
 func drawn_part(i: int) -> Dictionary:
-	var geometry: Dictionary = StageDefScript.part_geometry(_parts()[i])
+	var geometry: Dictionary = _drawn_geometry(_parts()[i])
 	geometry["corners"] = StageDefScript.world_outline(_parts()[i])
+	if _preview and StageDefScript.mover_kind(_parts()[i]["type"]) != "":
+		_pose_preview(_parts()[i], geometry)
 	if StageDefScript.is_wind(_parts()[i]["type"]): # where it pushes (#1403)
 		geometry["areas"] = StageDefScript.wind_areas(_parts()[i])
 		geometry["swept"] = StageDefScript.wind_swept(_parts()[i])
@@ -546,7 +626,7 @@ static func _boxed(rect: Rect2, least: Vector2) -> Rect2:
 		clampf(rect.position.y, -StageDefScript.BOUNDS_Y, StageDefScript.BOUNDS_Y - size.y))
 	return Rect2(origin, size)
 
-## Writes `rect` to part `i` (an unsized part takes only its centre).
+## Writes the drawn box `rect` to part `i` (an unsized part takes only its centre).
 func _set_box(i: int, rect: Rect2) -> void:
 	var part: Dictionary = _parts()[i]
 	if not bool(StageDefScript.CATALOGUE[part["type"]]["sized"]):
@@ -557,7 +637,7 @@ func _set_box(i: int, rect: Rect2) -> void:
 	if not is_zero_approx(turn): # kept inside the bounds as turned, as StageDef checks it
 		var limit: Vector2 = Vector2(StageDefScript.BOUNDS_X, StageDefScript.BOUNDS_Y) - StageDefScript.half_extents(boxed.size, turn)
 		boxed.position = rect.get_center().clamp(-limit, limit) - boxed.size * 0.5
-	part["pos"] = _arr(boxed.get_center())
+	part["pos"] = _arr(boxed.get_center() - StageDefScript.start_offset(part))
 	part["size"] = _arr(boxed.size)
 
 ## Where an unsized `part` centred at `at` goes: in bounds, and a polygon's
@@ -611,6 +691,8 @@ func _load_def(data: Dictionary, key: String) -> void:
 	_drag = {}
 	_draft.clear()
 	_stroke.clear()
+	_path_for = -1
+	_preview = false
 	_clear_selection()
 	if _name_edit != null:
 		_name_edit.text = String(_def.get("name", ""))
@@ -653,6 +735,8 @@ func undo() -> bool:
 		return false
 	_redo.append(working_def())
 	_def = _undo.pop_back()
+	if _def == _path_base: # back to where the path's drawing began
+		_path_fresh = true
 	_after_history()
 	return true
 
@@ -662,6 +746,7 @@ func redo() -> bool:
 		return false
 	_undo.append(working_def())
 	_def = _redo.pop_back()
+	_path_fresh = false
 	_after_history()
 	return true
 
@@ -723,13 +808,14 @@ static func _part_has_point(part: Dictionary, p: Vector2, slack: float) -> bool:
 			if Geometry2D.get_closest_point_to_segment(p, outline[i], outline[(i + 1) % outline.size()]).distance_to(p) <= slack:
 				return true
 		return Geometry2D.is_point_in_polygon(p, outline)
-	var geometry: Dictionary = StageDefScript.part_geometry(part)
+	var geometry: Dictionary = _drawn_geometry(part)
 	var local: Vector2 = Transform2D(float(geometry["angle"]), geometry["pos"] as Vector2).affine_inverse() * p
 	var size: Vector2 = geometry["size"]
 	return Rect2(-size * 0.5, size).grow(slack).has_point(local)
 
 ## Selects the item at `p` (or nothing). True when something was selected.
 func select_at(p: Vector2) -> bool:
+	_path_for = -1
 	var item: Dictionary = item_at(p)
 	if item.is_empty():
 		_clear_selection()
@@ -1318,6 +1404,223 @@ func delete_corner(k: int) -> bool:
 	_refresh()
 	return true
 
+# --- Paths (#1404) ------------------------------------------------------------------
+
+## The selected moving platform, whose path the canvas edits, or -1.
+func _selected_path() -> int:
+	if _sel_kind != "part" or not _draft.is_empty() or _preview \
+			or StageDefScript.mover_kind(_parts()[_sel_index]["type"]) != "path":
+		return -1
+	return _sel_index
+
+## Part `i`'s path in world px: where it was placed, each point, and back to the
+## start for a loop.
+func _path_vertices_of(i: int) -> PackedVector2Array:
+	var part: Dictionary = _parts()[i]
+	return Transform2D(0.0, _vec(part["pos"])) * MovingPlatformScript.path_vertices(
+		StageDefScript.path_points(part), StageDefScript.setting(part, "motion") == MovingPlatformScript.MOTION_LOOP)
+
+func _set_points(i: int, points: PackedVector2Array) -> void:
+	var out: Array = []
+	for p: Vector2 in points:
+		out.append(_arr(p))
+	_parts()[i]["params"]["points"] = out
+
+## `offset` as a point of part `i`'s path: on the grid from where the platform
+## was placed (so a level or upright leg is exactly that; Shift places freely),
+## and held where its box fits inside the stage bounds.
+func _path_offset(i: int, offset: Vector2, shift: bool) -> Vector2:
+	var limit: Vector2 = Vector2(StageDefScript.BOUNDS_X, StageDefScript.BOUNDS_Y) - _vec(_parts()[i]["size"]) * 0.5
+	var pos: Vector2 = _vec(_parts()[i]["pos"])
+	return (pos + snap(offset, shift)).clamp(-limit, limit) - pos
+
+## The selected platform's path point `k` in world px (a scenario's way to grab
+## it); point 0 is the first after where the platform was placed.
+func path_point(k: int) -> Vector2:
+	var i: int = _selected_path()
+	if i < 0:
+		return Vector2.ZERO
+	return _vec(_parts()[i]["pos"]) + StageDefScript.path_points(_parts()[i])[k]
+
+## The dot that adds a point on leg `leg` (leg 0 starts where the platform was
+## placed), or Vector2.ZERO when there is none.
+func path_midpoint(leg: int) -> Vector2:
+	var dot: Variant = _leg_dot(leg)
+	return Vector2.ZERO if dot == null else dot as Vector2
+
+## `path_midpoint()`, null for a leg that is not there or too short on screen.
+func _leg_dot(leg: int) -> Variant:
+	var i: int = _selected_path()
+	if i < 0:
+		return null
+	var vertices: PackedVector2Array = _path_vertices_of(i)
+	if leg < 0 or leg + 1 >= vertices.size() or vertices[leg].distance_to(vertices[leg + 1]) * _zoom < MIDPOINT_MIN_EDGE_PX:
+		return null
+	return (vertices[leg] + vertices[leg + 1]) * 0.5
+
+## The path point at `p`, or -1.
+func path_point_at(p: Vector2) -> int:
+	var i: int = _selected_path()
+	if i < 0:
+		return -1
+	var reach: float = (HANDLE_PX + 2.0) / _zoom
+	var best: int = -1
+	for k in StageDefScript.path_points(_parts()[i]).size():
+		if path_point(k).distance_to(p) <= reach:
+			best = k
+			reach = path_point(k).distance_to(p)
+	return best
+
+## The leg whose dot is at `p`, or -1.
+func path_midpoint_at(p: Vector2) -> int:
+	var i: int = _selected_path()
+	if i < 0:
+		return -1
+	for leg in _path_vertices_of(i).size() - 1:
+		var dot: Variant = _leg_dot(leg)
+		if dot != null and (dot as Vector2).distance_to(p) <= (HANDLE_PX + 2.0) / _zoom:
+			return leg
+	return -1
+
+## A left press on a path point or dot of the selected platform starts its drag.
+## True when the press was one of them.
+func _press_path(p: Vector2) -> bool:
+	var i: int = _selected_path()
+	if i < 0:
+		return false
+	var before: Dictionary = working_def()
+	var k: int = path_point_at(p)
+	if k < 0:
+		var leg: int = path_midpoint_at(p)
+		if leg < 0:
+			return false
+		var points: PackedVector2Array = StageDefScript.path_points(_parts()[i])
+		if points.size() >= StageDefScript.MAX_POINTS:
+			_refuse(_trf("STAGE_EDITOR_PATH_FULL", StageDefScript.MAX_POINTS))
+			return true
+		points.insert(leg, path_midpoint(leg) - _vec(_parts()[i]["pos"]))
+		_set_points(i, points)
+		_clear_refusal()
+		k = leg
+	_drag = {"mode": "point", "press": p, "index": i, "point": k,
+		"from": StageDefScript.path_points(_parts()[i]), "before": before}
+	return true
+
+func _drag_point(p: Vector2, shift: bool) -> void:
+	var i: int = _drag["index"]
+	var k: int = _drag["point"]
+	var press: Vector2 = _drag["press"]
+	var points: PackedVector2Array = (_drag["from"] as PackedVector2Array).duplicate()
+	if press.distance_to(p) * _zoom >= CLICK_PX:
+		points[k] = _path_offset(i, points[k] + p - press, shift)
+	_set_points(i, points)
+
+## Removes path point `k` of the selected platform, one undo step. A path keeps
+## at least one.
+func delete_path_point(k: int) -> bool:
+	_end_drag()
+	var i: int = _selected_path()
+	if i < 0:
+		return false
+	var points: PackedVector2Array = StageDefScript.path_points(_parts()[i])
+	if k < 0 or k >= points.size():
+		return false
+	if points.size() <= 1:
+		_refuse(tr("STAGE_EDITOR_PATH_LAST"))
+		_refresh()
+		return false
+	var before: Dictionary = working_def()
+	points.remove_at(k)
+	_set_points(i, points)
+	_push_undo(before)
+	_clear_refusal()
+	_refresh()
+	return true
+
+## Whether clicks on the canvas are drawing the selected platform's path.
+func is_drawing_path() -> bool:
+	return _path_for >= 0 and _path_for == _selected_path()
+
+## Starts or finishes clicking out the selected platform's path (the card's
+## button). The first click starts a new path.
+func set_path_drawing(on: bool) -> void:
+	_apply_pending_angle()
+	_end_drag()
+	_path_for = -1
+	if on:
+		_preview = false
+		_path_for = _selected_path()
+		_path_fresh = true
+		_path_base = working_def()
+		_message = ""
+	_refresh()
+
+## A click while drawing: the next point, one undo step. Clicking the last point
+## again, or placing the last one a path holds, finishes.
+func _click_path(p: Vector2, shift: bool) -> void:
+	var i: int = _path_for
+	var points: PackedVector2Array = StageDefScript.path_points(_parts()[i])
+	if not _path_fresh and path_point(points.size() - 1).distance_to(p) <= (HANDLE_PX + 2.0) / _zoom:
+		_path_for = -1
+		return
+	var offset: Vector2 = _path_offset(i, p - _vec(_parts()[i]["pos"]), shift)
+	if _path_fresh:
+		if offset.is_zero_approx(): # on the platform's own start: no path yet
+			return
+		points = PackedVector2Array()
+	var before: Dictionary = working_def()
+	points.append(offset)
+	_set_points(i, points)
+	_path_fresh = false
+	_push_undo(before)
+	_clear_refusal()
+	if points.size() >= StageDefScript.MAX_POINTS:
+		_path_for = -1
+
+## While drawing, takes the last point back, or with nothing to take back
+## finishes. False when not drawing.
+func _remove_drawn_path_point() -> bool:
+	if not is_drawing_path():
+		return false
+	var count: int = StageDefScript.path_points(_parts()[_path_for]).size()
+	if _path_fresh or count <= 1:
+		set_path_drawing(false)
+	else:
+		delete_path_point(count - 1)
+	return true
+
+# --- Preview (#1404) ------------------------------------------------------------
+
+## Plays the movers on the canvas as a round would, without starting one.
+func set_preview(on: bool) -> void:
+	_apply_pending_angle()
+	_end_drag()
+	_path_for = -1
+	_preview = on
+	_preview_sec = 0.0
+	_refresh()
+
+func is_previewing() -> bool:
+	return _preview
+
+## Moves a mover's drawn `geometry` to where the preview has got: its platform's
+## own path sum, its spin, or (for a see-saw, which a round tips only under
+## weight) a rock out to its limit each way.
+func _pose_preview(part: Dictionary, geometry: Dictionary) -> void:
+	if StageDefScript.mover_kind(part["type"]) == "path":
+		var points: PackedVector2Array = StageDefScript.path_points(part)
+		var loop: bool = StageDefScript.setting(part, "motion") == MovingPlatformScript.MOTION_LOOP
+		var along: float = MovingPlatformScript.path_length(points, loop) * float(StageDefScript.setting(part, "start")) / 100.0 \
+				+ float(StageDefScript.setting(part, "speed")) * _preview_sec
+		geometry["pos"] = _vec(part["pos"]) + MovingPlatformScript.path_offset(points, loop, along)
+	elif StageDefScript.setting(part, "mode") == "spin":
+		var spec: Dictionary = StageDefScript.CATALOGUE[part["type"]]["params"]["turn"]
+		var way: float = spec["values"][(spec["options"] as Array).find(StageDefScript.setting(part, "turn"))]
+		geometry["angle"] += deg_to_rad(float(StageDefScript.setting(part, "spin_speed")) * way) * _preview_sec
+	else:
+		geometry["angle"] += deg_to_rad(float(StageDefScript.setting(part, "max_tilt"))) * sin(TAU * _preview_sec / TILT_PREVIEW_SEC)
+	geometry["corners"] = StageDefScript.geometry_corners(geometry)
+
 # --- Editing seams ------------------------------------------------------------------
 
 ## Ends a canvas drag in progress before something else edits the stage: a move,
@@ -1333,9 +1636,11 @@ func _end_drag() -> void:
 		_push_undo(drag["before"])
 	_refresh()
 
-## A mouse press at world point `p`. Right-click deletes what is under it (while
+## A mouse press at world point `p`. During a preview it only ends it. While a
+## path is being drawn the left button adds a point and the right one takes it
+## back. Right-click deletes what is under it (while
 ## drawing a polygon, its last corner; on the edited polygon's corner, that
-## corner); the left button on the selected part's turn handle turns it, in any
+## corner; on a path point, that point); the left button on the selected part's turn handle turns it, in any
 ## tool, and else acts by tool: Select grabs a handle or item to drag (or clears
 ## the selection), a picked part starts drawing one, Spawn and Weapon spawn
 ## add one, and Polygon and Freehand draw unless the press is on the edited
@@ -1344,21 +1649,33 @@ func world_press(p: Vector2, button: MouseButton = MOUSE_BUTTON_LEFT, shift: boo
 	_apply_pending_angle()
 	_hover = p
 	_hover_valid = true
+	if _preview:
+		set_preview(false)
+		return
 	if button == MOUSE_BUTTON_RIGHT:
-		if remove_draft_point():
+		if remove_draft_point() or _remove_drawn_path_point():
 			return
 		var corner: int = corner_at(p)
 		if corner >= 0:
 			delete_corner(corner)
+		elif path_point_at(p) >= 0:
+			delete_path_point(path_point_at(p))
 		else:
 			delete_at(p)
 		return
 	if button != MOUSE_BUTTON_LEFT:
 		return
 	_drag = {}
+	if is_drawing_path():
+		_click_path(p, shift)
+		_refresh()
+		return
 	if _on_rotate_handle(p):
 		_drag = {"mode": "rotate", "press": p, "index": _sel_index,
 			"part": (_parts()[_sel_index] as Dictionary).duplicate(true), "before": working_def()}
+		_refresh()
+		return
+	if _press_path(p):
 		_refresh()
 		return
 	match _tool:
@@ -1417,6 +1734,8 @@ func world_drag(p: Vector2, shift: bool = false) -> void:
 			_drag_rotate(p, shift)
 		"corner":
 			_drag_corner(p, shift)
+		"point":
+			_drag_point(p, shift)
 		"freehand":
 			_extend_stroke(p)
 			return # nothing in the stage changes until it is let go
@@ -1433,7 +1752,8 @@ func _drag_move(p: Vector2, shift: bool) -> void:
 	elif _is_box(i):
 		var was: Dictionary = (_parts()[i] as Dictionary).duplicate(true)
 		_set_box(i, Rect2(to, _part_rect(_parts()[i]).size))
-		if not _wind_refused(i, was):
+		_hold_mover(i)
+		if not _limit_refused(i, was):
 			_clear_refusal()
 	else: # the kill floor moves only up and down
 		var pos: Vector2 = _drag["origin"]
@@ -1494,7 +1814,7 @@ func _drag_resize(p: Vector2, shift: bool) -> void:
 	var i: int = _drag["index"]
 	var was: Dictionary = (_parts()[i] as Dictionary).duplicate(true)
 	_resize_to(p, shift)
-	if StageDefScript.is_wind(was["type"]) and not _wind_refused(i, was):
+	if not _limit_refused(i, was) and (StageDefScript.is_wind(was["type"]) or StageDefScript.mover_kind(was["type"]) != ""):
 		_clear_refusal()
 
 ## Why the stage cannot take a wind fault (`StageDef.wind_fault()`).
@@ -1518,6 +1838,17 @@ func _wind_refused(i: int, was: Dictionary) -> bool:
 		return false
 	_parts()[i] = was
 	_refuse(_wind_fault_text(fault))
+	return true
+
+## Whether part `i`, just changed from `was`, now breaks a wind limit or (a
+## mover, #1404) leaves the bounds; if so it is put back and why is shown.
+func _limit_refused(i: int, was: Dictionary) -> bool:
+	if _wind_refused(i, was):
+		return true
+	if not StageDefScript.mover_out_of_bounds(_parts()[i]):
+		return false
+	_parts()[i] = was
+	_refuse(tr("STAGE_EDITOR_PATH_OUT"))
 	return true
 
 func _resize_to(p: Vector2, shift: bool) -> void:
@@ -1584,6 +1915,8 @@ func ghost() -> Dictionary:
 		return {}
 	if _drag.is_empty() and _on_rotate_handle(_hover): # a press there turns
 		return {}
+	if _preview or is_drawing_path() or path_point_at(_hover) >= 0 or path_midpoint_at(_hover) >= 0:
+		return {} # a press there edits the path, or ends the preview
 	if _is_marker(_tool):
 		return {"type": WEAPON_SPAWN_ITEM if _tool == TOOL_WEAPON_SPAWN else SPAWN_ITEM,
 			"pos": _clamp_point(snap(_hover, _hover_free)), "size": Vector2.ZERO, "angle": 0.0}
@@ -1617,10 +1950,11 @@ func _add_part(type: String, rect: Rect2) -> bool:
 		_parts().append(part)
 		var i: int = _parts().size() - 1
 		_set_box(i, rect)
+		_hold_mover(i)
 		var fault: String = StageDefScript.wind_fault(_parts())
-		if fault != "":
+		if fault != "" or StageDefScript.mover_out_of_bounds(_parts()[i]):
 			_parts().remove_at(i)
-			_refuse(_wind_fault_text(fault))
+			_refuse(_wind_fault_text(fault) if fault != "" else tr("STAGE_EDITOR_PATH_OUT"))
 			_refresh()
 			return false
 		_push_undo(before)
@@ -1674,6 +2008,7 @@ func delete_selected() -> bool:
 		_refresh()
 		return false
 	var before: Dictionary = working_def()
+	_path_for = -1
 	if _is_marker(_sel_kind):
 		_markers(_sel_kind).remove_at(_sel_index)
 	else:
@@ -1728,7 +2063,7 @@ func set_param(key: String, value: Variant, run: bool = false) -> bool:
 	var was: Dictionary = part.duplicate(true)
 	params[key] = new_value
 	part["params"] = params
-	if _wind_refused(_sel_index, was):
+	if _limit_refused(_sel_index, was):
 		_refresh() # puts the control back
 		return false
 	_clear_refusal()
@@ -1829,6 +2164,7 @@ func export_path(path: String) -> Dictionary:
 func test_play() -> String:
 	_apply_pending_angle()
 	_end_drag() # drops a freehand stroke; drawn corners are carried over
+	_preview = false
 	var reason: String = StageTestPlayScript.start(get_tree(), working_def(), editor_state())
 	if reason != "":
 		_message = _trf("STAGE_EDITOR_CANT_TEST", reason)
@@ -1925,6 +2261,9 @@ func frame_stage() -> void:
 				points.append_array(area)
 		elif StageDefScript.wind_kind(part.get("type")) == "gust": # it blows everywhere
 			points.append(_vec(part["pos"]))
+		elif StageDefScript.mover_kind(part.get("type")) != "": # all it covers (#1404)
+			var reach: Rect2 = StageDefScript.mover_reach(part)
+			points.append_array([reach.position, reach.end])
 		else:
 			points.append_array(StageDefScript.world_outline(part))
 	for s: Variant in _spawns() + _weapon_spawns():
@@ -2023,6 +2362,10 @@ func _key_pressed(key: InputEventKey) -> bool:
 			close_popup()
 		elif _file_dialog != null and _file_dialog.visible:
 			_file_dialog.hide()
+		elif _preview:
+			set_preview(false)
+		elif is_drawing_path():
+			set_path_drawing(false)
 		elif not cancel_draft() and SHAPE_TOOLS.has(_tool):
 			_end_drag()
 			_clear_selection()
@@ -2068,9 +2411,12 @@ func _key_pressed(key: InputEventKey) -> bool:
 		KEY_F:
 			set_tool(TOOL_FREEHAND)
 		KEY_ENTER, KEY_KP_ENTER:
-			if _draft.is_empty():
+			if is_drawing_path():
+				set_path_drawing(false)
+			elif _draft.is_empty():
 				return false
-			close_polygon()
+			else:
+				close_polygon()
 		KEY_O:
 			toggle_one_way()
 		KEY_HOME:
@@ -2078,8 +2424,10 @@ func _key_pressed(key: InputEventKey) -> bool:
 		KEY_DELETE, KEY_BACKSPACE:
 			# The hovered item only while the mouse is over the canvas, not the side panel.
 			var over_canvas: bool = get_viewport().gui_get_hovered_control() == null
-			if remove_draft_point():
-				pass # while drawing a polygon, its last corner
+			if remove_draft_point() or _remove_drawn_path_point():
+				pass # while drawing a polygon or path, its last corner or point
+			elif over_canvas and _hover_valid and path_point_at(_hover) >= 0:
+				delete_path_point(path_point_at(_hover))
 			elif over_canvas and _hover_valid and not item_at(_hover).is_empty():
 				delete_at(_hover)
 			else:
@@ -2105,11 +2453,14 @@ func _draw_world() -> void:
 	var screen := Rect2(-SCREEN_SIZE * 0.5, SCREEN_SIZE)
 	_world.draw_rect(screen, Color(UiThemeScript.SKY, 0.8), false, 2.0 / _zoom)
 	_draw_text(screen.position + Vector2(6, -8) / _zoom, tr("STAGE_EDITOR_SCREEN_LABEL"), 16, UiThemeScript.SKY)
-	var hovered: Dictionary = item_at(_hover) if _hover_valid and _drag.is_empty() and _draft.is_empty() else {}
+	var hovered: Dictionary = item_at(_hover) if _hover_valid and _drag.is_empty() and _draft.is_empty() and not _preview else {}
 	var parts: Array = _parts()
 	for i in parts.size():
 		if _is_box(i) and StageDefScript.is_wind(parts[i]["type"]):
 			_draw_wind(i, hovered)
+	for i in parts.size():
+		if _is_box(i) and StageDefScript.mover_kind(parts[i]["type"]) != "":
+			_draw_motion(i)
 	for i in parts.size():
 		if not _is_box(i):
 			continue
@@ -2124,6 +2475,10 @@ func _draw_world() -> void:
 	var spawns: Array = _spawns()
 	for i in spawns.size():
 		_draw_spawn(i, hovered)
+	for i in parts.size():
+		if crush_warning(i) != "":
+			var geometry: Dictionary = drawn_part(i)
+			_draw_bang((geometry["corners"] as PackedVector2Array)[1])
 	_draw_handles() # on top, as they are picked first
 	_draw_ghost()
 	_draw_draft()
@@ -2208,6 +2563,35 @@ func _draw_part(i: int, hovered: Dictionary) -> void:
 	if not chevron.is_empty():
 		_world.draw_polyline(chevron, UiThemeScript.INK, 7.0 / _zoom)
 		_world.draw_polyline(chevron, StageDefScript.CATALOGUE[part["type"]]["color"], 3.0 / _zoom)
+	if StageDefScript.mover_kind(part["type"]) == "turn": # the hub, as the round draws it
+		_world.draw_circle(_vec(part["pos"]), maxf(float(part["size"][1]) * 0.45, 5.0), RotatingPlatformScript.HUB_COLOR)
+
+## Where a mover (#1404) goes, under the parts: a path mover's path, a dot at
+## each point and its box there; a turning one's circle, or how far it tips.
+func _draw_motion(i: int) -> void:
+	var part: Dictionary = _parts()[i]
+	var selected: bool = _sel_kind == "part" and _sel_index == i
+	var tint: Color = SELECT_COLOR if selected else StageDefScript.CATALOGUE[part["type"]]["color"]
+	var line := Color(tint, 0.9 if selected else 0.55)
+	var pos: Vector2 = _vec(part["pos"])
+	var size: Vector2 = StageDefScript.part_geometry(part)["size"]
+	if StageDefScript.mover_kind(part["type"]) == "path":
+		var vertices: PackedVector2Array = Transform2D(0.0, pos) * MovingPlatformScript.path_vertices(
+			StageDefScript.path_points(part), StageDefScript.setting(part, "motion") == MovingPlatformScript.MOTION_LOOP)
+		for k in vertices.size():
+			_world.draw_rect(Rect2(vertices[k] - size * 0.5, size), Color(tint, 0.3), false, 1.0 / _zoom)
+			if k + 1 < vertices.size():
+				_world.draw_dashed_line(vertices[k], vertices[k + 1], line, 2.0 / _zoom, 10.0 / _zoom)
+			_world.draw_circle(vertices[k], (6.0 if k == 0 else 4.0) / _zoom, line)
+	elif StageDefScript.setting(part, "mode") == "spin":
+		_world.draw_arc(pos, size.length() * 0.5, 0.0, TAU, 64, Color(tint, 0.35), 1.5 / _zoom)
+	else:
+		for way: float in [-1.0, 1.0]:
+			var at: Dictionary = {"pos": pos, "size": size,
+				"angle": deg_to_rad(_degrees_of(part) + way * float(StageDefScript.setting(part, "max_tilt")))}
+			var tipped: PackedVector2Array = StageDefScript.geometry_corners(at)
+			tipped.append(tipped[0])
+			_world.draw_polyline(tipped, Color(tint, 0.35), 1.5 / _zoom)
 
 ## A wind part (#1403): the area it pushes (StageDef.wind_areas(), a fan's sweep
 ## limits and travel end outlined, all it sweeps and travels over filled
@@ -2279,8 +2663,30 @@ func _draw_arrow(at: Vector2, way: Vector2, color: Color) -> void:
 ## The selected part's resize handles, or an edited polygon's corners and the
 ## dots that add one, and, where it turns, the round turn handle on a stalk from
 ## its top.
+## The red "!" on something warned of, at world point `at`.
+func _draw_bang(at: Vector2) -> void:
+	_world.draw_circle(at, 8.0 / _zoom, StagePreviewsScript.KILL)
+	_draw_text(at + Vector2(-2.5, 5.0) / _zoom, "!", 14, Color.WHITE)
+
+## The selected platform's path points and the dots that add one.
+func _draw_path_handles() -> void:
+	var i: int = _selected_path()
+	if i < 0:
+		return
+	if not is_drawing_path():
+		for leg in _path_vertices_of(i).size() - 1:
+			var dot: Variant = _leg_dot(leg)
+			if dot != null:
+				_world.draw_circle(dot, MIDPOINT_PX / _zoom, Color.WHITE)
+				_world.draw_arc(dot, MIDPOINT_PX / _zoom, 0.0, TAU, 16, UiThemeScript.INK, 1.5 / _zoom)
+	for k in StageDefScript.path_points(_parts()[i]).size():
+		_draw_square_handle(path_point(k))
+	if is_drawing_path() and _hover_valid and not _path_fresh and get_viewport().gui_get_hovered_control() == null:
+		var last: Vector2 = path_point(StageDefScript.path_points(_parts()[i]).size() - 1)
+		_world.draw_dashed_line(last, snap(_hover, _hover_free), SELECT_COLOR, 2.0 / _zoom, 10.0 / _zoom)
+
 func _draw_handles() -> void:
-	if _sel_kind != "part" or not _draft.is_empty():
+	if _sel_kind != "part" or not _draft.is_empty() or _preview:
 		return
 	if _is_rotatable(_sel_index) and _is_aimed(_parts()[_sel_index]):
 		var tip: Vector2 = rotate_handle_point()
@@ -2311,6 +2717,7 @@ func _draw_handles() -> void:
 				_world.draw_arc(dot, MIDPOINT_PX / _zoom, 0.0, TAU, 16, UiThemeScript.INK, 1.5 / _zoom)
 		for p: Vector2 in outline:
 			_draw_square_handle(p)
+	_draw_path_handles() # over the resize handles, as they are picked first
 
 func _draw_kill_floor(i: int, hovered: Dictionary) -> void:
 	var pos: Vector2 = _vec(_parts()[i]["pos"])
@@ -2348,9 +2755,7 @@ func _draw_weapon_spawns(hovered: Dictionary) -> void:
 		var rim: Color = SELECT_COLOR if selected else (Color.WHITE if lit else UiThemeScript.INK)
 		_draw_crate(p, 1.0, rim, 3.0 if lit else 2.0)
 		if weapon_spawn_warning(i) != "":
-			var corner: Vector2 = p + Vector2(CRATE_HALF_PX, -CRATE_HALF_PX) / _zoom
-			_world.draw_circle(corner, 8.0 / _zoom, StagePreviewsScript.KILL)
-			_draw_text(corner + Vector2(-2.5, 5.0) / _zoom, "!", 14, Color.WHITE)
+			_draw_bang(p + Vector2(CRATE_HALF_PX, -CRATE_HALF_PX) / _zoom)
 
 ## A crate centred on world point `at`, the same screen size at every zoom.
 func _draw_crate(at: Vector2, alpha: float, rim: Color, rim_px: float) -> void:
@@ -2405,6 +2810,12 @@ func _build_toolbar() -> void:
 		button.pressed.connect(set_tool.bind(tool_name))
 		_tool_buttons[tool_name] = button
 		row.add_child(button)
+	_preview_button = ScreenKitScript.themed_button(tr("STAGE_EDITOR_PREVIEW"), UiThemeScript.SEG_BUTTON, "Preview")
+	_preview_button.add_theme_font_size_override("font_size", 20)
+	_preview_button.pressed.connect(func() -> void:
+		get_viewport().gui_release_focus()
+		set_preview(not _preview))
+	row.add_child(_preview_button)
 
 func _build_panel() -> void:
 	var panel := PanelContainer.new()
@@ -2481,10 +2892,13 @@ func _build_panel() -> void:
 
 func _refresh() -> void:
 	_warnings = _weapon_warnings()
+	_crush = _crush_warnings()
+	if _preview_button != null:
+		_preview_button.theme_type_variation = UiThemeScript.SEG_BUTTON_ON if _preview else UiThemeScript.SEG_BUTTON
 	if _status_label != null:
 		_status_label.text = _status_line()
 		_counts_label.text = _counts_line()
-		_warning_label.text = weapon_warning_text()
+		_warning_label.text = _warning_text()
 		_warning_label.visible = _warning_label.text != ""
 		# The panel has no room for both in every language (#1402).
 		_help_label.visible = not _warning_label.visible
@@ -2657,13 +3071,28 @@ func _refresh_settings() -> void:
 				(control as BaseButton).set_pressed_no_signal(bool(params[key]))
 			"number":
 				_show_number(control as Range, key, float(params[key]))
-				if (specs[key] as Dictionary).has("unless"): # without effect while that switch is on
-					var off: bool = bool(params.get(specs[key]["unless"], false))
-					(control as Slider).editable = not off
-					control.modulate.a = 0.4 if off else 1.0
-					(_settings_rows.find_child("Head_" + key, true, false) as Control).modulate.a = control.modulate.a
 			"choice":
 				(control as OptionButton).select((specs[key]["options"] as Array).find(params[key]))
+			"points":
+				(control as Button).text = tr("STAGE_EDITOR_PATH_DONE" if is_drawing_path() else "STAGE_EDITOR_PATH_DRAW")
+		_grey_out(control, key, specs[key], params)
+
+## Greys a setting that is without effect: its "unless" switch is on, or its
+## "only" choice is another.
+func _grey_out(control: Control, key: String, spec: Dictionary, params: Dictionary) -> void:
+	if not spec.has("unless") and not spec.has("only"):
+		return
+	var off: bool = bool(params.get(spec.get("unless"), false))
+	if spec.has("only"):
+		off = params.get(spec["only"][0]) != spec["only"][1]
+	if control is Slider:
+		(control as Slider).editable = not off
+	elif control is BaseButton:
+		(control as BaseButton).disabled = off
+	control.modulate.a = 0.4 if off else 1.0
+	var head: Control = _settings_rows.find_child("Head_" + key, true, false) as Control
+	if head != null:
+		head.modulate.a = control.modulate.a
 
 ## The wind card's note of what the selected part really pushes with (#1403).
 func _show_wind_note() -> void:
@@ -2754,14 +3183,22 @@ func _build_settings(entry: Dictionary) -> void:
 				_settings_rows.add_child(ScreenKitScript.themed_label(label, TEXT_PX, UiThemeScript.INK_BOLD_LABEL))
 				var picker := OptionButton.new()
 				var options: Array = spec["options"]
-				for option: String in options:
+				for option: String in spec.get("option_labels", options):
 					picker.add_item(tr(option))
 				picker.focus_mode = Control.FOCUS_NONE
 				picker.item_selected.connect(func(at: int) -> void: set_param(key, options[at]))
 				control = picker
+			"points": # drawn and edited on the canvas (#1404)
+				var draw: Button = ScreenKitScript.themed_button(tr("STAGE_EDITOR_PATH_DRAW"), UiThemeScript.ACTION_BUTTON, "Param_" + key)
+				draw.focus_mode = Control.FOCUS_NONE
+				draw.add_theme_font_size_override("font_size", 18)
+				draw.pressed.connect(func() -> void: set_path_drawing(not is_drawing_path()))
+				control = draw
 		if control != null:
 			control.name = "Param_" + key
 			_settings_rows.add_child(control)
+	if String(entry.get("mover", "")) == "path": # how its path is edited
+		_build_hint("STAGE_EDITOR_PATH_HINT")
 	if bool(entry["rotatable"]) or entry.has("wind"):
 		_build_angle_field("STAGE_PARAM_DIRECTION" if entry.has("wind") else "STAGE_PARAM_ANGLE")
 	if entry.has("wind"): # says when the push is held below the strength (#1403)
@@ -2770,12 +3207,16 @@ func _build_settings(entry: Dictionary) -> void:
 		note.size.x = note.custom_minimum_size.x
 		_settings_rows.add_child(note)
 	if String(entry.get("shape", "")) == "polygon": # how its corners are edited
-		var hint: Label = ScreenKitScript.themed_label(tr("STAGE_EDITOR_POLYGON_HINT"), 16, UiThemeScript.HINT_LABEL, HORIZONTAL_ALIGNMENT_LEFT, "Hint", TextServer.AUTOWRAP_WORD_SMART)
-		# A wrapping label asks for the height of the width it has: with none it
-		# would ask for a line a word, and the card would cover the palette.
-		hint.custom_minimum_size.x = SETTINGS_WIDTH_PX - 48.0
-		hint.size.x = hint.custom_minimum_size.x
-		_settings_rows.add_child(hint)
+		_build_hint("STAGE_EDITOR_POLYGON_HINT")
+
+## A card's wrapped note on how its part is edited.
+func _build_hint(key: String) -> void:
+	var hint: Label = ScreenKitScript.themed_label(tr(key), 16, UiThemeScript.HINT_LABEL, HORIZONTAL_ALIGNMENT_LEFT, "Hint", TextServer.AUTOWRAP_WORD_SMART)
+	# A wrapping label asks for the height of the width it has: with none it
+	# would ask for a line a word, and the card would cover the palette.
+	hint.custom_minimum_size.x = SETTINGS_WIDTH_PX - 48.0
+	hint.size.x = hint.custom_minimum_size.x
+	_settings_rows.add_child(hint)
 
 ## The exact angle field (#1400), the card's one control that takes the
 ## keyboard: Enter or leaving it commits, Esc cancels, and it lets go after.

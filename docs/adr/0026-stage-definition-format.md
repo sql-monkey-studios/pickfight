@@ -326,3 +326,23 @@ Solo Classic round on that stage alone and swaps back to the editor afterwards.
 - **Online protocol 8.** A protocol 7 joiner refuses the new types, so the host
   refuses it when it joins. The parts move and gust on the joiner from the
   host's state (`NET_VARS`, #976).
+
+## Amendment: moving and rotating platforms (#1404)
+
+`MovingPlatform` and `RotatingPlatform` are schema 2 parts (no schema bump; a
+schema 1 file still loads).
+
+- **A path is data on the part.** `params.points` holds 1 to 8 offsets from
+  `pos`, which is the path's first point. `speed` is in px/s (a speed, not a
+  travel time, so moving a point does not change how fast the platform goes).
+  `motion` is `back_and_forth` or `loop`; `start` is how far along the platform
+  begins, in percent of one way out or of one lap. An offset is measured from
+  `pos`, so it may be up to twice the stage bounds (a path right across the
+  stage); the point it names must still lie inside them.
+- **Bounds cover everything the part covers.** The platform's box at every path
+  point, or for a rotating platform the circle it turns through (also for a
+  see-saw, which is more than it needs), must lie inside the stage bounds.
+- **Drawn where it starts.** The editor, the preview and `world_outline()` put a
+  moving platform at its start position, not at `pos`.
+- **Online protocol 9.** A protocol 8 joiner refuses the new types. Both parts
+  follow the host's state (`NET_VARS`, #976).

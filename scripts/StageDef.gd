@@ -40,6 +40,10 @@ extends RefCounted
 ## `wind_fault()` holds the stage's wind to its limits. `wind_areas()` is where
 ## each one pushes, `wind_swept()` all a moving fan passes over.
 ##
+## Movers (#1404) are the entries with a "mover": the "path" one follows its
+## "points" (offsets from "pos", the path's first point), the "turn" one turns
+## about its centre. All a mover covers (`mover_reach()`) stays in bounds.
+##
 ## Weapon spawns (#1402) are optional points where pickups appear; without any
 ## they drop above the stage's centre. A normalised definition always has the
 ## list; `to_json_data()` writes it only when it holds something, so a file
@@ -48,6 +52,7 @@ extends RefCounted
 
 const GameModesScript := preload("res://scripts/GameModes.gd")
 const WindLimitsScript := preload("res://scripts/WindLimits.gd")
+const MovingPlatformScript := preload("res://scripts/MovingPlatform.gd")
 
 const SCHEMA_VERSION: int = 2
 ## Schema 1 files still load (and are upgraded to SCHEMA_VERSION when read). They
@@ -131,6 +136,7 @@ const SWEEP_STEP_DEG: float = 3.0
 ##   shape         set for a shape part (#1401): which outline it has
 ##   color         its colour in the editor and the drawn preview
 ##   wind          set for a wind part (#1403): "tunnel", "fan" or "gust"
+##   mover         set for a mover (#1404): "path" or "turn"
 ##   icon          its palette icon
 ##   params        name -> spec. A spec's "type" is one of:
 ##                 bool (default), number (min, max, step, default), choice
@@ -142,7 +148,11 @@ const SWEEP_STEP_DEG: float = 3.0
 ##                 direction in degrees, set by the editor's turn handle and
 ##                 built as a unit vector. "unless" names a bool setting that,
 ##                 when on, leaves this one without effect. A point spec may
-##                 carry "min" and "max" points.
+##                 carry "min" and "max" points. A choice may carry
+##                 "option_labels" (translation keys, one per option) and
+##                 "values" (what each option sets on the node, when not the
+##                 option itself). "only" is [choice setting, option]: without
+##                 effect while that setting is another.
 const CATALOGUE: Dictionary = {
 	"Platform": {"scene": "res://scenes/parts/Platform.tscn", "label": "STAGE_PART_PLATFORM", "category": "Terrain",
 		"placeable": true, "sized": true, "rotatable": true, "shows_direction": false, "cost": 1, "default_size": Vector2(240, 24),
@@ -215,6 +225,27 @@ const CATALOGUE: Dictionary = {
 			"calm_sec": {"type": "number", "min": 2.0, "max": 20.0, "step": 0.5, "default": 8.0, "label": "STAGE_PARAM_CALM"},
 			"warning_sec": {"type": "number", "min": 1.0, "max": 5.0, "step": 0.5, "default": 1.5, "label": "STAGE_PARAM_WARNING"},
 			"gust_sec": {"type": "number", "min": 0.5, "max": 2.0, "step": 0.5, "default": 2.0, "label": "STAGE_PARAM_GUST"}}},
+	"MovingPlatform": {"scene": "res://scenes/parts/MovingPlatform.tscn", "mover": "path", "label": "STAGE_PART_MOVING_PLATFORM", "category": "Movers",
+		"placeable": true, "sized": true, "rotatable": false, "shows_direction": false, "cost": 2, "default_size": Vector2(192, 24),
+		"color": Color(0.55, 0.6, 0.85), "icon": "res://art/stage_parts/moving_platform.svg",
+		"params": {
+			"points": {"type": "points", "default": [Vector2(256, 0)], "prop": "path_points", "label": "STAGE_PARAM_PATH"},
+			"speed": {"type": "number", "min": 20.0, "max": 600.0, "step": 10.0, "default": 150.0, "label": "STAGE_PARAM_SPEED"},
+			"motion": {"type": "choice", "options": ["back_and_forth", "loop"], "default": "back_and_forth",
+				"option_labels": ["STAGE_OPTION_BACK_AND_FORTH", "STAGE_OPTION_LOOP"], "label": "STAGE_PARAM_MOTION"},
+			"start": {"type": "number", "min": 0.0, "max": 100.0, "step": 5.0, "default": 0.0, "prop": "path_start", "label": "STAGE_PARAM_START"}}},
+	"RotatingPlatform": {"scene": "res://scenes/parts/RotatingPlatform.tscn", "mover": "turn", "label": "STAGE_PART_ROTATING_PLATFORM", "category": "Movers",
+		"placeable": true, "sized": true, "rotatable": true, "shows_direction": false, "cost": 2, "default_size": Vector2(256, 24),
+		"color": Color(0.62, 0.48, 0.85), "icon": "res://art/stage_parts/rotating_platform.svg",
+		"params": {
+			"mode": {"type": "choice", "options": ["spin", "tilt"], "values": [0, 1], "default": "spin",
+				"option_labels": ["STAGE_OPTION_SPIN", "STAGE_OPTION_TILT"], "label": "STAGE_PARAM_MODE"},
+			"spin_speed": {"type": "number", "min": 5.0, "max": 180.0, "step": 5.0, "default": 30.0, "only": ["mode", "spin"],
+				"prop": "spin_deg_per_sec", "label": "STAGE_PARAM_SPIN_SPEED"},
+			"turn": {"type": "choice", "options": ["clockwise", "anticlockwise"], "values": [1.0, -1.0], "default": "clockwise", "only": ["mode", "spin"],
+				"option_labels": ["STAGE_OPTION_CLOCKWISE", "STAGE_OPTION_ANTICLOCKWISE"], "prop": "spin_sign", "label": "STAGE_PARAM_TURN_WAY"},
+			"max_tilt": {"type": "number", "min": 5.0, "max": 60.0, "step": 5.0, "default": 25.0, "only": ["mode", "tilt"],
+				"prop": "max_tilt_deg", "label": "STAGE_PARAM_MAX_TILT"}}},
 }
 const SHAPE_SCENE: String = "res://scenes/parts/ShapePart.tscn"
 ## The palette's tabs, in order; one with nothing in it is not shown.
@@ -267,6 +298,85 @@ static func setting(part: Dictionary, key: String) -> Variant:
 	if params is Dictionary and (params as Dictionary).has(key):
 		return (params as Dictionary)[key]
 	return ((CATALOGUE[part["type"]]["params"] as Dictionary)[key] as Dictionary).get("default")
+
+## "path", "turn" or "" (#1404).
+static func mover_kind(type: Variant) -> String:
+	return String((CATALOGUE.get(type, {}) as Dictionary).get("mover", ""))
+
+## A path mover's "points" (JSON or normalised shape), offsets from its "pos".
+static func path_points(part: Dictionary) -> PackedVector2Array:
+	var out := PackedVector2Array()
+	for p: Variant in setting(part, "points"):
+		out.append(_point(p))
+	return out
+
+## Where a path mover starts, from its "pos"; zero for any other part.
+static func start_offset(part: Dictionary) -> Vector2:
+	if mover_kind(part.get("type")) != "path":
+		return Vector2.ZERO
+	var points: PackedVector2Array = path_points(part)
+	var loop: bool = String(setting(part, "motion")) == MovingPlatformScript.MOTION_LOOP
+	var along: float = MovingPlatformScript.path_length(points, loop) * float(setting(part, "start")) / 100.0
+	return MovingPlatformScript.path_offset(points, loop, along)
+
+## The box round all a mover ever covers, in the world: its own box at every
+## point of its path, or the circle it turns in. Empty for any other part.
+static func mover_reach(part: Dictionary) -> Rect2:
+	var kind: String = mover_kind(part.get("type"))
+	if kind == "":
+		return Rect2()
+	var pos: Vector2 = _point(part["pos"])
+	var size: Vector2 = part_geometry(part)["size"]
+	if kind == "turn":
+		var radius: float = size.length() * 0.5
+		return Rect2(pos - Vector2(radius, radius), Vector2(radius, radius) * 2.0)
+	var out := Rect2(pos - size * 0.5, size)
+	for p: Vector2 in path_points(part):
+		out = out.merge(Rect2(pos + p - size * 0.5, size))
+	return out
+
+## The area a mover passes through, as polygons, its box grown by `grow` px a
+## side: each leg of its path, the disc it spins in, or the poses it tips
+## through. Empty for any other part.
+static func mover_sweep(part: Dictionary, grow: float) -> Array[PackedVector2Array]:
+	var out: Array[PackedVector2Array] = []
+	var kind: String = mover_kind(part.get("type"))
+	if kind == "":
+		return out
+	var pos: Vector2 = _point(part["pos"])
+	var size: Vector2 = part_geometry(part)["size"]
+	var half: Vector2 = size * 0.5 + Vector2(grow, grow)
+	var box := PackedVector2Array([-half, Vector2(half.x, -half.y), half, Vector2(-half.x, half.y)])
+	if kind == "path":
+		var vertices: PackedVector2Array = MovingPlatformScript.path_vertices(path_points(part),
+			String(setting(part, "motion")) == MovingPlatformScript.MOTION_LOOP)
+		for i in vertices.size() - 1:
+			var ends: PackedVector2Array = Transform2D(0.0, pos + vertices[i]) * box
+			ends.append_array(Transform2D(0.0, pos + vertices[i + 1]) * box)
+			var hull: PackedVector2Array = Geometry2D.convex_hull(ends)
+			hull.remove_at(hull.size() - 1) # its first corner again
+			out.append(hull)
+	elif String(setting(part, "mode")) == "spin":
+		var disc := PackedVector2Array()
+		var radius: float = (size.length() * 0.5 + grow) / cos(PI / 32.0)
+		for k in 32:
+			disc.append(pos + Vector2.from_angle(TAU * k / 32.0) * radius)
+		out.append(disc)
+	else:
+		var tilt: float = float(setting(part, "max_tilt"))
+		var steps: int = ceili(tilt * 2.0 / 5.0)
+		for k in steps + 1:
+			var degrees: float = float(part.get("rotation", 0.0)) - tilt + tilt * 2.0 * k / steps
+			out.append(Transform2D(deg_to_rad(degrees), pos) * box)
+	return out
+
+## Whether a mover would leave the stage bounds as it moves.
+static func mover_out_of_bounds(part: Dictionary) -> bool:
+	var reach: Rect2 = mover_reach(part)
+	if not reach.has_area():
+		return false
+	var limit: Vector2 = Vector2(BOUNDS_X + BOUNDS_SLACK, BOUNDS_Y + BOUNDS_SLACK)
+	return reach.position.x < -limit.x or reach.position.y < -limit.y or reach.end.x > limit.x or reach.end.y > limit.y
 
 ## Where a wind part's push is held below its "strength" setting: {} if nowhere,
 ## else {"push" (px/s² it pushes with), "way" ("side" or "down"), "sweep"}. Judged
@@ -470,9 +580,10 @@ static func local_outline(part: Dictionary) -> PackedVector2Array:
 			return out
 	return PackedVector2Array([-half, Vector2(half.x, -half.y), half, Vector2(-half.x, half.y)])
 
-## A part's `local_outline()` turned and put at its "pos".
+## A part's `local_outline()` turned and put at its "pos", a path mover where
+## it starts.
 static func world_outline(part: Dictionary) -> PackedVector2Array:
-	var at := Transform2D(deg_to_rad(float(part.get("rotation", 0.0))), _point(part["pos"]))
+	var at := Transform2D(deg_to_rad(float(part.get("rotation", 0.0))), _point(part["pos"]) + start_offset(part))
 	return at * local_outline(part)
 
 ## The box round `points` (empty without any).
@@ -845,7 +956,8 @@ static func check_param(spec: Dictionary, value: Variant) -> Dictionary:
 				var q: Variant = _vec(raw)
 				if q == null:
 					return {"ok": false, "reason": "must be a list of [x, y] points"}
-				if not _in_bounds(q):
+				# Offsets between two places in the stage, so up to twice a bound (#1404).
+				if not _in_bounds(q * 0.5):
 					return {"ok": false, "reason": "has a point out of bounds"}
 				out.append(q)
 			return {"ok": true, "value": out}
@@ -940,6 +1052,9 @@ static func _check_part(raw: Variant, i: int, schema: int = SCHEMA_VERSION) -> D
 	for k: String in allowed:
 		if bool((allowed[k] as Dictionary).get("required", false)) and not clean_params.has(k):
 			return {"reason": "part %d (%s) needs '%s'" % [i, type, k]}
+	if mover_out_of_bounds(clean):
+		return {"reason": "part %d (%s) %s" % [i, type,
+			"path reaches out of bounds" if mover_kind(type) == "path" else "turns out of bounds"]}
 	if spec.has("shape"):
 		var outline: PackedVector2Array = local_outline(clean)
 		var problem: String = outline_problem(outline, deg_to_rad(float(clean.get("rotation", 0.0))), pos)
