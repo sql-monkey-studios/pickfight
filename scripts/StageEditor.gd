@@ -4791,7 +4791,6 @@ func _build_toolbar() -> void:
 	_bar_button(under, "BringFront", "STAGE_EDITOR_FRONT", bring_to_front)
 	_bar_button(under, "SendBack", "STAGE_EDITOR_TO_BACK", send_to_back)
 	_bar_button(under, "Keys", "STAGE_EDITOR_KEYS", show_keys)
-	_bar_button(under, "Setup", "STAGE_EDITOR_SETUP", show_setup)
 	_build_mirror_bar()
 
 ## The mirroring buttons (#1408), top right of the canvas: a longer row on the
@@ -4858,6 +4857,7 @@ func _build_panel() -> void:
 		["Test", "STAGE_EDITOR_TEST", UiThemeScript.YELLOW_BUTTON, test_play],
 		["Import", "STAGE_EDITOR_IMPORT", UiThemeScript.ACTION_BUTTON, func() -> void: _guard_unsaved(_show_file_dialog.bind(true))],
 		["Export", "STAGE_EDITOR_EXPORT", UiThemeScript.ACTION_BUTTON, _show_file_dialog.bind(false)],
+		["Setup", "STAGE_EDITOR_SETUP", UiThemeScript.ACTION_BUTTON, show_setup],
 	]
 	for action: Array in actions:
 		var button: Button = ScreenKitScript.themed_button(tr(action[1]), action[2], action[0])
@@ -4869,7 +4869,8 @@ func _build_panel() -> void:
 		grid.add_child(button)
 	var back: Button = ScreenKitScript.themed_button(tr("STAGE_EDITOR_BACK"), UiThemeScript.PINK_BUTTON, "Back")
 	back.pressed.connect(request_back)
-	column.add_child(back)
+	back.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	grid.add_child(back) # beside Stage setup (#1409): the panel has no row to spare
 	var spacer := Control.new()
 	spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE

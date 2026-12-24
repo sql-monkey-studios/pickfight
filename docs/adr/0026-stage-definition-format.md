@@ -421,3 +421,24 @@ loads).
   false, so a fan stage that was not mirrored stays readable by older builds.
 - **Online protocol 13.** A protocol 12 joiner refuses a definition with a
   setting it does not know, so the host refuses it when it joins.
+
+## Amendment: size, background and modes (#1409)
+
+Optional top-level keys; the schema stays 2 and a schema 1 file's are ignored.
+
+- **`size`** is `"large"` or absent (the normal view). Large shows 2240x1260, as
+  most built-in large stages do, so the rotation's large-stage player minimum
+  applies to it through `Stage.view_size`.
+- **`background`** is an object with any of `layers` (a subset of
+  `StageBackground.KINDS`, no repeats, kept far to near; `[]` is a bare sky),
+  `sky` (a `Palette.SKIES` id) and `seed` (a whole number from 1 to 999999).
+  A preset replaces the rotation mood, platform colour and rim included, so a
+  dark sky never hides the dark platforms; players keep the place's ink, and the
+  Night modifier still wins. Any chosen background drops the flat dressing
+  (#257), so a stage shows just what was picked.
+- **Presets, not colours**, so fighters and platforms stay easy to see.
+- **`modes`** (already in the format) is now set by the editor.
+- **Written only off their defaults**, so a file without them reads, writes,
+  looks and plays as before.
+- **Online protocol 14.** A protocol 13 joiner drops unknown top-level keys and
+  would show another size and backdrop, so the host refuses it.
