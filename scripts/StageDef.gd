@@ -56,6 +56,10 @@ extends RefCounted
 ## `hazard_area()` is where each can hurt. The breakables (BreakableWall,
 ## CollapsingFloor, CrumblingLedge) are ordinary solid parts.
 ##
+## A "TeleporterPair" (#1407) is one part holding both ends of a pair, so a file
+## cannot hold half of one: "pos" is one end and its "exit" setting the other,
+## from "pos". `pair_fault()` holds the stage's pairs to their limits.
+##
 ## Weapon spawns (#1402) are optional points where pickups appear; without any
 ## they drop above the stage's centre. A normalised definition always has the
 ## list; `to_json_data()` writes it only when it holds something, so a file
@@ -151,6 +155,7 @@ const SWEEP_STEP_DEG: float = 3.0
 ##   wind          set for a wind part (#1403): "tunnel", "fan" or "gust"
 ##   mover         set for a mover (#1404): "path" or "turn"
 ##   hazard        set for a hazard (#1406): "spikes", "saw" or "rock"
+##   pair          set for the teleporter pair (#1407)
 ##   patch         set for a surface patch (#1405), which the editor lays on platforms
 ##   icon          its palette icon
 ##   params        name -> spec. A spec's "type" is one of:
@@ -163,7 +168,9 @@ const SWEEP_STEP_DEG: float = 3.0
 ##                 direction in degrees, set by the editor's turn handle and
 ##                 built as a unit vector. "unless" names a bool setting that,
 ##                 when on, leaves this one without effect. A point spec may
-##                 carry "min" and "max" points. A choice may carry
+##                 carry "min" and "max" points, "offset" (an offset between
+##                 two places in the stage, so up to twice a bound) and
+##                 "canvas" (set on the canvas, so no sliders). A choice may carry
 ##                 "option_labels" (translation keys, one per option) and
 ##                 "values" (what each option sets on the node, when not the
 ##                 option itself). "only" is [choice setting, option]: without
@@ -240,6 +247,10 @@ const CATALOGUE: Dictionary = {
 			"calm_sec": {"type": "number", "min": 2.0, "max": 20.0, "step": 0.5, "default": 8.0, "label": "STAGE_PARAM_CALM"},
 			"warning_sec": {"type": "number", "min": 1.0, "max": 5.0, "step": 0.5, "default": 1.5, "label": "STAGE_PARAM_WARNING"},
 			"gust_sec": {"type": "number", "min": 0.5, "max": 2.0, "step": 0.5, "default": 2.0, "label": "STAGE_PARAM_GUST"}}},
+	"TeleporterPair": {"scene": "res://scenes/parts/Teleporter.tscn", "pair": true, "label": "STAGE_PART_TELEPORTER_PAIR", "category": "Launch",
+		"placeable": true, "sized": false, "rotatable": false, "shows_direction": false, "cost": 2, "default_size": Vector2.ONE * TELEPORTER_RADIUS * 2.0,
+		"color": Color(0.4, 0.8, 1.0), "icon": "res://art/stage_parts/teleporter_pair.svg",
+		"params": {"exit": {"type": "point", "offset": true, "canvas": true, "required": true, "label": "STAGE_PARAM_EXIT"}}},
 	"MovingPlatform": {"scene": "res://scenes/parts/MovingPlatform.tscn", "mover": "path", "label": "STAGE_PART_MOVING_PLATFORM", "category": "Movers",
 		"placeable": true, "sized": true, "rotatable": false, "shows_direction": false, "cost": 2, "default_size": Vector2(192, 24),
 		"min_size": Vector2(64, 24), "color": Color(0.55, 0.6, 0.85), "icon": "res://art/stage_parts/moving_platform.svg",
@@ -320,6 +331,16 @@ const CATALOGUE: Dictionary = {
 			"away_sec": {"type": "number", "min": 1.0, "max": 30.0, "step": 0.5, "default": 3.0, "label": "STAGE_PARAM_RETURNS_AFTER"}}},
 }
 const PATCH_MIN_SIZE: Vector2 = Vector2(32, 8)
+const TELEPORTER_PAIR: String = "TeleporterPair"
+## #1407: the most pairs a stage takes, and the least between any two ends
+## (centre to centre), so a fighter is never in two rings or sent on again.
+const MAX_TELEPORTER_PAIRS: int = 4
+const TELEPORTER_MIN_GAP: float = 160.0
+## A portal's ring (Teleporter.gd) and a fighter's body (Player.tscn).
+const TELEPORTER_RADIUS: float = 30.0
+const FIGHTER_RADIUS: float = 24.0
+## One colour a pair, by its number; told apart by the number too.
+const PAIR_COLORS: Array[Color] = [Color(0.4, 0.8, 1.0), Color(1.0, 0.62, 0.0), Color(0.93, 0.45, 0.75), Color(0.94, 0.89, 0.26)]
 ## How near a rock's edge and ground count as touching, as physics does.
 const TOUCH_PX: float = 0.01
 ## Past either end of anything the editor or a falling rock reaches.
@@ -483,6 +504,83 @@ static func setting(part: Dictionary, key: String) -> Variant:
 	if params is Dictionary and (params as Dictionary).has(key):
 		return (params as Dictionary)[key]
 	return ((CATALOGUE[part["type"]]["params"] as Dictionary)[key] as Dictionary).get("default")
+
+## Whether `type` is the teleporter pair (#1407).
+static func is_pair(type: Variant) -> bool:
+	return bool((CATALOGUE.get(type, {}) as Dictionary).get("pair", false))
+
+## A pair's two ends in the world, "pos" first (JSON or normalised shape).
+static func pair_ends(part: Dictionary) -> PackedVector2Array:
+	var at: Vector2 = _point(part["pos"])
+	return PackedVector2Array([at, at + _point(part["params"]["exit"])])
+
+## The number of pair `parts[i]`, from 1 in the order of the file.
+static func pair_number(parts: Array, i: int) -> int:
+	var number: int = 1
+	for k in i:
+		if is_pair(parts[k].get("type")):
+			number += 1
+	return number
+
+static func pair_color(number: int) -> Color:
+	return PAIR_COLORS[(number - 1) % PAIR_COLORS.size()]
+
+static func pair_count(parts: Array) -> int:
+	return parts.filter(func(part: Dictionary) -> bool: return is_pair(part.get("type"))).size()
+
+## Why one end of a pair may not be at `at`, among `parts`: "bounds" (its ring
+## leaves the stage), "ground" (a fighter there would overlap solid ground),
+## "close" (another end is within TELEPORTER_MIN_GAP) or "". `others` are the
+## ends it must keep clear of.
+static func end_fault(parts: Array, at: Vector2, others: PackedVector2Array) -> String:
+	if absf(at.x) + TELEPORTER_RADIUS > BOUNDS_X + BOUNDS_SLACK or absf(at.y) + TELEPORTER_RADIUS > BOUNDS_Y + BOUNDS_SLACK:
+		return "bounds"
+	if in_ground(parts, at):
+		return "ground"
+	for other: Vector2 in others:
+		if at.distance_to(other) < TELEPORTER_MIN_GAP - BOUNDS_SLACK:
+			return "close"
+	return ""
+
+## Whether a fighter centred at `at` would overlap solid ground.
+static func in_ground(parts: Array, at: Vector2) -> bool:
+	for part: Dictionary in parts:
+		var outline: PackedVector2Array = _solid_outline(part)
+		if outline.size() < 3:
+			continue
+		if Geometry2D.is_point_in_polygon(at, outline):
+			return true
+		for k in outline.size():
+			if _off_segment(at, outline[k], outline[(k + 1) % outline.size()]) < FIGHTER_RADIUS - TOUCH_PX:
+				return true
+	return false
+
+## Which teleporter limit `parts` break: {} if none, else {"fault" ("count" or an
+## `end_fault()`), "part" (its index), "end" (0 or 1)}.
+static func pair_fault(parts: Array) -> Dictionary:
+	if pair_count(parts) > MAX_TELEPORTER_PAIRS:
+		return {"fault": "count", "part": -1, "end": 0}
+	var before := PackedVector2Array()
+	for i in parts.size():
+		if not is_pair(parts[i].get("type")):
+			continue
+		var ends: PackedVector2Array = pair_ends(parts[i])
+		for k in 2:
+			var fault: String = end_fault(parts, ends[k], before)
+			if fault != "":
+				return {"fault": fault, "part": i, "end": k}
+			before.append(ends[k])
+	return {}
+
+static func _pair_reason(found: Dictionary) -> String:
+	match String(found["fault"]):
+		"count":
+			return "too many teleporter pairs (the cap is %d)" % MAX_TELEPORTER_PAIRS
+		"close":
+			return "teleporter ends are too close (at least %d px apart)" % int(TELEPORTER_MIN_GAP)
+		"ground":
+			return "part %d (%s) has an end in solid ground" % [found["part"], TELEPORTER_PAIR]
+	return "part %d (%s) has an end out of bounds" % [found["part"], TELEPORTER_PAIR]
 
 ## Whether `type` is a surface patch (#1405).
 static func is_patch(type: Variant) -> bool:
@@ -1062,6 +1160,9 @@ static func validate(data: Variant) -> Dictionary:
 	var wind: String = wind_fault(clean_parts)
 	if wind != "":
 		return _reject(_wind_reason(wind))
+	var pairs: Dictionary = pair_fault(clean_parts)
+	if not pairs.is_empty():
+		return _reject(_pair_reason(pairs))
 	if typeof(d.get("spawns")) != TYPE_ARRAY:
 		return _reject("spawns must be an array")
 	var spawns: Array = d["spawns"]
@@ -1156,7 +1257,7 @@ static func check_param(spec: Dictionary, value: Variant) -> Dictionary:
 			var p: Variant = _vec(value)
 			if p == null:
 				return {"ok": false, "reason": "must be [x, y] numbers"}
-			if not _in_bounds(p):
+			if not _in_bounds(p * 0.5 if bool(spec.get("offset", false)) else p):
 				return {"ok": false, "reason": "is out of bounds"}
 			if spec.has("min") and (p.x < (spec["min"] as Vector2).x or p.y < (spec["min"] as Vector2).y
 					or p.x > (spec["max"] as Vector2).x or p.y > (spec["max"] as Vector2).y):

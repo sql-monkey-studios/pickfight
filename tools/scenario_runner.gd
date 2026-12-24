@@ -1533,6 +1533,8 @@ const SCENARIO_NAMES: PackedStringArray = [
 	"custom_ledge_waits_for_room_1406",
 	"custom_rock_width_landing_1406",
 	"stage_editor_rock_landings_1406",
+	"stage_def_teleporter_pair_1407",
+	"custom_teleporter_pair_sends_both_ways_1407",
 ]
 const ANGLE_TOLERANCE: float = 0.01
 const ROTATION_TOLERANCE: float = 0.001
@@ -5027,6 +5029,10 @@ func _run_scenario(name: String) -> Array[String]:
 			return await _scenario_custom_rock_width_landing_1406()
 		"stage_editor_rock_landings_1406":
 			return await _scenario_stage_editor_rock_landings_1406()
+		"stage_def_teleporter_pair_1407":
+			return await _scenario_stage_def_teleporter_pair_1407()
+		"custom_teleporter_pair_sends_both_ways_1407":
+			return await _scenario_custom_teleporter_pair_sends_both_ways_1407()
 		_:
 			return ["unknown scenario '%s'" % name]
 ## AC-1: for a spread of input vectors, the weapon's world angle equals the
@@ -76316,4 +76322,116 @@ func _scenario_stage_editor_rock_landings_1406() -> Array[String]:
 	_stage_editor_reset_1047()
 	editor.queue_free()
 	_scenario_completed = true
+	return failures
+
+# --- Issue #1407: custom stage teleporter pairs --------------------------------
+
+## A pair's one part: its first end at `at`, the other `exit` px from it.
+func _pair_1407(at: Array, exit: Array) -> Dictionary:
+	return {"type": "TeleporterPair", "pos": at, "params": {"exit": exit}}
+
+## A pair is one part holding both ends; a bad one is refused with a reason.
+## The fixture's floor has its top at y 188, so a fighter (24 px round) first
+## overlaps it below y 164.
+func _scenario_stage_def_teleporter_pair_1407() -> Array[String]:
+	var failures: Array[String] = []
+	var good: Dictionary = _pair_1407([-300.0, -200.0], [600.0, 0.0])
+	var row := func(count: int) -> Array:
+		var out: Array = []
+		for i in count:
+			out.append(_pair_1407([-800.0 + 200.0 * i, -200.0], [0.0, -200.0]))
+		return out
+	var half: Dictionary = {"type": "TeleporterPair", "pos": [0.0, -200.0]}
+	var sized: Dictionary = good.duplicate(true)
+	sized["size"] = [60.0, 60.0]
+	var turned: Dictionary = good.duplicate(true)
+	turned["rotation"] = 30.0
+	var third: Dictionary = good.duplicate(true)
+	third["params"]["exit2"] = [10.0, 0.0]
+	# [what, parts, the reason it is refused with ("" when accepted)]
+	var cases: Array = [
+		["a pair", [good], ""],
+		["ends 160 apart", [_pair_1407([0.0, -200.0], [160.0, 0.0])], ""],
+		["ends 159 apart", [_pair_1407([0.0, -200.0], [159.0, 0.0])], "too close"],
+		["ends at one spot", [_pair_1407([0.0, -200.0], [0.0, 0.0])], "too close"],
+		["close to another pair's end", [good, _pair_1407([-300.0, -350.0], [0.0, -300.0])], "too close"],
+		["four pairs", row.call(4), ""],
+		["five pairs", row.call(5), "too many teleporter pairs"],
+		["resting on the floor", [_pair_1407([0.0, 164.0], [0.0, -400.0])], ""],
+		["first end in the floor", [_pair_1407([0.0, 166.0], [0.0, -400.0])], "solid ground"],
+		["other end in the floor", [_pair_1407([0.0, -200.0], [0.0, 400.0])], "solid ground"],
+		["an end inside a circle", [_pair_1407([0.0, -500.0], [600.0, 0.0]),
+			{"type": "Circle", "pos": [600.0, -500.0], "size": [128.0, 128.0]}], "solid ground"],
+		["an end at the edge", [_pair_1407([3970.0, -200.0], [-600.0, 0.0])], ""],
+		["ends a stage's width apart", [_pair_1407([-3900.0, -200.0], [7800.0, 0.0])], ""],
+		["first end past the edge", [_pair_1407([3971.0, -200.0], [-600.0, 0.0])], "out of bounds"],
+		["other end past the edge", [_pair_1407([0.0, -200.0], [0.0, -2800.0])], "out of bounds"],
+		["half a pair", [half], "needs 'exit'"],
+		["an end not numbers", [_pair_1407([0.0, -200.0], ["a", 0.0])], "param 'exit' must be [x, y]"],
+		["an end not a list", [{"type": "TeleporterPair", "pos": [0.0, -200.0], "params": {"exit": 300.0}}], "param 'exit' must be"],
+		["a NaN end", [_pair_1407([0.0, -200.0], [NAN, 0.0])], "param 'exit' must be"],
+		["no first end", [{"type": "TeleporterPair", "params": {"exit": [300.0, 0.0]}}], "needs pos"],
+		["a sized pair", [sized], "takes no size"],
+		["a turned pair", [turned], "takes no rotation"],
+		["a third end", [third], "unknown param"]]
+	for case: Array in cases:
+		var res: Dictionary = StageDef1049.validate(_shape_def_1401(case[1]))
+		if bool(res["ok"]) != (case[2] == "") or (case[2] != "" and not String(res["reason"]).contains(case[2])):
+			failures.append("%s: accepted %s (%s)" % [case[0], res["ok"], res["reason"]])
+		elif bool(res["ok"]):
+			var again: Dictionary = StageDef1049.validate_text(JSON.stringify(StageDef1049.to_json_data(res["def"])))
+			if not bool(again["ok"]) or again["def"] != res["def"]:
+				failures.append("%s: did not round-trip: %s" % [case[0], again["reason"]])
+	var old: Dictionary = _stage_def_1049("Old")
+	if not bool(StageDef1049.validate(old)["ok"]):
+		failures.append("a schema 1 stage no longer opens")
+	if not bool(StageDef1049.validate(_stage_with_part_1398("Two", {"type": "BouncePad", "pos": [0.0, 80.0], "size": [120.0, 16.0]}))["ok"]):
+		failures.append("a schema 2 stage no longer opens")
+	(old["parts"] as Array).append(_pair_1407([0.0, -300.0], [300.0, 0.0]))
+	var res: Dictionary = StageDef1049.validate(old)
+	if bool(res["ok"]) or not String(res["reason"]).contains("unknown type"):
+		failures.append("schema 1 took a pair: %s" % res["reason"])
+	_scenario_completed = true
+	return failures
+
+## On a built custom stage a fighter goes in either end of a pair and comes out
+## of the other, keeping its velocity; each pair has its own number and colour.
+func _scenario_custom_teleporter_pair_sends_both_ways_1407() -> Array[String]:
+	var failures: Array[String] = []
+	var parts: Array = [_pair_1407([-300.0, -200.0], [600.0, -200.0]), _pair_1407([-300.0, -600.0], [600.0, 0.0])]
+	# [start, where it must come out]
+	for way: Array in [[Vector2(-300, -200), Vector2(300, -400)], [Vector2(300, -400), Vector2(-300, -200)],
+			[Vector2(-300, -600), Vector2(300, -600)], [Vector2(300, -600), Vector2(-300, -600)]]:
+		var stage: Node2D = _built_1406(parts)
+		if stage == null:
+			return ["the stage with two pairs was not built"]
+		var player: RigidBody2D = _spawn_player(stage, way[0])
+		player.linear_velocity = Vector2(120, 0)
+		var arrived: bool = false
+		var was: float = player.linear_velocity.x
+		for _tick in 10:
+			await physics_frame
+			if player.global_position.distance_to(way[1]) <= 12.0:
+				arrived = true
+				break
+			was = player.linear_velocity.x
+		if not arrived or absf(player.linear_velocity.x - was) > 5.0:
+			failures.append("from %s: at %s going %s, wanted out at %s" % [way[0], player.global_position, player.linear_velocity, way[1]])
+		# It does not bounce straight back.
+		await _await_ticks(20)
+		if player.global_position.distance_to(way[1]) > 100.0:
+			failures.append("from %s: went on to %s" % [way[0], player.global_position])
+		await _teardown(stage, false)
+	var stage: Node2D = _built_1406(parts)
+	var looks: Array = []
+	for path: String in ["Part1", "Part1B", "Part2", "Part2B"]:
+		var end: Node2D = stage.get_node_or_null(path) as Node2D
+		if end == null:
+			failures.append("no %s" % path)
+			continue
+		looks.append([end.get("number"), end.get("ring_color"), (end.get_node("Number") as Label).text])
+	if looks.size() == 4 and (looks[0] != looks[1] or looks[2] != looks[3] or looks[0][0] != 1 or looks[2][0] != 2
+			or looks[0][2] != "1" or looks[2][2] != "2" or looks[0][1] == looks[2][1]):
+		failures.append("the ends are numbered and coloured %s" % [looks])
+	await _teardown(stage)
 	return failures
