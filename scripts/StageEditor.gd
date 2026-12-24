@@ -174,6 +174,7 @@ const COPY_OFFSET: Vector2 = Vector2(32, 32)
 const ALIGN_SLACK_PX: float = 0.5
 const ALIGN_SHOW_SEC: float = 1.0
 const ALIGN_COLOR: Color = Color("ff5fd2")
+const TOOLBAR_UNDER_Y: float = 80.0
 const PANEL_WIDTH_PX: float = 380.0
 const TEXT_PX: int = 18
 ## The palette strip's height, which the canvas view keeps clear of.
@@ -4008,6 +4009,17 @@ func _build_toolbar() -> void:
 		get_viewport().gui_release_focus()
 		set_preview(not _preview))
 	row.add_child(_preview_button)
+	# A second, short bar (#1408): one long row would cover the middle of the canvas.
+	var under := PanelContainer.new()
+	under.name = "ToolbarUnder"
+	under.theme_type_variation = UiThemeScript.CREAM_PANEL
+	under.mouse_filter = Control.MOUSE_FILTER_STOP
+	under.mouse_force_pass_scroll_events = false
+	under.position = Vector2(16, TOOLBAR_UNDER_Y)
+	_ui_root.add_child(under)
+	var second := HBoxContainer.new()
+	second.add_theme_constant_override("separation", 6)
+	under.add_child(second)
 	for action: Array in [["BringFront", "STAGE_EDITOR_FRONT", bring_to_front], ["SendBack", "STAGE_EDITOR_TO_BACK", send_to_back],
 			["Keys", "STAGE_EDITOR_KEYS", show_keys]]:
 		var button: Button = ScreenKitScript.themed_button(tr(action[1]), UiThemeScript.SEG_BUTTON, action[0])
@@ -4016,7 +4028,7 @@ func _build_toolbar() -> void:
 		button.pressed.connect(func() -> void:
 			get_viewport().gui_release_focus()
 			call.call())
-		row.add_child(button)
+		second.add_child(button)
 
 func _build_panel() -> void:
 	var panel := PanelContainer.new()
