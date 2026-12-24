@@ -81,6 +81,10 @@ var _collision_shape: CollisionShape2D
 var _visual: Polygon2D
 var _detector: Area2D
 
+## The seams' colour (SOLID_COLOR darkened by 0.45) and width.
+const SEAM_COLOR: Color = Color(0.1925, 0.1925, 0.22, 1)
+const SEAM_WIDTH: float = 2.0
+
 func _ready() -> void:
 	_collision_shape = PartKitScript.add_rect_shape(self, size)
 
@@ -95,8 +99,8 @@ func _ready() -> void:
 	for i in seams.size():
 		var seam := Line2D.new()
 		seam.name = "Seam%d" % (i + 1)
-		seam.width = 2.0
-		seam.default_color = Color(SOLID_COLOR.darkened(0.45), 1.0)
+		seam.width = SEAM_WIDTH
+		seam.default_color = SEAM_COLOR
 		seam.points = seams[i]
 		_visual.add_child(seam)
 

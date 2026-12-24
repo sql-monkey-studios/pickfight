@@ -320,6 +320,10 @@ const CATALOGUE: Dictionary = {
 			"away_sec": {"type": "number", "min": 1.0, "max": 30.0, "step": 0.5, "default": 3.0, "label": "STAGE_PARAM_RETURNS_AFTER"}}},
 }
 const PATCH_MIN_SIZE: Vector2 = Vector2(32, 8)
+## How near a rock's edge and ground count as touching, as physics does.
+const TOUCH_PX: float = 0.01
+## Past either end of anything the editor or a falling rock reaches.
+const _FAR_PX: float = 100000.0
 const SHAPE_SCENE: String = "res://scenes/parts/ShapePart.tscn"
 ## The palette's tabs, in order; one with nothing in it is not shown.
 const CATEGORIES: Array[String] = ["Terrain", "Movers", "Launch", "Surfaces", "Hazards", "Markers"]
@@ -371,31 +375,86 @@ static func level_aim(degrees: float) -> float:
 static func hazard_kind(type: Variant) -> String:
 	return String((CATALOGUE.get(type, {}) as Dictionary).get("hazard", ""))
 
-## Where the rock of `parts[i]` lands: the y of the first solid ground under it
-## (a mover where it starts), as FallingRock finds it, or NAN with none. Ground
-## the column top is inside is passed by, as its ray passes it.
+## A part's solid outline as a round starts (a mover where it starts), empty for
+## one that is no ground.
+static func _solid_outline(part: Dictionary) -> PackedVector2Array:
+	var type: Variant = part.get("type")
+	if type == KILL_FLOOR or hazard_kind(type) != "" or wind_kind(type) in ["tunnel", "gust"]:
+		return PackedVector2Array()
+	# A fan's housing is solid.
+	return geometry_corners(part_geometry(part)) if wind_kind(type) == "fan" else world_outline(part)
+
+## The y from which and to which a circle moving down the line `x` touches the
+## edge `a`-`b`: (from, to), from > to when it never does.
+static func _touch_span(x: float, radius: float, a: Vector2, b: Vector2) -> Vector2:
+	var span := Vector2(INF, -INF)
+	for corner: Vector2 in [a, b]:
+		var dx: float = absf(corner.x - x)
+		if dx <= radius + TOUCH_PX:
+			var half: float = sqrt(maxf(radius * radius - dx * dx, 0.0))
+			span = Vector2(minf(span.x, corner.y - half), maxf(span.y, corner.y + half))
+	var side: Vector2 = (b - a).orthogonal().normalized() * radius
+	for way: float in [-1.0, 1.0]:
+		var at: Variant = Geometry2D.segment_intersects_segment(Vector2(x, -_FAR_PX), Vector2(x, _FAR_PX), a + side * way, b + side * way)
+		if at != null:
+			span = Vector2(minf(span.x, (at as Vector2).y), maxf(span.y, (at as Vector2).y))
+	return span
+
+## Where the rock of `parts[i]` lands, as a custom stage's FallingRock finds it:
+## the y of its lowest point where its width first meets solid ground, or NAN
+## with none. One that starts in ground (`rock_blocked()`) ends where it is.
 static func rock_landing(parts: Array, i: int) -> float:
 	var from: Vector2 = _point(parts[i]["pos"])
-	var to: Vector2 = from + Vector2(0.0, FallingRockScript.MAX_FALL_DISTANCE)
-	var best: float = NAN
+	var radius: float = (part_geometry(parts[i])["size"] as Vector2).x * 0.5
+	var depths: PackedFloat32Array = FallingRockScript.fall_depths(1.0 / Engine.physics_ticks_per_second)
+	var start: float = from.y + depths[0] # where the round first looks
+	var best: float = INF
 	for part: Dictionary in parts:
-		var type: Variant = part.get("type")
-		if type == KILL_FLOOR or hazard_kind(type) != "" or wind_kind(type) in ["tunnel", "gust"]:
+		var outline: PackedVector2Array = _solid_outline(part)
+		if outline.size() < 3:
 			continue
-		# A fan's housing is solid.
-		var outline: PackedVector2Array = geometry_corners(part_geometry(part)) if wind_kind(type) == "fan" else world_outline(part)
-		if outline.size() < 3 or Geometry2D.is_point_in_polygon(from, outline):
-			continue
+		if Geometry2D.is_point_in_polygon(Vector2(from.x, start), outline):
+			return from.y + radius
 		for k in outline.size():
-			var at: Variant = Geometry2D.segment_intersects_segment(from, to, outline[k], outline[(k + 1) % outline.size()])
-			if at != null and (is_nan(best) or (at as Vector2).y < best):
-				best = (at as Vector2).y
-	return best
+			var span: Vector2 = _touch_span(from.x, radius, outline[k], outline[(k + 1) % outline.size()])
+			if span.y < start or span.x >= best:
+				continue
+			if span.x <= start:
+				return from.y + radius
+			# A clip shorter than a tick's fall can be stepped over.
+			var tick: int = depths.bsearch(span.x - from.y - TOUCH_PX)
+			if tick < depths.size() and from.y + depths[tick] <= span.y + TOUCH_PX:
+				best = span.x
+	return best + radius if best - from.y <= FallingRockScript.MAX_FALL_DISTANCE else NAN
+
+## Whether a rock landing at `landing` (`rock_landing()`) starts in solid ground,
+## so it breaks the moment it falls.
+static func rock_blocked(part: Dictionary, landing: float) -> bool:
+	return landing <= _point(part["pos"]).y + (part_geometry(part)["size"] as Vector2).x * 0.5 + 1.0
+
+## Whether a fighter of body `radius` spawned at `spawn` falls on to the spikes
+## `parts[i]`: its body reaches them before ground under its middle catches it.
+static func drops_onto(parts: Array, i: int, spawn: Vector2, radius: float) -> bool:
+	var spikes: PackedVector2Array = geometry_corners(part_geometry(parts[i]))
+	var reached: float = INF
+	for k in spikes.size():
+		var span: Vector2 = _touch_span(spawn.x, radius, spikes[k], spikes[(k + 1) % spikes.size()])
+		if span.x <= span.y and span.y >= spawn.y:
+			reached = minf(reached, maxf(span.x, spawn.y))
+	if reached == INF:
+		return false
+	var feet := Vector2(spawn.x, reached + radius)
+	for part: Dictionary in parts:
+		var outline: PackedVector2Array = _solid_outline(part)
+		for k in outline.size():
+			if Geometry2D.segment_intersects_segment(spawn, feet, outline[k], outline[(k + 1) % outline.size()]) != null:
+				return false
+	return true
 
 ## Where hazard `parts[i]` can hurt, `grow` px wider all round: the spikes' box,
-## all a saw passes over, a rock's column down to where it lands. Empty for any
-## other part.
-static func hazard_area(parts: Array, i: int, grow: float) -> PackedVector2Array:
+## all a saw passes over, a rock's column down to where it lands (`landing`, if
+## `rock_landing()` is already known). Empty for any other part.
+static func hazard_area(parts: Array, i: int, grow: float, landing: Variant = null) -> PackedVector2Array:
 	var part: Dictionary = parts[i]
 	var pos: Vector2 = _point(part["pos"])
 	var geometry: Dictionary = part_geometry(part)
@@ -410,9 +469,11 @@ static func hazard_area(parts: Array, i: int, grow: float) -> PackedVector2Array
 			return _hull(disc, Transform2D(0.0, _point(setting(part, "travel"))) * disc)
 		"rock":
 			var half: float = (geometry["size"] as Vector2).x * 0.5 + grow
-			var floor_y: float = rock_landing(parts, i)
+			var floor_y: float = rock_landing(parts, i) if landing == null else float(landing)
 			if is_nan(floor_y):
 				floor_y = pos.y + FallingRockScript.MAX_FALL_DISTANCE
+			elif rock_blocked(part, floor_y):
+				floor_y = pos.y + half
 			return PackedVector2Array([pos + Vector2(-half, -half), pos + Vector2(half, -half), Vector2(pos.x + half, floor_y), Vector2(pos.x - half, floor_y)])
 	return PackedVector2Array()
 

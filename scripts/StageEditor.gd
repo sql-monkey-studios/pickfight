@@ -43,7 +43,8 @@ extends Node2D
 ##
 ## Hazards (#1406) are drawn with the parts' own outlines; a saw shows where it
 ## travels and a rock the column it falls down to its landing. One that would
-## hurt a fighter standing at a player spawn gets a red "!" and a line in the
+## hurt a fighter standing at a player spawn (or spikes one falls on to from a
+## spawn), or a rock starting in solid ground, gets a red "!" and a line in the
 ## side panel; it still saves.
 ##
 ## The side panel holds
@@ -250,6 +251,10 @@ var _name_edit: LineEdit
 var _status_label: Label
 var _counts_label: Label
 var _warning_label: Label
+## Each rock's `StageDef.rock_landing()` by part index, worked out once after a
+## `_refresh()`, and how many have been (#1406).
+var _landings: Dictionary = {}
+var _landings_built: int = 0
 ## `_weapon_warnings()` of the definition as `_refresh()` last saw it.
 var _warnings: Array[String] = []
 var _message_label: Label
@@ -385,7 +390,8 @@ func _warning_text() -> String:
 
 ## Which movers could crush someone (#1404): they pass through solid ground
 ## (any part but a mover, wind or hazard) or within a body of a player spawn.
-## A hazard (#1406) is "hazard" when a body at a spawn is where it can hurt.
+## A hazard (#1406) is "hazard" when a body at a spawn is where it can hurt, or
+## falls from a spawn on to it (spikes); a rock starting in ground is "blocked".
 func _crush_warnings() -> Array[String]:
 	var out: Array[String] = []
 	var solid: Array[PackedVector2Array] = []
@@ -399,9 +405,14 @@ func _crush_warnings() -> Array[String]:
 		var part: Dictionary = _parts()[i]
 		var why := PackedStringArray()
 		if StageDefScript.hazard_kind(part.get("type")) != "":
-			var area: PackedVector2Array = StageDefScript.hazard_area(_parts(), i, SPAWN_BODY_PX)
-			if _spawns().any(func(spawn: Variant) -> bool: return Geometry2D.is_point_in_polygon(_vec(spawn), area)):
+			var kind: String = StageDefScript.hazard_kind(part.get("type"))
+			var landing: Variant = _rock_landing(i) if kind == "rock" else null
+			var area: PackedVector2Array = StageDefScript.hazard_area(_parts(), i, SPAWN_BODY_PX, landing)
+			if _spawns().any(func(spawn: Variant) -> bool: return Geometry2D.is_point_in_polygon(_vec(spawn), area) \
+					or (kind == "spikes" and StageDefScript.drops_onto(_parts(), i, _vec(spawn), SPAWN_BODY_PX))):
 				why.append("hazard")
+			if kind == "rock" and StageDefScript.rock_blocked(part, landing):
+				why.append("blocked")
 		if StageDefScript.mover_kind(part.get("type")) != "":
 			var key: String = var_to_str(part)
 			var sweep: Dictionary = _sweeps.get(key, {})
@@ -440,15 +451,25 @@ static func _crosses(sweep: Dictionary, ground: PackedVector2Array) -> bool:
 func sweeps_built() -> int:
 	return _sweeps_built
 
+func _rock_landing(i: int) -> float:
+	if not _landings.has(i):
+		_landings[i] = StageDefScript.rock_landing(_parts(), i)
+		_landings_built += 1
+	return _landings[i]
+
+## How many rock landings have been worked out (a scenario's measure of the cache).
+func landings_built() -> int:
+	return _landings_built
+
 ## The warning of part `i`, as `_crush_warnings()` names it.
 func crush_warning(i: int) -> String:
 	return _crush[i] if i >= 0 and i < _crush.size() else ""
 
-## The side panel's lines about movers that could crush someone and hazards on
-## a spawn, "" without any.
+## The side panel's lines about movers that could crush someone, hazards on a
+## spawn and blocked rocks, "" without any.
 func crush_warning_text() -> String:
 	var lines := PackedStringArray()
-	for kind: String in ["ground", "spawn", "hazard"]:
+	for kind: String in ["ground", "spawn", "hazard", "blocked"]:
 		if _crush.any(func(why: String) -> bool: return why.contains(kind)):
 			lines.append(tr("STAGE_EDITOR_CRUSH_" + kind.to_upper()))
 	return "\n".join(lines)
@@ -670,7 +691,7 @@ func drawn_part(i: int) -> Dictionary:
 	if not art.is_empty(): # the outline the round draws (#1406)
 		geometry["art"] = art
 	if StageDefScript.hazard_kind(_parts()[i]["type"]) == "rock":
-		geometry["landing"] = StageDefScript.rock_landing(_parts(), i)
+		geometry["landing"] = _rock_landing(i)
 	var marked: bool = bool(StageDefScript.CATALOGUE[_parts()[i]["type"]]["shows_direction"])
 	geometry["chevron"] = _chevron(geometry) if marked else PackedVector2Array()
 	return geometry
@@ -2776,7 +2797,7 @@ func _draw_part(i: int, hovered: Dictionary) -> void:
 	if part["type"] == "CollapsingFloor": # its sections, as the round draws them
 		var frame := Transform2D(0.0, drawn["pos"] as Vector2)
 		for seam: PackedVector2Array in CollapsingFloorScript.seam_lines(drawn["size"]):
-			_world.draw_polyline(frame * seam, CollapsingFloorScript.SOLID_COLOR.darkened(0.45), 2.0)
+			_world.draw_polyline(frame * seam, CollapsingFloorScript.SEAM_COLOR, CollapsingFloorScript.SEAM_WIDTH)
 	var chevron: PackedVector2Array = drawn["chevron"]
 	if not chevron.is_empty():
 		_world.draw_polyline(chevron, UiThemeScript.INK, 7.0 / _zoom)
@@ -2828,10 +2849,8 @@ func _draw_reach(i: int) -> void:
 			for side: float in [-radius, radius]:
 				_world.draw_dashed_line(Vector2(pos.x + side, pos.y), Vector2(pos.x + side, end), line, 1.5 / _zoom, 10.0 / _zoom)
 			if not is_nan(landing): # the round's landing cross
-				var arm: float = radius * 0.9
-				var at := Vector2(pos.x, landing - radius * 0.3)
-				for way: float in [0.5, -0.5]:
-					_world.draw_line(at + Vector2(-arm, -arm * way), at + Vector2(arm, arm * way), line, 4.0)
+				for stroke: PackedVector2Array in FallingRockScript.cross_segments(radius):
+					_world.draw_polyline(Transform2D(0.0, Vector2(pos.x, landing)) * stroke, line, FallingRockScript.CROSS_WIDTH)
 
 ## Where a mover (#1404) goes, under the parts: a path mover's path, a dot at
 ## each point and its box there; a turning one's circle, or how far it tips.
@@ -3158,6 +3177,7 @@ func _build_panel() -> void:
 	column.add_child(foot)
 
 func _refresh() -> void:
+	_landings.clear()
 	_warnings = _weapon_warnings()
 	_crush = _crush_warnings()
 	if _preview_button != null:

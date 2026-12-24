@@ -669,7 +669,7 @@ STAGE_TAB_TERRAIN,Terrain,Gelände,Terrain,Terreno,Terreno,地形,地形,지형,
 STAGE_TAB_MOVERS,Movers,Bewegliches,Mobiles,Móviles,Móveis,移动机关,動く仕掛け,이동 장치,Подвижное
 STAGE_TAB_LAUNCH,Launch & wind,Sprung & Wind,Sauts et vent,Saltos y viento,Saltos e vento,弹射与风,ジャンプと風,발사와 바람,Броски и ветер
 STAGE_TAB_SURFACES,Surfaces,Oberflächen,Surfaces,Superficies,Superfícies,地面材质,床の種類,바닥,Покрытия
-STAGE_TAB_HAZARDS,Hazards,Gefahren,Dangers,Peligros,Perigos,危险物,危険物,위험 요소,Опасности
+STAGE_TAB_HAZARDS,Hazards,Gefahren,Dangers,Peligros,Perigos,陷阱,ワナ,위험 요소,Опасности
 STAGE_TAB_MARKERS,Markers,Markierungen,Repères,Marcadores,Marcadores,标记,マーカー,표식,Метки
 STAGE_EDITOR_CAPACITY,Capacity %d/%d,Kapazität %d/%d,Capacité %d/%d,Capacidad %d/%d,Capacidade %d/%d,容量 %d/%d,容量 %d/%d,용량 %d/%d,Объём %d/%d
 STAGE_EDITOR_OVER_CAPACITY,Stage full: this part needs %d capacity and %d is left,"Stage voll: Dieses Teil braucht %d Kapazität, frei sind %d","Stage plein : cet élément demande %d de capacité, il en reste %d",Escenario lleno: esta pieza necesita %d de capacidad y quedan %d,Fase cheia: esta peça precisa de %d de capacidade e restam %d,"关卡已满:此部件需要 %d 容量,只剩 %d",容量が足りません: このパーツには %d 必要で、残りは %d です,스테이지가 가득 찼어요: 이 부품은 용량 %d이(가) 필요한데 %d 남았어요,"Арена заполнена: детали нужно %d объёма, осталось %d"
@@ -741,7 +741,7 @@ STAGE_PARAM_BELT_DIRECTION,Runs,Laufrichtung,Sens,Sentido,Sentido,运行方向,�
 STAGE_OPTION_RIGHT,Right,Rechts,Droite,Derecha,Direita,向右,右,오른쪽,Вправо
 STAGE_OPTION_LEFT,Left,Links,Gauche,Izquierda,Esquerda,向左,左,왼쪽,Влево
 STAGE_PART_SPIKES,Spikes,Stacheln,Pics,Pinchos,Espinhos,尖刺,トゲ,가시,Шипы
-STAGE_PART_SAW,Saw,Säge,Scie,Sierra,Serra,电锯,回転ノコギリ,톱날,Пила
+STAGE_PART_SAW,Saw,Säge,Scie,Sierra,Serra,圆锯,回転ノコギリ,톱날,Пила
 STAGE_PART_FALLING_ROCK,Falling rock,Steinschlag,Chute de rocher,Roca que cae,Pedra que cai,落石,落石,낙석,Падающий камень
 STAGE_PART_BREAKABLE_WALL,Breakable wall,Brüchige Wand,Mur cassable,Muro rompible,Parede quebrável,可破坏墙,壊れる壁,부서지는 벽,Хрупкая стена
 STAGE_PART_COLLAPSING_FLOOR,Collapsing floor,Einsturzboden,Sol qui s’effondre,Suelo que se derrumba,Chão que desaba,坍塌地板,崩れる床,무너지는 바닥,Обваливающийся пол
@@ -757,3 +757,4 @@ STAGE_PARAM_COLLAPSE_AFTER,Gives way after (s),Bricht ein nach (s),S’effondre 
 STAGE_PARAM_RETURNS_AFTER,Returns after (s),Kehrt zurück nach (s),Revient après (s),Vuelve tras (s),Volta após (s),恢复时间 (秒),戻るまで (秒),돌아오는 시간 (초),Вернётся через (с)
 STAGE_EDITOR_SAW_OUT,The saw would leave the stage bounds,Die Säge würde aus der Stage fahren,La scie sortirait des limites,La sierra saldría de los límites,A serra sairia dos limites,电锯会移出边界,ノコギリが範囲外に出てしまいます,톱날이 범위를 벗어나요,Пила выйдет за границы
 STAGE_EDITOR_CRUSH_HAZARD,A hazard is on a player spawn: it would hurt someone there,Eine Gefahr liegt auf einem Startpunkt: Dort würde jemand verletzt,Un danger touche un point d’apparition : quelqu’un y serait blessé,Un peligro cae sobre un punto de aparición: heriría a alguien allí,Um perigo está num ponto de surgimento: machucaria alguém ali,有危险物盖住出生点：会伤到那里的人,危険物がスポーン地点にあります：そこにいる人がダメージを受けます,위험 요소가 스폰 지점에 있어요: 그곳에 있으면 다쳐요,Опасность на точке появления: она заденет игрока там
+STAGE_EDITOR_CRUSH_BLOCKED,A falling rock starts in solid ground: it breaks at once,Ein Steinschlag beginnt im festen Boden: Der Fels zerbricht sofort,Un rocher part d’un décor solide : il se brise aussitôt,Una roca empieza dentro de suelo sólido: se rompe al instante,Uma pedra começa dentro de chão sólido: quebra na hora,落石起点在实心地面里：会立刻碎掉,落石の開始位置が地面に重なっています：すぐに砕けます,낙석이 단단한 지형 안에서 시작해요: 바로 부서져요,Камень начинает падать внутри твёрдого грунта: он сразу разбивается
