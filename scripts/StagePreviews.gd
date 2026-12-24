@@ -49,6 +49,17 @@ static func draw_preview(def: Dictionary) -> Texture2D:
 				bounds = reach if first else bounds.merge(reach)
 				first = false
 			continue
+		if StageDefScript.is_pair(part.get("type")): # a disc an end, in its pair's colour (#1407)
+			var color: Color = StageDefScript.pair_color(StageDefScript.pair_number(def["parts"], (def["parts"] as Array).find(part)))
+			for end: Vector2 in StageDefScript.pair_ends(part):
+				var disc := PackedVector2Array()
+				for k in StageDefScript.CIRCLE_SIDES:
+					disc.append(end + Vector2.from_angle(TAU * k / StageDefScript.CIRCLE_SIDES) * StageDefScript.TELEPORTER_RADIUS)
+				shapes.append(disc)
+				kinds.append(color)
+				bounds = StageDefScript.outline_box(disc) if first else bounds.merge(StageDefScript.outline_box(disc))
+				first = false
+			continue
 		var corners: PackedVector2Array = StageDefScript.world_outline(part)
 		if corners.is_empty():
 			continue

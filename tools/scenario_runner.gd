@@ -1535,6 +1535,7 @@ const SCENARIO_NAMES: PackedStringArray = [
 	"stage_editor_rock_landings_1406",
 	"stage_def_teleporter_pair_1407",
 	"custom_teleporter_pair_sends_both_ways_1407",
+	"stage_editor_teleporter_pairs_1407",
 ]
 const ANGLE_TOLERANCE: float = 0.01
 const ROTATION_TOLERANCE: float = 0.001
@@ -5033,6 +5034,8 @@ func _run_scenario(name: String) -> Array[String]:
 			return await _scenario_stage_def_teleporter_pair_1407()
 		"custom_teleporter_pair_sends_both_ways_1407":
 			return await _scenario_custom_teleporter_pair_sends_both_ways_1407()
+		"stage_editor_teleporter_pairs_1407":
+			return await _scenario_stage_editor_teleporter_pairs_1407()
 		_:
 			return ["unknown scenario '%s'" % name]
 ## AC-1: for a spread of input vectors, the weapon's world angle equals the
@@ -69688,12 +69691,14 @@ func _scenario_stage_editor_every_placeable_part_1398() -> Array[String]:
 				failures.append("%s: '%s' is not in strings.csv in nine languages" % [type, label])
 		editor.pick_part(type)
 		_editor_click_1398(editor, Vector2(0, -300))
+		if bool(entry.get("pair", false)): # its other end (#1407)
+			_editor_click_1398(editor, Vector2(256, -300))
 		var def: Dictionary = editor.working_def()
 		var checked: Dictionary = StageDef1049.validate(def)
 		if (def["parts"] as Array).size() != 3 or not bool(checked["ok"]):
 			failures.append("%s: the default placement is invalid: %s" % [type, checked["reason"]])
 		for key: String in entry["params"]:
-			if editor.find_child("Param_" + key, true, false) == null:
+			if not bool(entry["params"][key].get("canvas", false)) and editor.find_child("Param_" + key, true, false) == null:
 				failures.append("%s: no control for '%s'" % [type, key])
 		var saved: Dictionary = editor.save_stage()
 		editor.new_stage()
@@ -76434,4 +76439,174 @@ func _scenario_custom_teleporter_pair_sends_both_ways_1407() -> Array[String]:
 			or looks[0][2] != "1" or looks[2][2] != "2" or looks[0][1] == looks[2][1]):
 		failures.append("the ends are numbered and coloured %s" % [looks])
 	await _teardown(stage)
+	return failures
+
+## Two clicks place a pair; either end drags; delete and copy act on both; each
+## edit is one undo step; a bad place is refused with a reason.
+func _scenario_stage_editor_teleporter_pairs_1407() -> Array[String]:
+	var failures: Array[String] = []
+	var editor: Node = await _shape_editor_1401()
+	_stages_dir_1047()
+	editor.set_stage_name("Pairs")
+	if not editor.palette_items("Launch").has("TeleporterPair"):
+		failures.append("the Launch tab holds %s" % [editor.palette_items("Launch")])
+	for row: Array in [["zh_CN", "STAGE_PART_TELEPORTER_PAIR", "成对传送门"], ["ja", "STAGE_PARAM_EXIT", "もう一方の出入口"]]:
+		var said: String = (load("res://translations/strings.%s.translation" % row[0]) as Translation).get_message(row[1])
+		if said != row[2]:
+			failures.append("%s %s is '%s', wanted '%s'" % [row[0], row[1], said, row[2]])
+	var base: int = (editor.working_def()["parts"] as Array).size()
+	var count := func() -> int: return (editor.working_def()["parts"] as Array).size() - base
+	var ends := func(i: int) -> Array: return Array(StageDef1049.pair_ends(editor.working_def()["parts"][base + i]))
+	var said_no := func(what: String, key: String) -> void:
+		var line: String = TranslationServer.translate(key).split("%")[0]
+		if line.begins_with("STAGE_") or not editor.message_text().begins_with(line):
+			failures.append("%s: said '%s', wanted %s" % [what, editor.message_text(), key])
+	var click := func(at: Vector2) -> void: _editor_click_1398(editor, at)
+	var start: int = editor.undo_depth()
+	editor.pick_part("TeleporterPair")
+	# The first click places nothing yet, and can be taken back.
+	click.call(Vector2(-400, -200))
+	editor.world_drag(Vector2(-200, -200))
+	var ghost: Dictionary = editor.ghost()
+	if count.call() != 0 or editor.undo_depth() != start or ghost.get("from") != Vector2(-400, -200) or ghost.get("pos") != Vector2(-200, -200):
+		failures.append("after one click: %d parts, ghost %s" % [count.call(), ghost])
+	editor.world_press(Vector2.ZERO, MOUSE_BUTTON_RIGHT)
+	editor.world_drag(Vector2(-200, -200))
+	if editor.ghost().has("from") or count.call() != 0:
+		failures.append("right-click kept the first end")
+	click.call(Vector2(-400, -200))
+	editor.undo()
+	editor.world_drag(Vector2(-200, -200))
+	if editor.ghost().has("from") or count.call() != 0:
+		failures.append("undo kept the first end")
+	click.call(Vector2(0, 200))
+	said_no.call("a first end in the ground", "STAGE_EDITOR_PAIR_IN_GROUND")
+	click.call(Vector2(-400, -200))
+	click.call(Vector2(-300, -200))
+	said_no.call("ends 100 apart", "STAGE_EDITOR_PAIR_TOO_CLOSE")
+	click.call(Vector2(200, -200))
+	if count.call() != 1 or editor.undo_depth() != start + 1 or ends.call(0) != [Vector2(-400, -200), Vector2(200, -200)] or editor.capacity_used() != 4:
+		failures.append("two clicks made %s in %d steps, capacity %d" % [editor.working_def()["parts"], editor.undo_depth(), editor.capacity_used()])
+		return failures
+	click.call(Vector2(-400, -400))
+	click.call(Vector2(200, -400))
+	var first: Dictionary = editor.drawn_part(base)
+	var second: Dictionary = editor.drawn_part(base + 1)
+	if first["number"] != 1 or second["number"] != 2 or first["color"] == second["color"]:
+		failures.append("the pairs are drawn %s %s and %s %s" % [first["number"], first["color"], second["number"], second["color"]])
+	var both: Dictionary = editor.working_def()
+	editor.undo()
+	if count.call() != 1:
+		failures.append("undo left %d pairs" % count.call())
+	editor.redo()
+	if editor.working_def() != both:
+		failures.append("redo did not bring the second pair back")
+	# What the editor draws is what the round builds.
+	var built: Node2D = StageBuilder1049.build(editor.working_def())["stage"]
+	for i in 2:
+		var drawn: Dictionary = editor.drawn_part(base + i)
+		for k in 2:
+			var node: Node2D = built.get_node("Part%d%s" % [base + i, ["", "B"][k]]) as Node2D
+			if node.position != drawn["ends"][k] or node.get("number") != drawn["number"] or node.get("ring_color") != drawn["color"]:
+				failures.append("pair %d end %d is built at %s %s" % [i, k, node.position, node.get("number")])
+	built.free()
+	# Either end drags, the other staying; one step each.
+	editor.set_tool("select")
+	var depth: int = editor.undo_depth()
+	_drag_1401(editor, Vector2(-400, -200), Vector2(-500, -100))
+	if ends.call(0) != [Vector2(-504, -104), Vector2(200, -200)] or editor.undo_depth() != depth + 1:
+		failures.append("dragging the first end: %s in %d steps" % [ends.call(0), editor.undo_depth() - depth])
+	_drag_1401(editor, Vector2(200, -200), Vector2(400, -104))
+	if ends.call(0) != [Vector2(-504, -104), Vector2(400, -104)] or editor.undo_depth() != depth + 2:
+		failures.append("dragging the other end: %s in %d steps" % [ends.call(0), editor.undo_depth() - depth])
+	depth = editor.undo_depth()
+	_drag_1401(editor, Vector2(400, -104), Vector2(400, 200))
+	said_no.call("dragged into the ground", "STAGE_EDITOR_PAIR_IN_GROUND")
+	if ends.call(0)[1] != Vector2(400, -104) or editor.undo_depth() != depth:
+		failures.append("dragged into the ground it is at %s" % [ends.call(0)])
+	_drag_1401(editor, Vector2(400, -104), Vector2(200, -400))
+	said_no.call("dragged on to another pair", "STAGE_EDITOR_PAIR_TOO_CLOSE")
+	_drag_1401(editor, Vector2(400, -104), Vector2(3990, -104))
+	said_no.call("dragged off the stage", "STAGE_EDITOR_PAIR_OUT")
+	if editor.set_param("exit", [10.0, 0.0]):
+		failures.append("an end 10 px off was taken")
+	# Deleting either end deletes both, one step.
+	for k in 2:
+		both = editor.working_def()
+		depth = editor.undo_depth()
+		editor.world_press(ends.call(1)[k], MOUSE_BUTTON_RIGHT)
+		if count.call() != 1 or editor.undo_depth() != depth + 1:
+			failures.append("deleting end %d left %d pairs in %d steps" % [k, count.call(), editor.undo_depth() - depth])
+		editor.undo()
+		if editor.working_def() != both:
+			failures.append("undo did not bring both ends back")
+	# Copying copies both, one step, by the key and by the card's button.
+	editor.select_at(ends.call(1)[1])
+	await process_frame
+	depth = editor.undo_depth()
+	var key := InputEventKey.new()
+	key.keycode = KEY_D
+	key.physical_keycode = KEY_D
+	key.ctrl_pressed = true
+	key.pressed = true
+	get_root().push_input(key, true)
+	await process_frame
+	if count.call() != 3 or editor.undo_depth() != depth + 1 or not bool(StageDef1049.validate(editor.working_def())["ok"]) \
+			or ends.call(2)[1] - ends.call(2)[0] != ends.call(1)[1] - ends.call(1)[0]:
+		failures.append("Ctrl+D made %d pairs in %d steps: %s" % [count.call(), editor.undo_depth() - depth, StageDef1049.validate(editor.working_def())["reason"]])
+	var button: Button = editor.find_child("CopyPair", true, false) as Button
+	if button == null or button.text.begins_with("STAGE_"):
+		failures.append("the card has no copy button")
+		return failures
+	button.pressed.emit()
+	if count.call() != 4 or editor.drawn_part(base + 3)["number"] != 4:
+		failures.append("the button made %d pairs" % count.call())
+	# No fifth, by click or copy.
+	depth = editor.undo_depth()
+	if editor.duplicate_selected() or editor.undo_depth() != depth:
+		failures.append("a fifth pair was copied")
+	said_no.call("a fifth copy", "STAGE_EDITOR_PAIR_TOO_MANY")
+	editor.pick_part("TeleporterPair")
+	click.call(Vector2(-600, -600))
+	said_no.call("a fifth pair", "STAGE_EDITOR_PAIR_TOO_MANY")
+	if count.call() != 4 or editor.ghost().has("from"):
+		failures.append("a fifth pair was started")
+	editor.frame_stage()
+	await process_frame
+	var def: Dictionary = editor.working_def()
+	# Ground moved over an end is warned of, and the stage is not saved.
+	editor.set_tool("select")
+	depth = editor.undo_depth()
+	_drag_1401(editor, Vector2(0, 200), ends.call(0)[0])
+	if editor.pair_warning_text() == "" or editor.pair_warning_text().begins_with("STAGE_") or bool(editor.save_stage()["ok"]):
+		failures.append("a platform over an end: warned '%s'" % editor.pair_warning_text())
+	await process_frame
+	editor.undo()
+	if editor.working_def() != def or editor.pair_warning_text() != "":
+		failures.append("undo left '%s'" % editor.pair_warning_text())
+	var preview: Image = StagePreviews1047.draw_preview(def).get_image()
+	var seen: int = 0
+	for y in preview.get_height():
+		for x in preview.get_width():
+			if preview.get_pixel(x, y).is_equal_approx(Color.hex(StageDef1049.pair_color(2).to_rgba32())):
+				seen += 1
+	if seen == 0:
+		failures.append("the preview does not show the pairs")
+	var saved: Dictionary = editor.save_stage()
+	if not bool(saved["ok"]):
+		failures.append("not saved: %s" % saved["reason"])
+	else:
+		editor.new_stage()
+		editor.open_key(saved["key"])
+		if editor.working_def() != def:
+			failures.append("reopened as %s, saved %s" % [editor.working_def(), def])
+	var went: Array = []
+	StageTestPlayEd1047.change_scene = func(path: String) -> void: went.append(path)
+	var problem: String = editor.test_play()
+	if problem != "" or went.is_empty():
+		failures.append("test play: '%s' %s" % [problem, went])
+	_stage_editor_reset_1047()
+	editor.queue_free()
+	CustomStages1047.dir_override = ""
+	_scenario_completed = true
 	return failures
