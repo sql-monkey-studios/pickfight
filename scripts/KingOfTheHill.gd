@@ -194,11 +194,17 @@ func is_standable(point: Vector2) -> bool:
 	var space: PhysicsDirectSpaceState2D = _space()
 	if space == null:
 		return true
+	return floor_holds(point, hill_radius, func(from: Vector2) -> bool:
+		var query := PhysicsRayQueryParameters2D.create(from, from + Vector2(0.0, FLOOR_REACH), 1)
+		return not space.intersect_ray(query).is_empty())
+
+## The floor rule of `is_standable()` for a hill of `radius` at `point`, with
+## `has_floor(from)` saying whether floor lies within `FLOOR_REACH` below `from`.
+## The stage editor warns by it (#1410), with no physics space of its own.
+static func floor_holds(point: Vector2, radius: float, has_floor: Callable) -> bool:
 	var found: int = 0
 	for frac: float in FLOOR_SAMPLES:
-		var from: Vector2 = point + Vector2(frac * hill_radius, 0.0)
-		var query := PhysicsRayQueryParameters2D.create(from, from + Vector2(0.0, FLOOR_REACH), 1)
-		if not space.intersect_ray(query).is_empty():
+		if has_floor.call(point + Vector2(frac * radius, 0.0)):
 			found += 1
 		elif frac == 0.0:
 			return false

@@ -355,23 +355,23 @@ const CATALOGUE: Dictionary = {
 			"away_sec": {"type": "number", "min": 1.0, "max": 30.0, "step": 0.5, "default": 3.0, "label": "STAGE_PARAM_RETURNS_AFTER"}}},
 	# Mode objects (#1410): what Soccer, Capture the Flag and King of the Hill play on.
 	"Goal": {"scene": "res://scenes/parts/GoalZone.tscn", "mode_object": true, "label": "STAGE_PART_GOAL", "category": "Markers",
-		"placeable": false, "sized": true, "rotatable": false, "shows_direction": false, "cost": 0, "default_size": Vector2(182, 170), "min_size": Vector2(96, 96),
+		"placeable": true, "sized": true, "rotatable": false, "shows_direction": false, "cost": 0, "default_size": Vector2(182, 170), "min_size": Vector2(96, 96),
 		"color": Color(0.9, 0.9, 0.9), "icon": "res://art/stage_parts/goal.svg",
 		"params": {"team": TEAM_PARAM}},
 	"Base": {"scene": "res://scenes/parts/BaseZone.tscn", "mode_object": true, "label": "STAGE_PART_BASE", "category": "Markers",
-		"placeable": false, "sized": true, "rotatable": false, "shows_direction": false, "cost": 0, "default_size": Vector2(308, 180), "min_size": Vector2(96, 96),
+		"placeable": true, "sized": true, "rotatable": false, "shows_direction": false, "cost": 0, "default_size": Vector2(308, 180), "min_size": Vector2(96, 96),
 		"color": Color(0.9, 0.9, 0.9), "icon": "res://art/stage_parts/base.svg",
 		"params": {"team": TEAM_PARAM}},
 	"Flag": {"scene": "res://scenes/parts/FlagSpot.tscn", "mode_object": true, "label": "STAGE_PART_FLAG", "category": "Markers",
-		"placeable": false, "sized": false, "rotatable": false, "shows_direction": false, "cost": 0, "default_size": Vector2(48, 48),
+		"placeable": true, "sized": false, "rotatable": false, "shows_direction": false, "cost": 0, "default_size": Vector2(48, 48),
 		"color": Color(0.9, 0.9, 0.9), "icon": "res://art/stage_parts/flag.svg",
 		"params": {"team": TEAM_PARAM}},
 	"BallSpawn": {"scene": "res://scenes/parts/BallSpot.tscn", "mode_object": true, "label": "STAGE_PART_BALL_SPAWN", "category": "Markers",
-		"placeable": false, "sized": false, "rotatable": false, "shows_direction": false, "cost": 0, "default_size": Vector2(48, 48),
+		"placeable": true, "sized": false, "rotatable": false, "shows_direction": false, "cost": 0, "default_size": Vector2(48, 48),
 		"color": Color.WHITE, "icon": "res://art/stage_parts/ball_spawn.svg",
 		"params": {}},
 	"HillSpot": {"scene": "res://scenes/parts/HillSpot.tscn", "mode_object": true, "label": "STAGE_PART_HILL_SPOT", "category": "Markers",
-		"placeable": false, "sized": false, "rotatable": false, "shows_direction": false, "cost": 0, "default_size": Vector2(48, 48),
+		"placeable": true, "sized": false, "rotatable": false, "shows_direction": false, "cost": 0, "default_size": Vector2(48, 48),
 		"color": Color(1.0, 0.85, 0.2), "icon": "res://art/stage_parts/hill_spot.svg",
 		"params": {}},
 }
@@ -573,6 +573,10 @@ static func level_aim(degrees: float) -> float:
 ## "spikes", "saw" or "rock" for a hazard part's `type` (#1406), else "".
 static func hazard_kind(type: Variant) -> String:
 	return String((CATALOGUE.get(type, {}) as Dictionary).get("hazard", ""))
+
+## The solid polygon of `part` as ground, or empty for one that is none (#1410).
+static func solid_outline(part: Dictionary) -> PackedVector2Array:
+	return PackedVector2Array() if is_pair(part.get("type")) else _solid_outline(part)
 
 ## A part's solid outline as a round starts (a mover where it starts), empty for
 ## one that is no ground.

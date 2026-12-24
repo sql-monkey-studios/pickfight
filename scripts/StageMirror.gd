@@ -9,6 +9,8 @@ const StageDefScript := preload("res://scripts/StageDef.gd")
 ## How far (px, degrees or a setting's own units) two items may be off and
 ## still be the same one: rounding, no more.
 const SLACK: float = 0.05
+## How far off the line x = 0 a goal, base or flag must be to be on a side.
+const LINE: float = 0.5
 ## Types a half turn leaves as they are.
 const HALF_TURN: Array[String] = ["Platform", "RoundedSlab", "Circle", "RotatingPlatform"]
 ## Choice settings with a handedness: mirrored, each takes its other option.
@@ -47,6 +49,13 @@ static func part(of: Dictionary, axis: float = 0.0) -> Dictionary:
 		elif HANDED.has(key):
 			var options: Array = spec["options"]
 			params[key] = options[1 - options.find(StageDefScript.setting(of, key))]
+		elif key == "team": # #1410: only across the line; flipped in place it stays
+			var from: float = float(of["pos"][0])
+			var to: float = float(out["pos"][0])
+			var options: Array = spec["options"]
+			var team: String = StageDefScript.setting(of, key)
+			var across: bool = minf(from, to) < -LINE and maxf(from, to) > LINE
+			params[key] = options[1 - options.find(team)] if across else team
 		elif key in ["flipped", "sweep_reverse"]:
 			params[key] = not bool(StageDefScript.setting(of, key))
 		elif not params.has(key):
@@ -115,10 +124,10 @@ static func find(items: Array, what: Variant) -> int:
 			return k
 	return -1
 
-## Whether an item is a part of the whole stage rather than of a place in it (a
-## stage gust): it has no other side, and is never copied.
+## Whether an item has no other side and is never copied: a part of the whole
+## stage rather than of a place in it (a stage gust), or the one ball (#1410).
 static func stage_wide(what: Variant) -> bool:
-	return what is Dictionary and StageDefScript.wind_kind(what["type"]) == "gust"
+	return what is Dictionary and (StageDefScript.wind_kind(what["type"]) == "gust" or what["type"] == "BallSpawn")
 
 ## The item of `items` that is the mirror of `items[i]` about x = 0, or -1:
 ## never `i` itself, the kill floor or one in `taken`.
