@@ -77,6 +77,14 @@ static func _wrap(checked: Dictionary) -> Dictionary:
 		return {"ok": false, "reason": checked["reason"], "stage": null}
 	return {"ok": true, "reason": "", "stage": _build_valid(checked["def"])}
 
+static func _node_name(stage_name: String) -> String:
+	var out: String = stage_name.validate_node_name()
+	return out if out != "" else "CustomStage"
+
+## The skyline seed Stage.gd gives a stage named `stage_name` without its own.
+static func skyline_seed(stage_name: String) -> int:
+	return hash(_node_name(stage_name))
+
 ## One part node from its catalogue entry (StageDef.CATALOGUE): the entry's scene,
 ## a shape's outline (#1401), else its size if sized, its rotation if given, and each param set on the node by
 ## its spec's "prop" (default: the param's name). A param left out takes its
@@ -140,8 +148,7 @@ static func _build_exit(node: Node2D, parts: Array, i: int) -> Node2D:
 static func _build_valid(def: Dictionary) -> Node2D:
 	var stage := Node2D.new()
 	stage.set_script(StageScript)
-	var node_name: String = String(def["name"]).validate_node_name()
-	stage.name = node_name if node_name != "" else "CustomStage"
+	stage.name = _node_name(def["name"])
 	stage.set_meta("custom_stage_name", def["name"])
 	stage.set_meta(DEF_META, StageDefScript.to_json_data(def))
 	var modes: Array = def["modes"]
@@ -150,6 +157,17 @@ static func _build_valid(def: Dictionary) -> Node2D:
 		for mode: String in modes:
 			weights[mode] = TAGGED_MODE_WEIGHT
 		stage.mode_weights = weights
+	# #1409: a Large stage, which the rotation gives only to big enough rounds.
+	if def.get("size", "") == StageDefScript.SIZE_LARGE:
+		stage.view_size = StageDefScript.LARGE_VIEW
+	# #1409: a chosen background shows just what was picked, without dressing.
+	var background: Dictionary = def.get("background", {})
+	if not background.is_empty():
+		stage.background_dressing = false
+		if background.has("layers"):
+			stage.background_layers = PackedStringArray(background["layers"])
+		stage.sky_preset = String(background.get("sky", ""))
+		stage.background_seed = int(background.get("seed", 0))
 	var parts: Array = def["parts"]
 	for i in parts.size():
 		var node: Node2D = _build_part(i, parts[i])

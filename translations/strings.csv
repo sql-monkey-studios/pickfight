@@ -781,3 +781,28 @@ STAGE_EDITOR_MIRROR,Mirror,Spiegeln,Miroir,Espejo,Espelho,镜像,ミラー,거�
 STAGE_EDITOR_FLIP,Flip,Umdrehen,Retourner,Voltear,Virar,翻转,反転,뒤집기,Отразить
 STAGE_EDITOR_COPY_LEFT,Copy left half,Links kopieren,Copier la gauche,Copiar izquierda,Copiar esquerda,复制左半边,左半分をコピー,왼쪽 복사,Копия слева
 STAGE_EDITOR_GROUP_TRAVEL,That would turn a travel past its limit,Damit würde ein Fahrweg zu lang,Cela dépasserait la limite d’un trajet,Eso pasaría del límite de un recorrido,Isso passaria do limite de um trajeto,这样会使移动距离超出上限,移動距離が上限を超えます,이동 거리가 한도를 넘게 돼요,Так ход превысит свой предел
+STAGE_EDITOR_SETUP,Stage setup,Stage-Einstellungen,Réglages du stage,Ajustes del escenario,Ajustes da fase,关卡设置,ステージ設定,스테이지 설정,Настройки арены
+STAGE_EDITOR_SIZE,Size,Größe,Taille,Tamaño,Tamanho,大小,サイズ,크기,Размер
+STAGE_EDITOR_SIZE_NORMAL,Normal,Normal,Normale,Normal,Normal,标准,通常,기본,Обычный
+STAGE_EDITOR_SIZE_LARGE,Large,Groß,Grande,Grande,Grande,大型,大型,대형,Большой
+STAGE_EDITOR_LARGE_NOTE,A Large stage is only picked for rounds of %d or more players. Test play works alone.,Eine große Stage kommt nur in Runden mit %d oder mehr Spielern dran. Testspielen geht auch allein.,Un grand stage n’est choisi que pour les manches de %d joueurs ou plus. Le test fonctionne en solo.,Un escenario grande solo sale en rondas de %d jugadores o más. La prueba funciona en solitario.,Uma fase grande só aparece em rodadas com %d jogadores ou mais. O teste funciona sozinho.,大型关卡只会在 %d 名或更多玩家的回合中出现。试玩可以单人进行。,大型ステージは%d人以上のラウンドでのみ選ばれます。テストプレイは1人でもできます。,대형 스테이지는 %d명 이상인 라운드에서만 선택됩니다. 테스트 플레이는 혼자서도 됩니다.,Большая арена выпадает только в раундах от %d игроков. Пробная игра работает и в одиночку.
+STAGE_EDITOR_LARGE_SCREEN_LABEL,"Large screen (%d×%d, %d+ players)","Großer Bildschirm (%d×%d, ab %d Spielern)","Grand écran (%d×%d, %d joueurs et plus)","Pantalla grande (%d×%d, %d+ jugadores)","Tela grande (%d×%d, %d+ jogadores)","大型屏幕(%d×%d,%d 人以上)",大型画面 (%d×%d、%d人以上),"대형 화면 (%d×%d, %d명 이상)","Большой экран (%d×%d, от %d игроков)"
+STAGE_EDITOR_KILL_ON_SCREEN,The kill floor is on screen. Move it below the screen outline.,Die Todeszone ist im Bild. Schiebe sie unter den Bildschirmrahmen.,Le sol mortel est à l’écran. Placez-le sous le cadre de l’écran.,El suelo letal se ve en pantalla. Muévelo bajo el contorno de la pantalla.,O chão mortal aparece na tela. Mova-o para baixo do contorno da tela.,"死亡地面出现在屏幕内,请移到屏幕框下方。",キル床が画面内にあります。画面枠より下に移動してください。,낙사 바닥이 화면 안에 있습니다. 화면 테두리 아래로 옮기세요.,Зона гибели видна на экране. Переместите её ниже рамки экрана.
+STAGE_EDITOR_SPAWN_OFF_SCREEN,A spawn is off screen.,Ein Startpunkt liegt außerhalb des Bildes.,Un point d’apparition est hors écran.,Hay un punto de aparición fuera de pantalla.,Um ponto de início está fora da tela.,有出生点在屏幕外。,画面外に出現位置があります。,화면 밖에 시작 지점이 있습니다.,Точка появления за пределами экрана.
+STAGE_EDITOR_BACKGROUND,Background layers,Hintergrundebenen,Plans du décor,Capas del fondo,Camadas do fundo,背景层,背景レイヤー,배경 레이어,Слои фона
+STAGE_LAYER_CLOUDS,Clouds,Wolken,Nuages,Nubes,Nuvens,云,雲,구름,Облака
+STAGE_LAYER_MOUNTAINS,Mountains,Berge,Montagnes,Montañas,Montanhas,山脉,山,산,Горы
+STAGE_LAYER_HILLS,Hills,Hügel,Collines,Colinas,Colinas,丘陵,丘,언덕,Холмы
+STAGE_LAYER_ROCKS,Rocks,Felsen,Rochers,Rocas,Rochas,岩石,岩,바위,Скалы
+STAGE_LAYER_CITY,City,Stadt,Ville,Ciudad,Cidade,城市,街,도시,Город
+STAGE_EDITOR_SKY,Sky,Himmel,Ciel,Cielo,Céu,天空,空,하늘,Небо
+STAGE_SKY_DEFAULT,Default (varies by round),Standard (wechselt je Runde),Par défaut (varie selon la manche),Predeterminado (varía según la ronda),Padrão (varia por rodada),默认(随回合变化),標準(ラウンドで変化),기본 (라운드마다 다름),По умолчанию (меняется)
+STAGE_SKY_TWILIGHT,Twilight,Abendrot,Crépuscule,Crepúsculo,Crepúsculo,暮色,夕暮れ,황혼,Сумерки
+STAGE_SKY_MIDNIGHT,Midnight,Mitternacht,Minuit,Medianoche,Meia-noite,午夜,真夜中,한밤,Полночь
+STAGE_SKY_FOREST,Forest,Wald,Forêt,Bosque,Floresta,森林,森,숲,Лес
+STAGE_SKY_EMBER,Ember,Glut,Braise,Brasa,Brasa,余烬,残り火,잉걸불,Угли
+STAGE_SKY_SLATE,Slate,Schiefer,Ardoise,Pizarra,Ardósia,石板灰,スレート,청회색,Сланец
+STAGE_EDITOR_SHUFFLE,Shuffle skyline,Skyline mischen,Mélanger l’horizon,Cambiar el horizonte,Embaralhar o horizonte,随机天际线,地平線を変える,스카이라인 섞기,Перемешать силуэт
+STAGE_EDITOR_SKYLINE_RESET,Original skyline,Ursprüngliche Skyline,Horizon d’origine,Horizonte original,Horizonte original,原始天际线,元の地平線,원래 스카이라인,Исходный силуэт
+STAGE_EDITOR_MODES,Modes this stage suits,Passende Modi,Modes adaptés,Modos adecuados,Modos indicados,适合的模式,合うモード,어울리는 모드,Подходящие режимы
+STAGE_EDITOR_MODES_NOTE,"Ticked modes pick this stage more often and the others only rarely. With none ticked, all pick it equally.","Angekreuzte Modi wählen diese Stage öfter, die anderen nur selten. Ohne Haken wählen alle sie gleich oft.","Les modes cochés choisissent ce stage plus souvent, les autres rarement. Sans coche, tous à égalité.","Los modos marcados eligen este escenario más a menudo y los demás rara vez. Sin marcas, todos por igual.","Os modos marcados escolhem esta fase com mais frequência e os outros raramente. Sem marcas, todos igual.","勾选的模式会更常选到此关卡,其他模式很少。全不勾选则一视同仁。",チェックしたモードではよく選ばれ、他のモードではまれになります。なしなら全モード同じです。,"선택한 모드에서는 자주, 다른 모드에서는 드물게 나옵니다. 선택이 없으면 모두 같습니다.","Отмеченные режимы выбирают эту арену чаще, остальные — редко. Без отметок — все поровну."

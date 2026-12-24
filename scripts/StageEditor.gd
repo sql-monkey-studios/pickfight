@@ -86,6 +86,12 @@ const FallingRockScript := preload("res://scripts/FallingRock.gd")
 const CollapsingFloorScript := preload("res://scripts/CollapsingFloor.gd")
 const ScreenKitScript := preload("res://scripts/ScreenKit.gd")
 const UiThemeScript := preload("res://scripts/UiTheme.gd")
+const StageRotationScript := preload("res://scripts/StageRotation.gd")
+const StageScript := preload("res://scripts/Stage.gd")
+const StageBackgroundScript := preload("res://scripts/StageBackground.gd")
+const StageBuilderScript := preload("res://scripts/StageBuilder.gd")
+const PaletteScript := preload("res://scripts/Palette.gd")
+const GameModesScript := preload("res://scripts/GameModes.gd")
 
 const TOOL_SELECT: String = "select"
 const TOOL_PLATFORM: String = "platform"
@@ -141,6 +147,10 @@ const LISTS: Array[String] = ["parts", "spawns", "weapon_spawns"]
 enum StepKind { PLAIN, REORDER, REWRITE }
 ## The normal screen, outlined about the origin for scale.
 const SCREEN_SIZE: Vector2 = Vector2(1600, 900)
+## #1409: where a kill floor goes when a Large view would bring it on screen,
+## as on the built-in large stages.
+const LARGE_KILL_FLOOR_Y: float = 700.0
+const SETUP_WIDTH_PX: float = 1040.0
 ## A new stage's name. Not translated: a stage's file key keeps only ASCII
 ## letters and digits (`CustomStages.file_key()`).
 const NEW_STAGE_NAME: String = "New stage"
@@ -317,12 +327,25 @@ var _overlay: Control
 var _confirm_action: Callable = Callable()
 var _confirm_cancel: Callable = Callable()
 var _file_dialog: FileDialog
+## The Stage setup popup's column (#1409), while that popup is open.
+var _setup: VBoxContainer
+## The flat canvas colour, under everything, and over it the chosen backdrop
+## (#1409) with what it was made from.
+var _canvas: Node2D
+var _backdrop: Node2D
+var _backdrop_key: Array = []
 
 func _ready() -> void:
 	_world = Node2D.new()
 	_world.name = "World"
 	_world.draw.connect(_draw_world)
 	add_child(_world)
+	_canvas = Node2D.new()
+	_canvas.name = "Canvas"
+	_canvas.z_as_relative = false
+	_canvas.z_index = StageBackgroundScript.Z + 1
+	_canvas.draw.connect(_draw_canvas)
+	_world.add_child(_canvas)
 	_build_ui()
 	if not StageTestPlayScript.editor_state.is_empty():
 		var state: Dictionary = StageTestPlayScript.editor_state.duplicate(true)
@@ -442,9 +465,230 @@ func weapon_warning_text() -> String:
 		lines.append(tr("STAGE_EDITOR_WEAPON_NO_GROUND"))
 	return "\n".join(lines)
 
+## #1409: what the stage's screen (Normal or Large) leaves wrong: a kill floor
+## a Large view shows, or a spawn outside the view.
+func view_warning_text() -> String:
+	var view: Vector2 = stage_view_size()
+	var lines := PackedStringArray()
+	var kill: int = _kill_floor_index()
+	if view != SCREEN_SIZE and kill >= 0 and _vec(_parts()[kill]["pos"]).y - KILL_SURFACE_RISE < view.y * 0.5:
+		lines.append(tr("STAGE_EDITOR_KILL_ON_SCREEN"))
+	if _spawns().any(func(spawn: Variant) -> bool: return not Rect2(-view * 0.5, view).has_point(_vec(spawn))):
+		lines.append(tr("STAGE_EDITOR_SPAWN_OFF_SCREEN"))
+	return "\n".join(lines)
+
+# --- Stage setup (#1409) ----------------------------------------------------------
+
+## The world view the stage's round shows: its screen outline.
+func stage_view_size() -> Vector2:
+	return StageDefScript.LARGE_VIEW if _def.get("size", "") == StageDefScript.SIZE_LARGE else SCREEN_SIZE
+
+## The fewest players the rotation gives a Large stage to.
+static func large_min_players() -> int:
+	return StageRotationScript.new().large_stage_min_players
+
+## Makes the stage Large or Normal, one undo step; false when it already is. A
+## kill floor the Large view would bring on screen moves below it in that step.
+func set_stage_size(large: bool) -> bool:
+	_end_drag()
+	if large == _def.has("size"):
+		return false
+	var before: Dictionary = working_def()
+	if large:
+		_def["size"] = StageDefScript.SIZE_LARGE
+		var kill: int = _kill_floor_index()
+		if kill >= 0:
+			var at: Vector2 = _vec(_parts()[kill]["pos"])
+			var top: float = at.y - KILL_SURFACE_RISE
+			if top >= SCREEN_SIZE.y * 0.5 and top < StageDefScript.LARGE_VIEW.y * 0.5:
+				_parts()[kill]["pos"] = _arr(Vector2(at.x, LARGE_KILL_FLOOR_Y))
+	else:
+		_def.erase("size")
+	_record(before)
+	_refresh()
+	return true
+
+## The chosen backdrop on the canvas, null while the stage keeps the default.
+func backdrop() -> Node2D:
+	return _backdrop
+
+## Makes the canvas backdrop again when what it shows has changed.
+func _sync_backdrop() -> void:
+	if _world == null:
+		return
+	var chosen: Dictionary = _def.get("background", {})
+	var key: Array = [] if chosen.is_empty() else [String(chosen.get("sky", "")),
+		PackedStringArray(chosen.get("layers", StageBackgroundScript.DEFAULT_LAYERS)),
+		int(chosen.get("seed", StageBuilderScript.skyline_seed(String(_def.get("name", ""))))), stage_view_size()]
+	if key == _backdrop_key:
+		return
+	_backdrop_key = key
+	if _backdrop != null:
+		_world.remove_child(_backdrop)
+		_backdrop.queue_free()
+		_backdrop = null
+	if key.is_empty():
+		return
+	# As the round makes it, at the first place in the rotation (a test play).
+	_backdrop = StageScript.make_backdrop(StageScript.mood_of(key[0], 0, false), StageScript.DEFAULT_SILHOUETTE,
+		key[1], key[2], key[3], 0, false)
+	if key[0] == "":
+		_backdrop.modulate = StagePreviewsScript.LIGHT_SKY_SHADE
+	_world.add_child(_backdrop)
+
+## Turns backdrop layer `kind` on or off, one undo step.
+func set_layer(kind: String, on: bool) -> bool:
+	if not StageBackgroundScript.KINDS.has(kind):
+		return false
+	var has: Array = _layers()
+	var layers: Array = Array(StageBackgroundScript.KINDS).filter(
+			func(k: String) -> bool: return on if k == kind else has.has(k))
+	return _set_background("layers", null if layers == Array(StageBackgroundScript.DEFAULT_LAYERS) else layers)
+
+func _layers() -> Array:
+	return (_def.get("background", {}) as Dictionary).get("layers", Array(StageBackgroundScript.DEFAULT_LAYERS))
+
+## Picks the sky preset `id`, "" for the default, one undo step.
+func set_sky(id: String) -> bool:
+	if id != "" and not PaletteScript.SKIES.has(id):
+		return false
+	return _set_background("sky", null if id == "" else id)
+
+## A new skyline, one undo step.
+func shuffle_skyline() -> bool:
+	var old: int = int((_def.get("background", {}) as Dictionary).get("seed", 0))
+	var made: int = old
+	while made == old:
+		made = randi_range(1, StageDefScript.MAX_SKYLINE_SEED)
+	return _set_background("seed", float(made)) # floats, as a loaded file's (`_as_floats()`)
+
+## Back to the skyline the stage's name gives.
+func reset_skyline() -> bool:
+	return _set_background("seed", null)
+
+## Sets one "background" key (null: leaves it out, the default).
+func _set_background(key: String, value: Variant) -> bool:
+	_end_drag()
+	var before: Dictionary = working_def()
+	var background: Dictionary = (_def.get("background", {}) as Dictionary).duplicate(true)
+	if value == null:
+		background.erase(key)
+	else:
+		background[key] = value
+	if background.is_empty():
+		_def.erase("background")
+	else:
+		_def["background"] = background
+	if before == _def:
+		return false
+	_record(before)
+	_refresh()
+	return true
+
+## The modes a custom stage can be tagged with: those the host can pick that
+## need nothing a stage file cannot hold. Soccer and Capture the Flag play only
+## stages with goals or bases (`needs_own_stages()`), so they are left out, and
+## Stock draws its stage evenly (`resolve_stock_pin()`), so a tag cannot favour one.
+static func offered_modes() -> Array[String]:
+	var out: Array[String] = []
+	for id: String in GameModesScript.IDS:
+		if GameModesScript.selectable(id) and not GameModesScript.needs_own_stages(id) \
+				and id != GameModesScript.STOCK:
+			out.append(id)
+	return out
+
+## Tags or untags the stage for mode `id`, one undo step. Tags the editor does
+## not offer stay as they are.
+func set_mode(id: String, on: bool) -> bool:
+	_end_drag()
+	var modes: Array = (_def.get("modes", []) as Array).duplicate()
+	if not offered_modes().has(id) or on == modes.has(id):
+		return false
+	var before: Dictionary = working_def()
+	if on:
+		modes.append(id)
+	else:
+		modes.erase(id)
+	if modes.is_empty():
+		_def.erase("modes")
+	else:
+		_def["modes"] = modes
+	_record(before)
+	_refresh()
+	return true
+
+## The size, background and modes, in one popup.
+func show_setup() -> void:
+	_apply_pending_angle()
+	_end_drag()
+	var column: VBoxContainer = _open_popup("Setup", SETUP_WIDTH_PX)
+	_setup = column
+	ScreenKitScript.popup_head(column, tr("STAGE_EDITOR_SETUP"), 34, close_popup)
+	var sizes: HFlowContainer = _setup_row(column, "STAGE_EDITOR_SIZE")
+	_setup_button(sizes, "Size_normal", tr("STAGE_EDITOR_SIZE_NORMAL"), set_stage_size.bind(false))
+	_setup_button(sizes, "Size_large", tr("STAGE_EDITOR_SIZE_LARGE"), set_stage_size.bind(true))
+	column.add_child(ScreenKitScript.themed_label(tr("STAGE_EDITOR_LARGE_NOTE") % large_min_players(), TEXT_PX,
+		UiThemeScript.HINT_LABEL, HORIZONTAL_ALIGNMENT_LEFT, "SizeNote", TextServer.AUTOWRAP_WORD_SMART))
+	var layers: HFlowContainer = _setup_row(column, "STAGE_EDITOR_BACKGROUND")
+	for kind: String in StageBackgroundScript.KINDS:
+		_setup_button(layers, "Layer_" + kind, tr("STAGE_LAYER_" + kind.to_upper()),
+			func() -> void: set_layer(kind, not _layers().has(kind)))
+	var skies: HFlowContainer = _setup_row(column, "STAGE_EDITOR_SKY")
+	for id: String in [""] + PaletteScript.SKIES.keys():
+		var sky_key: String = id if id != "" else "default"
+		_setup_button(skies, "Sky_" + sky_key, tr("STAGE_SKY_" + sky_key.to_upper()), set_sky.bind(id))
+	var skyline := HFlowContainer.new()
+	skyline.add_theme_constant_override("h_separation", 10)
+	column.add_child(skyline)
+	_setup_button(skyline, "Shuffle", tr("STAGE_EDITOR_SHUFFLE"), shuffle_skyline)
+	_setup_button(skyline, "SkylineReset", tr("STAGE_EDITOR_SKYLINE_RESET"), reset_skyline)
+	var modes: HFlowContainer = _setup_row(column, "STAGE_EDITOR_MODES")
+	for id: String in offered_modes():
+		_setup_button(modes, "Mode_" + id, GameModesScript.display_name(id),
+			func() -> void: set_mode(id, not (_def.get("modes", []) as Array).has(id)))
+	column.add_child(ScreenKitScript.themed_label(tr("STAGE_EDITOR_MODES_NOTE"), TEXT_PX,
+		UiThemeScript.HINT_LABEL, HORIZONTAL_ALIGNMENT_LEFT, "ModesNote", TextServer.AUTOWRAP_WORD_SMART))
+	_sync_setup()
+	(sizes.find_child("Size_normal", true, false) as Button).grab_focus()
+
+## A headed row of the setup popup, wrapping in a long language.
+func _setup_row(column: VBoxContainer, heading: String) -> HFlowContainer:
+	column.add_child(ScreenKitScript.themed_label(tr(heading), 20, UiThemeScript.INK_BOLD_LABEL))
+	var row := HFlowContainer.new()
+	row.add_theme_constant_override("h_separation", 10)
+	row.add_theme_constant_override("v_separation", 8)
+	column.add_child(row)
+	return row
+
+func _setup_button(row: Container, button_name: String, text: String, action: Callable) -> Button:
+	var button: Button = ScreenKitScript.themed_button(text, UiThemeScript.SEG_BUTTON, button_name, true)
+	button.add_theme_font_size_override("font_size", 20)
+	button.pressed.connect(func() -> void: action.call())
+	row.add_child(button)
+	return button
+
+## Shows the open setup popup's choices as the definition has them.
+func _sync_setup() -> void:
+	if _overlay == null or not is_instance_valid(_setup) or not _overlay.is_ancestor_of(_setup):
+		return
+	var large: bool = _def.has("size")
+	_show_chosen("Size_normal", not large)
+	_show_chosen("Size_large", large)
+	for kind: String in StageBackgroundScript.KINDS:
+		_show_chosen("Layer_" + kind, _layers().has(kind))
+	var sky: String = (_def.get("background", {}) as Dictionary).get("sky", "")
+	for id: String in [""] + PaletteScript.SKIES.keys():
+		_show_chosen("Sky_" + (id if id != "" else "default"), id == sky)
+	for id: String in offered_modes():
+		_show_chosen("Mode_" + id, (_def.get("modes", []) as Array).has(id))
+
+func _show_chosen(button_name: String, chosen: bool) -> void:
+	var button: Button = _setup.find_child(button_name, true, false) as Button
+	button.theme_type_variation = UiThemeScript.SEG_BUTTON_ON if chosen else UiThemeScript.SEG_BUTTON
+
 func _warning_text() -> String:
 	var lines := PackedStringArray()
-	for line: String in [weapon_warning_text(), crush_warning_text(), pair_warning_text()]:
+	for line: String in [weapon_warning_text(), crush_warning_text(), pair_warning_text(), view_warning_text()]:
 		if line != "":
 			lines.append(line)
 	return "\n".join(lines)
@@ -3843,6 +4087,7 @@ func _apply_view() -> void:
 	_world.scale = Vector2(_zoom, _zoom)
 	_world.position = _canvas_size() * 0.5 - _view_center * _zoom
 	_world.queue_redraw()
+	_canvas.queue_redraw()
 
 ## A screen (viewport) point in world px.
 func screen_to_world(p: Vector2) -> Vector2:
@@ -3878,6 +4123,8 @@ func frame_stage() -> void:
 			points.append_array(StageDefScript.world_outline(part))
 	for s: Variant in _spawns() + _weapon_spawns():
 		points.append(_vec(s))
+	if _def.has("size"): # a Large screen outline, and its label clear of the toolbars
+		points.append_array([-stage_view_size() * 0.5 - Vector2(0, 260), stage_view_size() * 0.5])
 	for p: Vector2 in points:
 		if first:
 			box = Rect2(p, Vector2.ZERO)
@@ -4080,15 +4327,33 @@ func _visible_world_rect() -> Rect2:
 	var a: Vector2 = screen_to_world(Vector2.ZERO)
 	return Rect2(a, vp / _zoom)
 
+## The flat canvas, under the parts. With a chosen backdrop it covers only what
+## lies outside its sky, where drifting clouds and ridge ends would show.
+func _draw_canvas() -> void:
+	var seen: Rect2 = _visible_world_rect()
+	if _backdrop == null:
+		_canvas.draw_rect(seen, CANVAS_COLOR)
+		return
+	var half: Vector2 = (StageBackgroundScript.VIEW_SIZE * 0.5 + Vector2.ONE * StageBackgroundScript.MARGIN) * _backdrop.scale.x
+	var left: float = minf(seen.position.x, -half.x)
+	var right: float = maxf(seen.end.x, half.x)
+	var top: float = minf(seen.position.y, -half.y)
+	var bottom: float = maxf(seen.end.y, half.y)
+	for side: Rect2 in [Rect2(left, top, right - left, -half.y - top), Rect2(left, half.y, right - left, bottom - half.y),
+			Rect2(left, -half.y, -half.x - left, half.y * 2.0), Rect2(half.x, -half.y, right - half.x, half.y * 2.0)]:
+		if side.has_area():
+			_canvas.draw_rect(side, CANVAS_COLOR)
+
 func _draw_world() -> void:
 	var view_rect: Rect2 = _visible_world_rect()
-	_world.draw_rect(view_rect, CANVAS_COLOR)
 	var bounds := Rect2(-StageDefScript.BOUNDS_X, -StageDefScript.BOUNDS_Y, StageDefScript.BOUNDS_X * 2.0, StageDefScript.BOUNDS_Y * 2.0)
 	_draw_grid(view_rect.intersection(bounds))
 	_world.draw_rect(bounds, BOUNDS_COLOR, false, 2.0 / _zoom)
-	var screen := Rect2(-SCREEN_SIZE * 0.5, SCREEN_SIZE)
+	var screen := Rect2(-stage_view_size() * 0.5, stage_view_size())
 	_world.draw_rect(screen, Color(UiThemeScript.SKY, 0.8), false, 2.0 / _zoom)
-	_draw_text(screen.position + Vector2(6, -8) / _zoom, tr("STAGE_EDITOR_SCREEN_LABEL"), 16, UiThemeScript.SKY)
+	var label: String = tr("STAGE_EDITOR_SCREEN_LABEL") if not _def.has("size") else \
+			tr("STAGE_EDITOR_LARGE_SCREEN_LABEL") % [int(screen.size.x), int(screen.size.y), large_min_players()]
+	_draw_text(screen.position + Vector2(6, -8) / _zoom, label, 16, UiThemeScript.SKY)
 	if _mirroring: # the centre line
 		_world.draw_dashed_line(Vector2(0, -StageDefScript.BOUNDS_Y), Vector2(0, StageDefScript.BOUNDS_Y), MIRROR_COLOR, 2.0 / _zoom, 14.0 / _zoom)
 	var hovered: Dictionary = item_at(_hover) if _hover_valid and _drag.is_empty() and _draft.is_empty() \
@@ -4580,7 +4845,20 @@ func _build_panel() -> void:
 	column.add_theme_constant_override("separation", 10)
 	panel.add_child(column)
 	column.add_child(ScreenKitScript.themed_label(tr("STAGE_EDITOR_TITLE"), 34, UiThemeScript.INK_HEADING_LABEL, HORIZONTAL_ALIGNMENT_LEFT, "Title"))
-	column.add_child(ScreenKitScript.themed_label(tr("STAGE_EDITOR_NAME"), TEXT_PX, UiThemeScript.INK_BOLD_LABEL))
+	# Stage setup (#1409) shares the name's heading row: in a long language the
+	# panel has no width to spare beside its other buttons, nor height for a row.
+	var named := HBoxContainer.new()
+	column.add_child(named)
+	var name_label: Label = ScreenKitScript.themed_label(tr("STAGE_EDITOR_NAME"), TEXT_PX, UiThemeScript.INK_BOLD_LABEL)
+	name_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	named.add_child(name_label)
+	var setup: Button = ScreenKitScript.themed_button(tr("STAGE_EDITOR_SETUP"), UiThemeScript.ACTION_BUTTON, "Setup")
+	setup.add_theme_font_size_override("font_size", 16)
+	setup.pressed.connect(func() -> void:
+		_apply_pending_angle()
+		get_viewport().gui_release_focus()
+		show_setup())
+	named.add_child(setup)
 	_name_edit = LineEdit.new()
 	_name_edit.name = "Name"
 	_name_edit.max_length = StageDefScript.MAX_NAME_LENGTH
@@ -4651,6 +4929,8 @@ func _refresh() -> void:
 		# The panel has no room for both in every language (#1402).
 		_help_label.visible = not _warning_label.visible
 		_message_label.text = _message
+	_sync_setup()
+	_sync_backdrop()
 	for tool_name: String in _tool_buttons:
 		(_tool_buttons[tool_name] as Button).theme_type_variation = UiThemeScript.SEG_BUTTON_ON if tool_name == _tool else UiThemeScript.SEG_BUTTON
 	_refresh_palette()

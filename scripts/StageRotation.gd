@@ -194,7 +194,8 @@ func stage_allowed(index: int) -> bool:
 	if _count_ok(index):
 		return true
 	for i in scenes.size():
-		if _fits_mode(i) and _count_ok(i):
+		# Only a switched-on stage counts as something else to play.
+		if _fits_mode(i) and _count_ok(i) and _stage_enabled(i):
 			return false
 	return true
 
