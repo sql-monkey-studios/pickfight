@@ -58,6 +58,28 @@ const NIGHT: Dictionary = {
 
 const MOODS: Array[Dictionary] = [DAYLIGHT, DUSK, PAPER]
 
+## #1409: the skies a custom stage may choose instead of its rotation mood, by
+## id. All dark and muted, as Dusk and Night are, each with its own platform
+## colour and a light rim, so fighters and platforms stay easy to see. They set
+## no "ink": players keep the one of the stage's place in the rotation.
+const SKIES: Dictionary = {
+	"twilight": {"name": "twilight", "sky_top": Color("#241d3a"), "sky_bottom": Color("#5a3a5e"),
+		"far": Color("#3a2c52"), "mid": Color("#4c3460"),
+		"platform": Color("#120f1d"), "kill": Color("#7cf2ff"), "platform_rim": Color("#d49a72")},
+	"midnight": {"name": "midnight", "sky_top": Color("#0a0d1f"), "sky_bottom": Color("#1c2547"),
+		"far": Color("#1a2140"), "mid": Color("#232b4f"),
+		"platform": Color("#2b3350"), "kill": Color("#ff6a4d"), "platform_rim": Color("#d2dcff")},
+	"forest": {"name": "forest", "sky_top": Color("#0f2420"), "sky_bottom": Color("#2c4a3e"),
+		"far": Color("#1d3a30"), "mid": Color("#264637"),
+		"platform": Color("#0b1512"), "kill": Color("#ff6a4d"), "platform_rim": Color("#a9d8b8")},
+	"ember": {"name": "ember", "sky_top": Color("#2a1418"), "sky_bottom": Color("#5e3330"),
+		"far": Color("#3f2226"), "mid": Color("#4d2a2a"),
+		"platform": Color("#150a0c"), "kill": Color("#7cf2ff"), "platform_rim": Color("#e0a878")},
+	"slate": {"name": "slate", "sky_top": Color("#1e2630"), "sky_bottom": Color("#47586a"),
+		"far": Color("#33414f"), "mid": Color("#3c4b5a"),
+		"platform": Color("#11161c"), "kill": Color("#ff6a4d"), "platform_rim": Color("#c7d6e6")},
+}
+
 ## The mood for the stage at `stage_index` in the rotation. A negative or
 ## unknown index (a stage loaded outside the rotation) gets Daylight.
 ## Issue #976: the ink (outlines, pupils) players are drawn with on the stage

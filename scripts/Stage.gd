@@ -28,13 +28,21 @@ var mood: Dictionary = {}
 @export var background_sky_bottom: Color = Color(0.2, 0.22, 0.28)
 ## What the nearest silhouette layer is tinted towards; further layers sit
 ## closer to the sky.
-@export var background_silhouette: Color = Color(0.12, 0.13, 0.18)
+@export var background_silhouette: Color = DEFAULT_SILHOUETTE
 ## Layer kinds, far to near: "clouds", "mountains", "hills", "rocks", "city".
-@export var background_layers: PackedStringArray = ["clouds", "mountains", "hills"]
+@export var background_layers: PackedStringArray = StageBackgroundType.DEFAULT_LAYERS
 ## Seeds the silhouettes' shapes; 0 derives one from the stage's name, so
 ## each stage's skyline is its own but the same every round.
 @export var background_seed: int = 0
+## #1409: a custom stage's chosen sky (a `Palette.SKIES` id), in place of the
+## rotation's mood; "" keeps the mood. The Night modifier still wins.
+@export var sky_preset: String = ""
+## Whether the flat dressing (#257) is drawn. A custom stage with a chosen
+## background has none, so it shows just what was picked (#1409).
+@export var background_dressing: bool = true
 @export_group("")
+
+const DEFAULT_SILHOUETTE: Color = Color(0.12, 0.13, 0.18)
 
 const BACKGROUND_NODE_NAME: String = "Background"
 
@@ -85,16 +93,11 @@ func _ready() -> void:
 	_mark_team_zones()
 	if get_node_or_null(BACKGROUND_NODE_NAME) != null:
 		return
-	var background: Node2D = StageBackgroundType.new()
-	background.name = BACKGROUND_NODE_NAME
 	var seed_value: int = background_seed if background_seed != 0 else hash(String(name))
-	mood = PaletteScript.NIGHT if night else PaletteScript.mood_for_stage(stage_index)
-	background.configure(mood["sky_top"], mood["sky_bottom"], background_silhouette,
-		background_layers, seed_value, get_view_rect().size)
-	background.far_hill = mood["far"]
-	background.mid_hill = mood["mid"]
-	background.use_hill_colours = true
-	background.configure_dressing(mood, stage_index)
+	mood = mood_of(sky_preset, stage_index, night)
+	var background: Node2D = make_backdrop(mood, background_silhouette, background_layers,
+		seed_value, get_view_rect().size, stage_index, background_dressing)
+	background.name = BACKGROUND_NODE_NAME
 	add_child(background)
 	# First in tree order as well as lowest in z, belt and braces.
 	move_child(background, 0)
@@ -112,6 +115,30 @@ func _ready() -> void:
 		for spawn in get_spawn_points():
 			lamp_points.append(spawn + Vector2(0.0, -220.0))
 		lighting.setup(lamp_points)
+
+## The palette mood of a stage at rotation place `index`: the Night one at
+## night, else its chosen sky (#1409), else the place's own.
+static func mood_of(preset: String, index: int, at_night: bool) -> Dictionary:
+	if at_night:
+		return PaletteScript.NIGHT
+	if not PaletteScript.SKIES.has(preset):
+		return PaletteScript.mood_for_stage(index)
+	var chosen: Dictionary = (PaletteScript.SKIES[preset] as Dictionary).duplicate()
+	chosen["ink"] = PaletteScript.ink_for(index, false)
+	return chosen
+
+## The backdrop node, not yet in the tree. The one way a round, the Online
+## joiner, the editor's canvas and a preview picture make it (#1409).
+static func make_backdrop(colours: Dictionary, silhouette: Color, layers: PackedStringArray,
+		seed_value: int, view: Vector2, index: int, dressing: bool) -> Node2D:
+	var background: Node2D = StageBackgroundType.new()
+	background.configure(colours["sky_top"], colours["sky_bottom"], silhouette, layers, seed_value, view)
+	background.far_hill = colours["far"]
+	background.mid_hill = colours["mid"]
+	background.use_hill_colours = true
+	if dressing:
+		background.configure_dressing(colours, index)
+	return background
 
 ## A team badge (the letter in ink on the team's colour) centred on each Soccer goal and each Capture the
 ## Flag base this stage has, so the sides are told apart by more than colour (#752).

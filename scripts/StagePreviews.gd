@@ -2,6 +2,12 @@ extends RefCounted
 ## Baked stage preview images (#647): art/stage_previews/<StageName>.png, made
 ## by tools/capture_stage_previews.gd. Consumers preload this script by path.
 const StageDefScript := preload("res://scripts/StageDef.gd")
+const StageBuilderScript := preload("res://scripts/StageBuilder.gd")
+const StageScript := preload("res://scripts/Stage.gd")
+const StageBackgroundScript := preload("res://scripts/StageBackground.gd")
+## #1409: how far a chosen background under the default sky is dimmed, here and
+## on the editor's canvas: that sky may be a light one, and parts are drawn pale.
+const LIGHT_SKY_SHADE: Color = Color(0.55, 0.55, 0.55)
 const DIR: String = "res://art/stage_previews"
 static func preview_path(stage_name: String) -> String:
 	return "%s/%s.png" % [DIR, stage_name]
@@ -24,7 +30,8 @@ const WIND: Color = Color(0.7, 0.85, 1.0)
 ## #1047: a drawn preview of a custom stage (a definition in JSON shape, as
 ## `StageDef.to_json_data()` gives), which has no baked art: sky, each part in
 ## its catalogue colour at its own angle (one-way ones lighter), the kill floor's
-## line and the spawn points, framed on their bounds. Null for anything that is
+## line and the spawn points, framed on their bounds, over the stage's chosen
+## background when it has one (#1409). Null for anything that is
 ## not a definition.
 static func draw_preview(def: Dictionary) -> Texture2D:
 	if not def.get("parts") is Array or not def.get("spawns") is Array:
@@ -88,10 +95,29 @@ static func draw_preview(def: Dictionary) -> Texture2D:
 	var scale: float = minf(SIZE.x / bounds.size.x, SIZE.y / bounds.size.y)
 	var offset: Vector2 = (Vector2(SIZE) - bounds.size * scale) * 0.5 - bounds.position * scale
 	var image := Image.create(SIZE.x, SIZE.y, false, Image.FORMAT_RGBA8)
+	var chosen: Dictionary = def["background"] if def.get("background") is Dictionary else {}
+	var sky: Array[Color] = [SKY_TOP, SKY_BOTTOM]
+	var mood: Dictionary = {}
+	var shade := Color.WHITE
+	if not chosen.is_empty():
+		var preset: String = String(chosen.get("sky", ""))
+		mood = StageScript.mood_of(preset, 0, false)
+		if preset == "":
+			shade = LIGHT_SKY_SHADE
+		sky = [(mood["sky_top"] as Color) * shade, (mood["sky_bottom"] as Color) * shade]
 	for y in SIZE.y:
-		image.fill_rect(Rect2i(0, y, SIZE.x, 1), SKY_TOP.lerp(SKY_BOTTOM, float(y) / SIZE.y))
+		image.fill_rect(Rect2i(0, y, SIZE.x, 1), sky[0].lerp(sky[1], float(y) / SIZE.y))
+	if not chosen.is_empty(): # the backdrop's own screen, filling the picture
+		var seed_value: int = int(chosen.get("seed", StageBuilderScript.skyline_seed(String(def.get("name", "")))))
+		var backdrop: Node2D = StageScript.make_backdrop(mood, StageScript.DEFAULT_SILHOUETTE,
+			PackedStringArray(chosen.get("layers", StageBackgroundScript.DEFAULT_LAYERS)), seed_value,
+			StageBackgroundScript.VIEW_SIZE, 0, false)
+		for silhouette: Dictionary in backdrop.silhouettes():
+			_fill_shape(image, silhouette["points"], SIZE.x / StageBackgroundScript.VIEW_SIZE.x, Vector2(SIZE) * 0.5,
+				(silhouette["colour"] as Color) * shade)
+		backdrop.free()
 	for area: PackedVector2Array in winds: # faint, and under the terrain
-		_fill_shape(image, area, scale, offset, SKY_TOP.lerp(SKY_BOTTOM, 0.5).lerp(WIND, 0.25))
+		_fill_shape(image, area, scale, offset, sky[0].lerp(sky[1], 0.5).lerp(WIND, 0.25))
 	for i in shapes.size():
 		_fill_shape(image, shapes[i], scale, offset, kinds[i])
 	if not is_nan(kill_y):
@@ -111,6 +137,8 @@ static func _fill_shape(image: Image, corners: PackedVector2Array, scale: float,
 	var box: Rect2 = StageDefScript.outline_box(points)
 	var first: int = clampi(floori(box.position.y), 0, SIZE.y - 1)
 	var last: int = clampi(ceili(box.end.y), first + 1, SIZE.y)
+	if box.end.y < 0.0 or box.position.y > SIZE.y: # off the picture
+		return
 	for y in range(first, last):
 		# A shape thinner than a pixel is read along its own middle.
 		var inset: float = minf(box.size.y * 0.25, 0.5)

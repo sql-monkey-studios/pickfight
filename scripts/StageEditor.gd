@@ -88,6 +88,9 @@ const ScreenKitScript := preload("res://scripts/ScreenKit.gd")
 const UiThemeScript := preload("res://scripts/UiTheme.gd")
 const StageRotationScript := preload("res://scripts/StageRotation.gd")
 const StageScript := preload("res://scripts/Stage.gd")
+const StageBackgroundScript := preload("res://scripts/StageBackground.gd")
+const StageBuilderScript := preload("res://scripts/StageBuilder.gd")
+const PaletteScript := preload("res://scripts/Palette.gd")
 
 const TOOL_SELECT: String = "select"
 const TOOL_PLATFORM: String = "platform"
@@ -325,12 +328,23 @@ var _confirm_cancel: Callable = Callable()
 var _file_dialog: FileDialog
 ## The Stage setup popup's column (#1409), while that popup is open.
 var _setup: VBoxContainer
+## The flat canvas colour, under everything, and over it the chosen backdrop
+## (#1409) with what it was made from.
+var _canvas: Node2D
+var _backdrop: Node2D
+var _backdrop_key: Array = []
 
 func _ready() -> void:
 	_world = Node2D.new()
 	_world.name = "World"
 	_world.draw.connect(_draw_world)
 	add_child(_world)
+	_canvas = Node2D.new()
+	_canvas.name = "Canvas"
+	_canvas.z_as_relative = false
+	_canvas.z_index = StageBackgroundScript.Z - 1
+	_canvas.draw.connect(func() -> void: _canvas.draw_rect(_visible_world_rect(), CANVAS_COLOR))
+	_world.add_child(_canvas)
 	_build_ui()
 	if not StageTestPlayScript.editor_state.is_empty():
 		var state: Dictionary = StageTestPlayScript.editor_state.duplicate(true)
@@ -493,6 +507,83 @@ func set_stage_size(large: bool) -> bool:
 	_refresh()
 	return true
 
+## The chosen backdrop on the canvas, null while the stage keeps the default.
+func backdrop() -> Node2D:
+	return _backdrop
+
+## Makes the canvas backdrop again when what it shows has changed.
+func _sync_backdrop() -> void:
+	if _world == null:
+		return
+	var chosen: Dictionary = _def.get("background", {})
+	var key: Array = [] if chosen.is_empty() else [String(chosen.get("sky", "")),
+		PackedStringArray(chosen.get("layers", StageBackgroundScript.DEFAULT_LAYERS)),
+		int(chosen.get("seed", StageBuilderScript.skyline_seed(String(_def.get("name", ""))))), stage_view_size()]
+	if key == _backdrop_key:
+		return
+	_backdrop_key = key
+	if _backdrop != null:
+		_world.remove_child(_backdrop)
+		_backdrop.queue_free()
+		_backdrop = null
+	if key.is_empty():
+		return
+	# As the round makes it, at the first place in the rotation (a test play).
+	_backdrop = StageScript.make_backdrop(StageScript.mood_of(key[0], 0, false), StageScript.DEFAULT_SILHOUETTE,
+		key[1], key[2], key[3], 0, false)
+	if key[0] == "":
+		_backdrop.modulate = StagePreviewsScript.LIGHT_SKY_SHADE
+	_world.add_child(_backdrop)
+
+## Turns backdrop layer `kind` on or off, one undo step.
+func set_layer(kind: String, on: bool) -> bool:
+	if not StageBackgroundScript.KINDS.has(kind):
+		return false
+	var has: Array = _layers()
+	var layers: Array = Array(StageBackgroundScript.KINDS).filter(
+			func(k: String) -> bool: return on if k == kind else has.has(k))
+	return _set_background("layers", null if layers == Array(StageBackgroundScript.DEFAULT_LAYERS) else layers)
+
+func _layers() -> Array:
+	return (_def.get("background", {}) as Dictionary).get("layers", Array(StageBackgroundScript.DEFAULT_LAYERS))
+
+## Picks the sky preset `id`, "" for the default, one undo step.
+func set_sky(id: String) -> bool:
+	if id != "" and not PaletteScript.SKIES.has(id):
+		return false
+	return _set_background("sky", null if id == "" else id)
+
+## A new skyline, one undo step.
+func shuffle_skyline() -> bool:
+	var old: int = int((_def.get("background", {}) as Dictionary).get("seed", 0))
+	var made: int = old
+	while made == old:
+		made = randi_range(1, StageDefScript.MAX_SKYLINE_SEED)
+	return _set_background("seed", float(made)) # floats, as a loaded file's (`_as_floats()`)
+
+## Back to the skyline the stage's name gives.
+func reset_skyline() -> bool:
+	return _set_background("seed", null)
+
+## Sets one "background" key (null: leaves it out, the default).
+func _set_background(key: String, value: Variant) -> bool:
+	_end_drag()
+	var before: Dictionary = working_def()
+	var background: Dictionary = (_def.get("background", {}) as Dictionary).duplicate(true)
+	if value == null:
+		background.erase(key)
+	else:
+		background[key] = value
+	if background.is_empty():
+		_def.erase("background")
+	else:
+		_def["background"] = background
+	if before == _def:
+		return false
+	_record(before)
+	_refresh()
+	return true
+
 ## The size, background and modes, in one popup.
 func show_setup() -> void:
 	_apply_pending_angle()
@@ -505,6 +596,19 @@ func show_setup() -> void:
 	_setup_button(sizes, "Size_large", tr("STAGE_EDITOR_SIZE_LARGE"), set_stage_size.bind(true))
 	column.add_child(ScreenKitScript.themed_label(tr("STAGE_EDITOR_LARGE_NOTE") % large_min_players(), TEXT_PX,
 		UiThemeScript.HINT_LABEL, HORIZONTAL_ALIGNMENT_LEFT, "SizeNote", TextServer.AUTOWRAP_WORD_SMART))
+	var layers: HFlowContainer = _setup_row(column, "STAGE_EDITOR_BACKGROUND")
+	for kind: String in StageBackgroundScript.KINDS:
+		_setup_button(layers, "Layer_" + kind, tr("STAGE_LAYER_" + kind.to_upper()),
+			func() -> void: set_layer(kind, not _layers().has(kind)))
+	var skies: HFlowContainer = _setup_row(column, "STAGE_EDITOR_SKY")
+	for id: String in [""] + PaletteScript.SKIES.keys():
+		var sky_key: String = id if id != "" else "default"
+		_setup_button(skies, "Sky_" + sky_key, tr("STAGE_SKY_" + sky_key.to_upper()), set_sky.bind(id))
+	var skyline := HFlowContainer.new()
+	skyline.add_theme_constant_override("h_separation", 10)
+	column.add_child(skyline)
+	_setup_button(skyline, "Shuffle", tr("STAGE_EDITOR_SHUFFLE"), shuffle_skyline)
+	_setup_button(skyline, "SkylineReset", tr("STAGE_EDITOR_SKYLINE_RESET"), reset_skyline)
 	_sync_setup()
 	(sizes.find_child("Size_normal", true, false) as Button).grab_focus()
 
@@ -531,6 +635,11 @@ func _sync_setup() -> void:
 	var large: bool = _def.has("size")
 	_show_chosen("Size_normal", not large)
 	_show_chosen("Size_large", large)
+	for kind: String in StageBackgroundScript.KINDS:
+		_show_chosen("Layer_" + kind, _layers().has(kind))
+	var sky: String = (_def.get("background", {}) as Dictionary).get("sky", "")
+	for id: String in [""] + PaletteScript.SKIES.keys():
+		_show_chosen("Sky_" + (id if id != "" else "default"), id == sky)
 
 func _show_chosen(button_name: String, chosen: bool) -> void:
 	var button: Button = _setup.find_child(button_name, true, false) as Button
@@ -3937,6 +4046,7 @@ func _apply_view() -> void:
 	_world.scale = Vector2(_zoom, _zoom)
 	_world.position = _canvas_size() * 0.5 - _view_center * _zoom
 	_world.queue_redraw()
+	_canvas.queue_redraw()
 
 ## A screen (viewport) point in world px.
 func screen_to_world(p: Vector2) -> Vector2:
@@ -4178,7 +4288,6 @@ func _visible_world_rect() -> Rect2:
 
 func _draw_world() -> void:
 	var view_rect: Rect2 = _visible_world_rect()
-	_world.draw_rect(view_rect, CANVAS_COLOR)
 	var bounds := Rect2(-StageDefScript.BOUNDS_X, -StageDefScript.BOUNDS_Y, StageDefScript.BOUNDS_X * 2.0, StageDefScript.BOUNDS_Y * 2.0)
 	_draw_grid(view_rect.intersection(bounds))
 	_world.draw_rect(bounds, BOUNDS_COLOR, false, 2.0 / _zoom)
@@ -4751,6 +4860,7 @@ func _refresh() -> void:
 		_help_label.visible = not _warning_label.visible
 		_message_label.text = _message
 	_sync_setup()
+	_sync_backdrop()
 	for tool_name: String in _tool_buttons:
 		(_tool_buttons[tool_name] as Button).theme_type_variation = UiThemeScript.SEG_BUTTON_ON if tool_name == _tool else UiThemeScript.SEG_BUTTON
 	_refresh_palette()

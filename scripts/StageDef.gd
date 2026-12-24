@@ -18,7 +18,12 @@ extends RefCounted
 ##    "spawns": [[-300, -40], ...],       # at least MIN_SPAWNS points
 ##    "weapon_spawns": [[0, -40]],        # optional, at most MAX_WEAPON_SPAWNS
 ##    "modes": ["stock"],                # optional mode tags, from GameModes.IDS
-##    "size": "large"}                   # optional, absent: the normal view (#1409)
+##    "size": "large",                   # optional, absent: the normal view (#1409)
+##    "background": {"layers": ["city"], "sky": "ember", "seed": 7}}  # optional, each key too
+##
+## #1409: "layers" are StageBackground.KINDS (kept far to near; [] is a bare
+## sky), "sky" a Palette.SKIES id and "seed" shapes the skyline (1 to
+## MAX_SKYLINE_SEED). Left out, a stage has the backdrop it always had.
 ##
 ## Every part type is one entry in CATALOGUE. A part's params are checked against
 ## its entry's param specs (see `check_param()`): a bool, a number with limits, one
@@ -71,6 +76,8 @@ const GameModesScript := preload("res://scripts/GameModes.gd")
 const WindLimitsScript := preload("res://scripts/WindLimits.gd")
 const MovingPlatformScript := preload("res://scripts/MovingPlatform.gd")
 const FallingRockScript := preload("res://scripts/FallingRock.gd")
+const StageBackgroundScript := preload("res://scripts/StageBackground.gd")
+const PaletteScript := preload("res://scripts/Palette.gd")
 
 const SCHEMA_VERSION: int = 2
 ## Schema 1 files still load (and are upgraded to SCHEMA_VERSION when read). They
@@ -86,6 +93,7 @@ const MAX_WEAPON_SPAWNS: int = 16
 ## same as most built-in large stages. Without the key a stage has the normal view.
 const SIZE_LARGE: String = "large"
 const LARGE_VIEW: Vector2 = Vector2(2240.0, 1260.0)
+const MAX_SKYLINE_SEED: int = 999999
 ## Every position (parts, spawns and weapon spawns) must lie inside
 ## +/- BOUNDS_X, +/- BOUNDS_Y.
 const BOUNDS_X: float = 4000.0
@@ -1214,7 +1222,47 @@ static func validate(data: Variant) -> Dictionary:
 		if typeof(d["size"]) != TYPE_STRING or d["size"] != SIZE_LARGE:
 			return _reject("size must be \"%s\" (leave it out for the normal view)" % SIZE_LARGE)
 		def["size"] = SIZE_LARGE
+	if d.has("background") and schema != SCHEMA_V1:
+		var checked: Dictionary = _check_background(d["background"])
+		if checked.has("reason"):
+			return _reject(checked["reason"])
+		if not (checked["background"] as Dictionary).is_empty():
+			def["background"] = checked["background"]
 	return {"ok": true, "reason": "", "def": def}
+
+## {"background"} with a file's "background" normalised (defaults dropped), or
+## {"reason"} why it is refused (#1409).
+static func _check_background(raw: Variant) -> Dictionary:
+	if typeof(raw) != TYPE_DICTIONARY:
+		return {"reason": "background must be an object"}
+	var given: Dictionary = raw
+	for key: Variant in given:
+		if not ["layers", "sky", "seed"].has(key):
+			return {"reason": "background has unknown field '%s'" % str(key)}
+	var out: Dictionary = {}
+	if given.has("layers"):
+		if typeof(given["layers"]) != TYPE_ARRAY:
+			return {"reason": "background layers must be an array"}
+		var picked: Array = []
+		for kind: Variant in given["layers"]:
+			if typeof(kind) != TYPE_STRING or not StageBackgroundScript.KINDS.has(kind):
+				return {"reason": "unknown background layer '%s'" % str(kind)}
+			if picked.has(kind):
+				return {"reason": "background layer '%s' is listed twice" % kind}
+			picked.append(kind)
+		var ordered: Array = Array(StageBackgroundScript.KINDS).filter(func(kind: String) -> bool: return picked.has(kind))
+		if ordered != Array(StageBackgroundScript.DEFAULT_LAYERS):
+			out["layers"] = ordered
+	if given.has("sky"):
+		if typeof(given["sky"]) != TYPE_STRING or not PaletteScript.SKIES.has(given["sky"]):
+			return {"reason": "unknown sky '%s'" % str(given["sky"])}
+		out["sky"] = String(given["sky"])
+	if given.has("seed"):
+		var value: Variant = given["seed"]
+		if not _is_int(value) or float(value) < 1.0 or float(value) > MAX_SKYLINE_SEED:
+			return {"reason": "background seed must be a whole number from 1 to %d" % MAX_SKYLINE_SEED}
+		out["seed"] = int(value)
+	return {"background": out}
 
 ## An accepted (normalised) definition back in its JSON shape: vectors as [x, y]
 ## arrays, ready for `JSON.stringify()` (#1049: sent to Online joiners; #1047:
@@ -1251,6 +1299,8 @@ static func to_json_data(def: Dictionary) -> Dictionary:
 		data["modes"] = (def["modes"] as Array).duplicate()
 	if def.has("size"):
 		data["size"] = String(def["size"])
+	if def.has("background"):
+		data["background"] = (def["background"] as Dictionary).duplicate(true)
 	return data
 
 ## Checks one param value against its spec from CATALOGUE. {"ok": true, "value"}

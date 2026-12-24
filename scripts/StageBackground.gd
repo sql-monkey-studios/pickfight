@@ -33,6 +33,8 @@ const MARGIN: float = 160.0
 
 ## Layer kinds a stage may list, far to near.
 const KINDS: PackedStringArray = ["clouds", "mountains", "hills", "rocks", "city"]
+## The layers a stage has unless it lists its own.
+const DEFAULT_LAYERS: PackedStringArray = ["clouds", "mountains", "hills"]
 
 ## How much of a camera move the nearest and furthest layer follow. 0 would
 ## be painted on the sky; 1 would be fixed to the world like the stage.
@@ -230,6 +232,18 @@ func _build() -> void:
 		_layers.append(layer)
 		_parallax.append(lerpf(FAR_PARALLAX, NEAR_PARALLAX, t))
 		_drift.append(drift)
+
+## The layers' silhouettes, far to near, in the backdrop's own (unscaled)
+## units, each {"points", "colour"}: for a picture drawn off screen
+## (StagePreviews.gd, #1409). Builds them when the node was never in the tree.
+func silhouettes() -> Array[Dictionary]:
+	if _sky == null:
+		_build()
+	var out: Array[Dictionary] = []
+	for layer: Node2D in _layers:
+		for child: Node in layer.get_children():
+			out.append({"points": (child as Polygon2D).polygon, "colour": (child as Polygon2D).color})
+	return out
 
 func _add_polygon(layer: Node2D, points: PackedVector2Array, colour: Color) -> void:
 	var poly := Polygon2D.new()
