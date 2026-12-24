@@ -140,6 +140,9 @@ var known_stages: PackedStringArray = []
 ## until switched on: `custom_stages_on` is a whitelist per mode key.
 var custom_stages: PackedStringArray = []
 var custom_stages_on: Dictionary = {}
+## #1410: mode id -> the custom stages built with what Soccer or Capture the
+## Flag needs, which those modes then offer (`StageRotation` fills it in).
+var custom_mode_stages: Dictionary = {}
 
 ## The one store the game uses. A `-s` run (scenarios) gets defaults, saving
 ## off, as `Sfx` does (#195).
@@ -196,7 +199,8 @@ static func game_mode_id(mode_id: String) -> String:
 
 ## The stages `mode_id` can use (#647): Soccer's pitches, Capture the Flag's
 ## halls, or for every other mode the general rotation (known stages minus
-## those five).
+## those five). A custom stage is in the general rotation, and Soccer and
+## Capture the Flag add the ones built for them (#1410).
 func stages_for_mode(mode_id: String) -> PackedStringArray:
 	var out := PackedStringArray()
 	var key: String = mode_key(mode_id)
@@ -207,7 +211,7 @@ func stages_for_mode(mode_id: String) -> PackedStringArray:
 			fits = SOCCER_STAGES.has(stage_name)
 		elif key == "capture_the_flag":
 			fits = CTF_STAGES.has(stage_name)
-		if fits:
+		if fits or _is_custom_for(key, stage_name):
 			out.append(stage_name)
 	return out
 
@@ -216,11 +220,16 @@ func _mode_has_stage(mode_id: String, stage_name: String) -> bool:
 	if not known_stages.has(stage_name):
 		return false
 	var key: String = mode_key(mode_id)
+	if _is_custom_for(key, stage_name):
+		return true
 	if key == "soccer":
 		return SOCCER_STAGES.has(stage_name)
 	if key == "capture_the_flag":
 		return CTF_STAGES.has(stage_name)
 	return not (SOCCER_STAGES.has(stage_name) or CTF_STAGES.has(stage_name))
+
+func _is_custom_for(key: String, stage_name: String) -> bool:
+	return (custom_mode_stages.get(key, PackedStringArray()) as PackedStringArray).has(stage_name)
 
 func _stock_on_list() -> PackedStringArray:
 	var pool := stages_for_mode("stock")

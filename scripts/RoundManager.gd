@@ -555,6 +555,7 @@ func _show_round_countdown(step: int) -> void:
 	_screen().show_round_countdown(step)
 
 const StageBuilderScript := preload("res://scripts/StageBuilder.gd")
+const StageDefScript := preload("res://scripts/StageDef.gd")
 const CustomStagesScript := preload("res://scripts/CustomStages.gd")
 const SfxType := preload("res://scripts/Sfx.gd")
 
@@ -568,7 +569,7 @@ var load_custom_stages: Variant = null
 const StageTestPlayType := preload("res://scripts/StageTestPlay.gd")
 
 ## True while this game is the editor's test play: one stage, an offline Solo
-## Classic round, then back to the editor.
+## round of the editor's chosen mode (#1410), then back to the editor.
 var _test_play: bool = false
 var _test_round_over: bool = false
 
@@ -653,7 +654,7 @@ func _swap_stage(changing: bool = false) -> void:
 		if _current_stage.get_parent() != null:
 			_current_stage.get_parent().remove_child(_current_stage)
 		_current_stage.queue_free()
-	_current_stage = stage_scenes[_stage_rotation.stage_index].instantiate()
+	_current_stage = _for_played_mode(stage_scenes[_stage_rotation.stage_index].instantiate())
 	_current_stage.set("stage_index", _stage_rotation.stage_index)
 	_match_stages.append(_stage_file_name(_stage_rotation.stage_index))
 	var night: bool = _roll_night()
@@ -666,6 +667,23 @@ func _swap_stage(changing: bool = false) -> void:
 			player.set_ink(ink)
 	_stage_spawn_points = _current_stage.get_spawn_points()
 	_fit_camera_to_stage()
+
+## A custom stage shows only the objects of the mode being played (#1410): one
+## holding another mode's is built again without them, and it is that definition
+## Online joiners are sent. Any other stage is handed back as it came.
+func _for_played_mode(stage: Node) -> Node:
+	var def: Dictionary = StageBuilderScript.def_of(stage)
+	if def.is_empty():
+		return stage
+	var kept: Dictionary = StageDefScript.for_mode(def, game_mode)
+	if (kept["parts"] as Array).size() == (def["parts"] as Array).size():
+		return stage
+	var built: Dictionary = StageBuilderScript.build(kept)
+	if not bool(built["ok"]):
+		push_error("RoundManager: '%s' without the other modes' objects: %s" % [def["name"], built["reason"]])
+		return stage
+	stage.free()
+	return built["stage"]
 
 ## Soccer and Capture the Flag (#646): after a score short of the target, play
 ## moves to another of the mode's stages that is switched on (never the same
@@ -2186,12 +2204,16 @@ func match_winner_team() -> int:
 
 ## How many teams the host chose for the next match (2 to 4).
 func _requested_team_count() -> int:
+	if _test_play:
+		return TeamsScript.MIN_COUNT
 	if _controller_server != null and _controller_server.has_method("team_count"):
 		return TeamsScript.clamp_count(int(_controller_server.team_count()))
 	return TeamsScript.MIN_COUNT
 
 ## Whether the host phone has chosen Teams for the next match.
 func _requested_team_mode() -> bool:
+	if _test_play:
+		return GameModesScript.is_teams_only(StageTestPlayType.mode)
 	return _controller_server != null and _controller_server.has_method("team_mode") and bool(_controller_server.team_mode())
 
 ## Who would be on which team if the match started now: the phones' picks,
@@ -3047,7 +3069,7 @@ func _rules_state() -> Dictionary:
 ## `game_mode` set directly (the scenario seam) is left alone.
 func _latch_game_mode() -> void:
 	if _test_play:
-		game_mode = GameModesScript.CLASSIC # a test plays the plain round, whatever the host picked (#1047)
+		game_mode = StageTestPlayType.mode # the editor's choice, whatever the host picked (#1047, #1410)
 		return
 	if not lobby_enabled or _controller_server == null or not _controller_server.has_method("game_mode"):
 		return

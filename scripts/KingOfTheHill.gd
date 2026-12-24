@@ -28,6 +28,8 @@ var round_manager: Node
 ## Where the hill is, in world space. Left at ZERO, `start_round()` puts it at
 ## the centre of the stage's spawn points.
 var hill_position: Vector2 = Vector2.ZERO
+## Whether something has said where the hill is, the centre included (#1410).
+var _hill_placed: bool = false
 ## Radius, px, of the hill: a live player whose centre is within it is on it.
 ## `start_round()` sets it from the stage's view width (#1198); this is the
 ## floor, the size on a normal 1600-wide view. The ring drawn, the capture test
@@ -117,9 +119,10 @@ func start_round(slots: Array[int]) -> void:
 	for slot: int in _slots:
 		hold_time[slot] = 0.0
 	_watch_players()
+	_hill_placed = hill_position != Vector2.ZERO
 	_load_stage_hill()
 	hill_radius = _radius_for_stage()
-	if hill_position == Vector2.ZERO and round_manager != null:
+	if not _hill_placed and round_manager != null:
 		var points: Array[Vector2] = round_manager._stage_spawn_points
 		if not points.is_empty():
 			var sum := Vector2.ZERO
@@ -191,11 +194,17 @@ func is_standable(point: Vector2) -> bool:
 	var space: PhysicsDirectSpaceState2D = _space()
 	if space == null:
 		return true
+	return floor_holds(point, hill_radius, func(from: Vector2) -> bool:
+		var query := PhysicsRayQueryParameters2D.create(from, from + Vector2(0.0, FLOOR_REACH), 1)
+		return not space.intersect_ray(query).is_empty())
+
+## The floor rule of `is_standable()` for a hill of `radius` at `point`, with
+## `has_floor(from)` saying whether floor lies within `FLOOR_REACH` below `from`.
+## The stage editor warns by it (#1410), with no physics space of its own.
+static func floor_holds(point: Vector2, radius: float, has_floor: Callable) -> bool:
 	var found: int = 0
 	for frac: float in FLOOR_SAMPLES:
-		var from: Vector2 = point + Vector2(frac * hill_radius, 0.0)
-		var query := PhysicsRayQueryParameters2D.create(from, from + Vector2(0.0, FLOOR_REACH), 1)
-		if not space.intersect_ray(query).is_empty():
+		if has_floor.call(point + Vector2(frac * radius, 0.0)):
 			found += 1
 		elif frac == 0.0:
 			return false
@@ -256,8 +265,9 @@ func _load_stage_hill() -> void:
 		return
 	hill_spots = stage.get_hill_spots()
 	hill_moves = bool(stage.hill_moves) and hill_spots.size() > 1
-	if hill_position == Vector2.ZERO and not hill_spots.is_empty():
+	if not _hill_placed and not hill_spots.is_empty():
 		hill_position = hill_spots[0]
+		_hill_placed = true
 
 ## The hill radius for the current stage's view (#1198); the base radius with
 ## no stage to ask.

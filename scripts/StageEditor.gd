@@ -54,8 +54,13 @@ extends Node2D
 ##
 ## The side panel holds
 ## the name, a live status line (StageDef's reason, or "Ready to save") and
-## New / Open / Save / Import / Export / Test / Back to title. Modes are not
-## edited here; a loaded definition's `modes` are kept as they are.
+## New / Open / Save / Import / Export / Test / Back to title.
+##
+## Goals, bases, flags, the ball spawn and hill spots (#1410) are placed like any
+## part and drawn as a round draws them. One goal, base and flag per team (a new
+## one takes its side's), one ball. Setup ticks a mode only once the stage has
+## what it needs (`StageDef.mode_missing()`); an edit that breaks a ticked mode
+## unticks it in the same undo step (`_untick_broken()`).
 ##
 ## Multi-select and the clipboard (#1408): Shift-click or a dragged box select
 ## several, which move, turn, delete, copy, paste, duplicate and Alt-drag as one
@@ -92,6 +97,11 @@ const StageBackgroundScript := preload("res://scripts/StageBackground.gd")
 const StageBuilderScript := preload("res://scripts/StageBuilder.gd")
 const PaletteScript := preload("res://scripts/Palette.gd")
 const GameModesScript := preload("res://scripts/GameModes.gd")
+const TeamBadgeScript := preload("res://scripts/TeamBadge.gd")
+const CaptureTheFlagScript := preload("res://scripts/CaptureTheFlag.gd")
+const KingOfTheHillScript := preload("res://scripts/KingOfTheHill.gd")
+const SoccerScript := preload("res://scripts/Soccer.gd")
+const ModeZoneScript := preload("res://scripts/ModeZone.gd")
 
 const TOOL_SELECT: String = "select"
 const TOOL_PLATFORM: String = "platform"
@@ -113,6 +123,8 @@ const WEAPON_SPAWN_ITEM: String = "WeaponSpawn"
 const WEAPON_SPAWN_ICON: String = "res://art/stage_parts/weapon_spawn.svg"
 ## A weapon spawn's crate on the canvas: half its side in screen px, and its wood.
 const CRATE_HALF_PX: float = 13.0
+## Where `CaptureTheFlag.build_flag()` draws, about its spot (#1410).
+const FLAG_ART: Rect2 = Rect2(-4.0, -72.0, 46.0, 72.0)
 const CRATE_COLOR: Color = Color("c8894a")
 ## Half the height of KillFloor.tscn's box: its surface is this far above its "pos".
 const KILL_SURFACE_RISE: float = 20.0
@@ -320,6 +332,10 @@ var _landings: Dictionary = {}
 var _landings_built: int = 0
 ## `_weapon_warnings()` of the definition as `_refresh()` last saw it.
 var _warnings: Array[String] = []
+## `_mode_warnings()` as of the last refresh, and the nodes over the mode objects.
+var _mode_warns: Array[String] = []
+var _mode_marks: Node2D
+var _test_mode: String = GameModesScript.CLASSIC
 var _message_label: Label
 var _help_label: Label
 var _tool_buttons: Dictionary = {}
@@ -433,7 +449,7 @@ func _weapon_warnings() -> Array[String]:
 		if part.get("type") == StageDefScript.KILL_FLOOR:
 			surface = _vec(part["pos"]).y - KILL_SURFACE_RISE
 		elif not _weapon_spawns().is_empty() and not StageDefScript.is_wind(part.get("type")) \
-				and StageDefScript.hazard_kind(part.get("type")) == "":
+				and not StageDefScript.is_mode_object(part.get("type")) and StageDefScript.hazard_kind(part.get("type")) == "":
 			outlines.append(StageDefScript.world_outline(part))
 	for raw: Variant in _weapon_spawns():
 		var p: Vector2 = _vec(raw)
@@ -585,26 +601,30 @@ func _set_background(key: String, value: Variant) -> bool:
 	_refresh()
 	return true
 
-## The modes a custom stage can be tagged with: those the host can pick that
-## need nothing a stage file cannot hold. Soccer and Capture the Flag play only
-## stages with goals or bases (`needs_own_stages()`), so they are left out, and
-## Stock draws its stage evenly (`resolve_stock_pin()`), so a tag cannot favour one.
+## The modes a custom stage can be tagged with: those the host can pick, except
+## Stock, which draws its stage evenly (`resolve_stock_pin()`), so a tag cannot
+## favour one.
 static func offered_modes() -> Array[String]:
 	var out: Array[String] = []
 	for id: String in GameModesScript.IDS:
-		if GameModesScript.selectable(id) and not GameModesScript.needs_own_stages(id) \
-				and id != GameModesScript.STOCK:
+		if GameModesScript.selectable(id) and id != GameModesScript.STOCK:
 			out.append(id)
 	return out
 
 ## Tags or untags the stage for mode `id`, one undo step. Tags the editor does
-## not offer stay as they are.
+## not offer stay as they are. Ticking a mode the stage lacks objects for is
+## refused, saying what (#1410).
 func set_mode(id: String, on: bool) -> bool:
 	_end_drag()
 	var modes: Array = (_def.get("modes", []) as Array).duplicate()
 	if not offered_modes().has(id) or on == modes.has(id):
 		return false
 	var before: Dictionary = working_def()
+	if on and not StageDefScript.mode_missing(before, id).is_empty():
+		_refuse(missing_text(id))
+		_refresh()
+		return false
+	_clear_refusal()
 	if on:
 		modes.append(id)
 	else:
@@ -617,12 +637,69 @@ func set_mode(id: String, on: bool) -> bool:
 	_refresh()
 	return true
 
+## What the stage still lacks to be ticked for mode `id`, "" when nothing.
+func missing_text(id: String) -> String:
+	var missing: Array[String] = StageDefScript.mode_missing(working_def(), id)
+	if missing.is_empty():
+		return ""
+	var names := PackedStringArray()
+	for key: String in missing:
+		names.append(tr(key))
+	return _trf("STAGE_EDITOR_MODE_NEEDS", [GameModesScript.display_name(id), ", ".join(names)])
+
+## Unticks each ticked mode whose objects the edit from `before` broke, as part
+## of that edit's undo step, and says so (#1410). A tag that was unmet already
+## stays.
+func _untick_broken(before: Dictionary) -> void:
+	var modes: Array = (_def.get("modes", []) as Array).duplicate()
+	var now: Dictionary = working_def()
+	var names := PackedStringArray()
+	for id: String in offered_modes():
+		if modes.has(id) and (before.get("modes", []) as Array).has(id) \
+				and StageDefScript.mode_missing(before, id).is_empty() and not StageDefScript.mode_missing(now, id).is_empty():
+			modes.erase(id)
+			names.append(GameModesScript.display_name(id))
+	if names.is_empty():
+		return
+	if modes.is_empty():
+		_def.erase("modes")
+	else:
+		_def["modes"] = modes
+	_message = _trf("STAGE_EDITOR_MODE_UNTICKED", ", ".join(names))
+
+## Whether the King of the Hill hill moves between the hill spots, one undo step.
+func set_hill_moves(on: bool) -> bool:
+	_end_drag()
+	if on == bool(_def.get("hill_moves", false)):
+		return false
+	var before: Dictionary = working_def()
+	if on:
+		_def["hill_moves"] = true
+	else:
+		_def.erase("hill_moves")
+	_record(before)
+	_refresh()
+	return true
+
+## The mode Test plays: Classic ("") or a ticked one. Kept with the editor's
+## state, never in the file.
+func set_test_mode(id: String) -> bool:
+	if id != GameModesScript.CLASSIC and not (_def.get("modes", []) as Array).has(id):
+		return false
+	_test_mode = id
+	_refresh()
+	return true
+
+func test_mode() -> String:
+	return _test_mode if (_def.get("modes", []) as Array).has(_test_mode) else GameModesScript.CLASSIC
+
 ## The size, background and modes, in one popup.
 func show_setup() -> void:
 	_apply_pending_angle()
 	_end_drag()
 	var column: VBoxContainer = _open_popup("Setup", SETUP_WIDTH_PX)
 	_setup = column
+	column.add_theme_constant_override("separation", 10) # fits 900 px in every language
 	ScreenKitScript.popup_head(column, tr("STAGE_EDITOR_SETUP"), 34, close_popup)
 	var sizes: HFlowContainer = _setup_row(column, "STAGE_EDITOR_SIZE")
 	_setup_button(sizes, "Size_normal", tr("STAGE_EDITOR_SIZE_NORMAL"), set_stage_size.bind(false))
@@ -646,8 +723,16 @@ func show_setup() -> void:
 	for id: String in offered_modes():
 		_setup_button(modes, "Mode_" + id, GameModesScript.display_name(id),
 			func() -> void: set_mode(id, not (_def.get("modes", []) as Array).has(id)))
+	_setup_button(modes, "HillMoves", tr("STAGE_EDITOR_HILL_MOVES"),
+		func() -> void: set_hill_moves(not bool(_def.get("hill_moves", false))))
+	column.add_child(ScreenKitScript.themed_label("", TEXT_PX,
+		UiThemeScript.HINT_LABEL, HORIZONTAL_ALIGNMENT_LEFT, "ModesMissing", TextServer.AUTOWRAP_WORD_SMART))
 	column.add_child(ScreenKitScript.themed_label(tr("STAGE_EDITOR_MODES_NOTE"), TEXT_PX,
 		UiThemeScript.HINT_LABEL, HORIZONTAL_ALIGNMENT_LEFT, "ModesNote", TextServer.AUTOWRAP_WORD_SMART))
+	var tests: HFlowContainer = _setup_row(column, "STAGE_EDITOR_TEST_IN")
+	for id: String in [GameModesScript.CLASSIC] + offered_modes():
+		_setup_button(tests, "TestIn_" + (id if id != "" else "classic"), GameModesScript.display_name(id),
+			set_test_mode.bind(id))
 	_sync_setup()
 	(sizes.find_child("Size_normal", true, false) as Button).grab_focus()
 
@@ -679,8 +764,22 @@ func _sync_setup() -> void:
 	var sky: String = (_def.get("background", {}) as Dictionary).get("sky", "")
 	for id: String in [""] + PaletteScript.SKIES.keys():
 		_show_chosen("Sky_" + (id if id != "" else "default"), id == sky)
+	var ticked: Array = _def.get("modes", [])
+	var lacking := PackedStringArray()
 	for id: String in offered_modes():
-		_show_chosen("Mode_" + id, (_def.get("modes", []) as Array).has(id))
+		_show_chosen("Mode_" + id, ticked.has(id))
+		var missing: String = "" if ticked.has(id) else missing_text(id)
+		(_setup.find_child("Mode_" + id, true, false) as Button).disabled = missing != ""
+		if missing != "":
+			lacking.append(missing)
+	var note: Label = _setup.find_child("ModesMissing", true, false) as Label
+	note.text = "\n".join(lacking)
+	note.visible = not lacking.is_empty()
+	_show_chosen("HillMoves", bool(_def.get("hill_moves", false)))
+	for id: String in [GameModesScript.CLASSIC] + offered_modes():
+		var button_name: String = "TestIn_" + (id if id != "" else "classic")
+		_show_chosen(button_name, id == test_mode())
+		(_setup.find_child(button_name, true, false) as Button).visible = id == "" or ticked.has(id)
 
 func _show_chosen(button_name: String, chosen: bool) -> void:
 	var button: Button = _setup.find_child(button_name, true, false) as Button
@@ -688,7 +787,8 @@ func _show_chosen(button_name: String, chosen: bool) -> void:
 
 func _warning_text() -> String:
 	var lines := PackedStringArray()
-	for line: String in [weapon_warning_text(), crush_warning_text(), pair_warning_text(), view_warning_text()]:
+	for line: String in [weapon_warning_text(), crush_warning_text(), pair_warning_text(), view_warning_text(),
+			mode_warning_text()]:
 		if line != "":
 			lines.append(line)
 	return "\n".join(lines)
@@ -710,6 +810,7 @@ func _crush_warnings() -> Array[String]:
 	var solid: Array[PackedVector2Array] = []
 	for part: Dictionary in _parts():
 		if part.get("type") != StageDefScript.KILL_FLOOR and not StageDefScript.is_wind(part.get("type")) \
+				and not StageDefScript.is_mode_object(part.get("type")) \
 				and StageDefScript.mover_kind(part.get("type")) == "" and StageDefScript.hazard_kind(part.get("type")) == "":
 			solid.append(StageDefScript.world_outline(part))
 	var portals: Array[PackedVector2Array] = []
@@ -752,6 +853,58 @@ func _crush_warnings() -> Array[String]:
 		out.append(" ".join(why))
 	_sweeps = kept
 	return out
+
+## Why each part deserves a warning as a mode object (#1410): a hill spot with
+## too little floor under it for a round to use it ("no_floor"), a ball or flag
+## spot inside solid ground ("buried"), or "". The stage still saves.
+func _mode_warnings() -> Array[String]:
+	var out: Array[String] = []
+	var outlines: Array[PackedVector2Array] = []
+	for part: Dictionary in _parts():
+		var outline: PackedVector2Array = StageDefScript.solid_outline(part)
+		if not outline.is_empty():
+			outlines.append(outline)
+	var has_floor := func(from: Vector2) -> bool:
+		var to: Vector2 = from + Vector2(0.0, KingOfTheHillScript.FLOOR_REACH)
+		for outline: PackedVector2Array in outlines:
+			if Geometry2D.is_point_in_polygon(from, outline): # a ray from inside does not hit it
+				continue
+			for k in outline.size():
+				if Geometry2D.segment_intersects_segment(from, to, outline[k], outline[(k + 1) % outline.size()]) != null:
+					return true
+		return false
+	for part: Dictionary in _parts():
+		var why: String = ""
+		if part.get("type") == "HillSpot":
+			if not KingOfTheHillScript.floor_holds(_vec(part["pos"]), hill_radius(), has_floor):
+				why = "no_floor"
+		elif part.get("type") in ["BallSpawn", "Flag"]:
+			var p: Vector2 = _vec(part["pos"])
+			if Array(DIAGONALS).all(func(way: Vector2) -> bool: return outlines.any(func(outline: PackedVector2Array) -> bool:
+					return Geometry2D.is_point_in_polygon(p + way * BURIED_PROBE_PX, outline))):
+				why = "buried"
+		out.append(why)
+	return out
+
+## The warning of part `i`, as `_mode_warnings()` names it.
+func mode_warning(i: int) -> String:
+	return _mode_warns[i] if i >= 0 and i < _mode_warns.size() else ""
+
+## The side panel's lines about hill, ball and flag spots, "" without any.
+func mode_warning_text() -> String:
+	var lines := PackedStringArray()
+	if _mode_warns.has("no_floor"):
+		lines.append(tr("STAGE_EDITOR_HILL_NO_FLOOR"))
+	for i in _mode_warns.size():
+		if _mode_warns[i] == "buried":
+			var line: String = tr("STAGE_EDITOR_BALL_BURIED" if _parts()[i]["type"] == "BallSpawn" else "STAGE_EDITOR_FLAG_BURIED")
+			if not lines.has(line):
+				lines.append(line)
+	return "\n".join(lines)
+
+## The radius of this stage's hill, as a round on its screen has it.
+func hill_radius() -> float:
+	return KingOfTheHillScript.radius_for_view(stage_view_size().x)
 
 ## Whether a fighter at a player spawn would touch a teleporter end at `end`.
 func _end_on_spawn(end: Vector2) -> bool:
@@ -1134,6 +1287,7 @@ func _load_def(data: Dictionary, key: String) -> void:
 	_stroke.clear()
 	_path_for = -1
 	_preview = false
+	_test_mode = GameModesScript.CLASSIC
 	_clear_selection()
 	if _name_edit != null:
 		_name_edit.text = String(_def.get("name", ""))
@@ -1179,6 +1333,7 @@ func _record(before: Dictionary) -> void:
 	_last_action = ""
 	if before == _def:
 		return
+	_untick_broken(before)
 	_undo.append(before)
 	while _undo.size() > UNDO_CAP:
 		_undo.pop_front()
@@ -1401,14 +1556,20 @@ func item_at(p: Vector2) -> Dictionary:
 			return {"kind": "weapon_spawn", "index": i}
 	var parts: Array = _parts()
 	var tolerance: float = PICK_PX / _zoom
-	for air: bool in [false, true]: # a tunnel is all air, and lies under the terrain (#1403)
+	# Solid parts, then the mode objects' spots and zones (#1410), then the air.
+	for layer: int in [0, 1, 2, 3]: # a tunnel is all air, and lies under the terrain (#1403)
+		var air: bool = layer == 3
 		for i in range(parts.size() - 1, -1, -1):
 			if StageDefScript.is_pair(parts[i]["type"]): # either end (#1407)
-				var end: int = -1 if air else _pair_end_at(parts[i], p, tolerance * 0.5)
+				var end: int = -1 if layer != 0 else _pair_end_at(parts[i], p, tolerance * 0.5)
 				if end >= 0:
 					return {"kind": "part", "index": i, "end": end}
 				continue
-			if _is_box(i) and (StageDefScript.wind_kind(parts[i]["type"]) == "tunnel") == air and _part_has_point(parts[i], p, tolerance * 0.5):
+			var mode_object: bool = StageDefScript.is_mode_object(parts[i]["type"])
+			var on: int = 3 if StageDefScript.wind_kind(parts[i]["type"]) == "tunnel" else 0
+			if mode_object:
+				on = 2 if bool(StageDefScript.CATALOGUE[parts[i]["type"]]["sized"]) else 1
+			if _is_box(i) and on == layer and _part_has_point(parts[i], p, tolerance * 0.5):
 				return {"kind": "part", "index": i}
 	var kill: int = _kill_floor_index()
 	if kill >= 0 and absf(_vec(parts[kill]["pos"]).y - p.y) <= tolerance:
@@ -1422,6 +1583,8 @@ static func _part_has_point(part: Dictionary, p: Vector2, slack: float) -> bool:
 			if Geometry2D.get_closest_point_to_segment(p, outline[i], outline[(i + 1) % outline.size()]).distance_to(p) <= slack:
 				return true
 		return Geometry2D.is_point_in_polygon(p, outline)
+	if part["type"] == "Flag" and FLAG_ART.has_point(p - _vec(part["pos"])): # the flag as drawn
+		return true
 	var geometry: Dictionary = _drawn_geometry(part)
 	var local: Vector2 = Transform2D(float(geometry["angle"]), geometry["pos"] as Vector2).affine_inverse() * p
 	var size: Vector2 = geometry["size"]
@@ -2904,16 +3067,23 @@ func _add_part(type: String, rect: Rect2, laid: Dictionary = {}) -> bool:
 		else:
 			_lay(i, laid)
 		_hold_mover(i)
+		_assign_team(i, [])
+		var crowded: String = StageDefScript.mode_fault(_parts())
+		if crowded != "" and crowded != StageDefScript.mode_fault(before["parts"]):
+			_parts().remove_at(i)
+			_refuse(_mode_fault_text(crowded))
+			_refresh()
+			return false
 		var fault: String = StageDefScript.wind_fault(_parts())
 		if fault != "" or StageDefScript.mover_out_of_bounds(_parts()[i]):
 			_parts().remove_at(i)
 			_refuse(_wind_fault_text(fault) if fault != "" else tr("STAGE_EDITOR_PATH_OUT"))
 			_refresh()
 			return false
+		_message = ""
 		if not _push_undo(before):
 			_refresh()
 			return false
-		_message = ""
 		_sel_kind = "part"
 		_sel_index = _placed_at(_parts(), i, part)
 		_path_for = -1
@@ -2921,6 +3091,51 @@ func _add_part(type: String, rect: Rect2, laid: Dictionary = {}) -> bool:
 		return true
 	_refresh()
 	return false
+
+## Gives part `i`, a new goal, base or flag, the team of its side of x = 0, or
+## the other when that one is placed; `pending` are parts still to be given one.
+func _assign_team(i: int, pending: Array) -> void:
+	var part: Dictionary = _parts()[i]
+	if not _has_team(part):
+		return
+	var taken: Array = []
+	for k in _parts().size():
+		if k != i and not pending.has(k) and _parts()[k]["type"] == part["type"]:
+			taken.append(StageDefScript.setting(_parts()[k], "team"))
+	var team: String = "red" if _vec(part["pos"]).x <= LINE_SLACK else "blue"
+	if taken.has(team):
+		team = "blue" if team == "red" else "red"
+	_set_team(i, team)
+
+static func _has_team(part: Dictionary) -> bool:
+	return (StageDefScript.CATALOGUE[part["type"]]["params"] as Dictionary).has("team")
+
+## A new dictionary, as the part's may be shared with an earlier definition.
+func _set_team(i: int, team: String) -> void:
+	var params: Dictionary = (_parts()[i].get("params", {}) as Dictionary).duplicate()
+	params["team"] = team
+	_parts()[i]["params"] = params
+
+## The goal, base or flag that had team `team` takes the one part `i` had, so
+## there stays one of each.
+func _swap_team(i: int, had: String, team: String) -> void:
+	for k in _parts().size():
+		if k != i and _parts()[k]["type"] == _parts()[i]["type"] and StageDefScript.setting(_parts()[k], "team") == team:
+			_set_team(k, had)
+			return
+
+## Why one more mode object is refused (`StageDef.mode_fault()`), in words.
+func _mode_fault_text(fault: String) -> String:
+	match fault:
+		"goals":
+			return tr("STAGE_EDITOR_ONE_GOAL")
+		"bases":
+			return tr("STAGE_EDITOR_ONE_BASE")
+		"flags":
+			return tr("STAGE_EDITOR_ONE_FLAG")
+		"balls":
+			return tr("STAGE_EDITOR_ONE_BALL")
+	return _trf("STAGE_EDITOR_TOO_MANY_HILLS", StageDefScript.MAX_HILL_SPOTS)
 
 ## Adds a spawn at world point `p` (snapped unless `shift`); refused past
 ## StageDef.MAX_SPAWNS. True when added.
@@ -2951,10 +3166,10 @@ func add_weapon_spawn(p: Vector2, shift: bool = false) -> bool:
 	var before: Dictionary = working_def()
 	var at: Array = _arr(_clamp_point(snap(p, shift)))
 	_weapon_spawns().append(at)
+	_message = ""
 	if not _push_undo(before):
 		_refresh()
 		return false
-	_message = ""
 	_sel_kind = "weapon_spawn"
 	_sel_index = _placed_at(_weapon_spawns(), before["weapon_spawns"].size(), at)
 	_path_for = -1
@@ -3018,6 +3233,8 @@ func set_param(key: String, value: Variant, run: bool = false) -> bool:
 	var was: Dictionary = part.duplicate(true)
 	params[key] = new_value
 	part["params"] = params
+	if key == "team":
+		_swap_team(_sel_index, StageDefScript.setting(was, "team"), new_value)
 	if _limit_refused(_sel_index, was):
 		_refresh() # puts the control back
 		return false
@@ -3027,6 +3244,7 @@ func set_param(key: String, value: Variant, run: bool = false) -> bool:
 		if _mirror_refused(before, _undo.back()):
 			_refresh()
 			return false
+		_untick_broken(before)
 		_dirty = true
 	else:
 		if not _push_undo(before):
@@ -3369,6 +3587,9 @@ func _group_fault(before: Dictionary, changed: Array[int]) -> String:
 		return _trf("STAGE_EDITOR_TOO_MANY_SPAWNS", StageDefScript.MAX_SPAWNS)
 	if _weapon_spawns().size() > StageDefScript.MAX_WEAPON_SPAWNS:
 		return _trf("STAGE_EDITOR_TOO_MANY_WEAPON_SPAWNS", StageDefScript.MAX_WEAPON_SPAWNS)
+	var crowded: String = StageDefScript.mode_fault(parts)
+	if crowded != "" and crowded != StageDefScript.mode_fault(was):
+		return _mode_fault_text(crowded)
 	for point: Variant in _spawns() + _weapon_spawns():
 		if _vec(point) != _clamp_point(_vec(point)):
 			return tr("STAGE_EDITOR_GROUP_OUT")
@@ -3423,6 +3644,7 @@ func nudge(way: Vector2, fine: bool = false, repeat: bool = false) -> bool:
 		var prior: Dictionary = working_def()
 		done = _try_group(prior, selected_items(), delta, 0.0) and not _mirror_refused(prior, _undo.back())
 		if done:
+			_untick_broken(prior)
 			_dirty = true
 		_refresh()
 	else:
@@ -3526,6 +3748,10 @@ func _add_clipping(clip: Dictionary, delta: Vector2) -> bool:
 			added.append({"kind": list.trim_suffix("s"), "index": copies[list][k]})
 			if list == "parts":
 				changed.append(copies[list][k])
+	var pending: Array = changed.duplicate()
+	for i: int in changed: # a copied goal, base or flag takes a free team (#1410)
+		_assign_team(i, pending)
+		pending.erase(i)
 	# Patches copied by themselves are laid on a platform, as when placed or
 	# dragged; among other things they keep their places in the group.
 	var patches_only: bool = (clip["spawns"] + clip["weapon_spawns"]).is_empty() \
@@ -3745,6 +3971,15 @@ func _mirror(before: Dictionary, gone: Variant = null) -> String:
 				continue
 			var image: Variant = StageMirrorScript.item(now[i])
 			if not StageMirrorScript.same_footprint(now[i], image) and StageMirrorScript.find(now, image) < 0:
+				# An edited goal, base or flag: the other team's is its other
+				# side, wherever it stood (#1410). Both edited: left as they are.
+				var other: int = _other_team(now, image) if list == "parts" and i < was.size() else -1
+				if other >= 0:
+					if not edited.has(other):
+						now[other] = image
+						twinned.append(other)
+						made = true
+					continue
 				now.append(image)
 				made = true
 	if not made:
@@ -3902,6 +4137,15 @@ func copy_left_to_right() -> bool:
 	_refresh()
 	return true
 
+## The part of `image`'s type and team in `parts`, or -1; -1 for a teamless one.
+func _other_team(parts: Array, image: Dictionary) -> int:
+	if not _has_team(image):
+		return -1
+	for k in parts.size():
+		if parts[k]["type"] == image["type"] and StageDefScript.setting(parts[k], "team") == StageDefScript.setting(image, "team"):
+			return k
+	return -1
+
 ## Whether two lists hold the same things, in whatever order.
 static func _same_items(a: Array, b: Array) -> bool:
 	if a.size() != b.size():
@@ -4002,7 +4246,7 @@ func test_play() -> String:
 	_apply_pending_angle()
 	_end_drag() # drops a freehand stroke; drawn corners are carried over
 	_preview = false
-	var reason: String = StageTestPlayScript.start(get_tree(), working_def(), editor_state())
+	var reason: String = StageTestPlayScript.start(get_tree(), working_def(), editor_state(), test_mode())
 	if reason != "":
 		_message = _trf("STAGE_EDITOR_CANT_TEST", reason)
 		_refresh()
@@ -4037,7 +4281,8 @@ func editor_state() -> Dictionary:
 		"undo": _undo.duplicate(true), "redo": _redo.duplicate(true), "draft": _draft.duplicate(),
 		# By place in the stack: the copies are not the entries `_marks` knows.
 		"undo_kinds": _undo.map(_kind_of), "redo_kinds": _redo.map(_kind_of),
-		"pair_first": _pair_first.duplicate(), "clipboard": _clipboard.duplicate(true), "mirror": _mirroring}
+		"pair_first": _pair_first.duplicate(), "clipboard": _clipboard.duplicate(true), "mirror": _mirroring,
+		"test_mode": _test_mode}
 
 ## Takes back what `editor_state()` gave.
 func restore(state: Dictionary) -> void:
@@ -4050,6 +4295,7 @@ func restore(state: Dictionary) -> void:
 		set_tool(tool_name)
 	_clipboard = state.get("clipboard", {})
 	_mirroring = bool(state.get("mirror", false))
+	_test_mode = String(state.get("test_mode", ""))
 	_draft = state.get("draft", PackedVector2Array())
 	_pair_first = state.get("pair_first", PackedVector2Array())
 	if not _pair_first.is_empty():
@@ -4119,8 +4365,8 @@ func frame_stage() -> void:
 		elif StageDefScript.mover_reach(part).has_area(): # all it covers (#1404, a saw #1406)
 			var reach: Rect2 = StageDefScript.mover_reach(part)
 			points.append_array([reach.position, reach.end])
-		else:
-			points.append_array(StageDefScript.world_outline(part))
+		else: # a flag, ball or hill spot has no outline (#1410): its box
+			points.append_array(_outline_of(part))
 	for s: Variant in _spawns() + _weapon_spawns():
 		points.append(_vec(s))
 	if _def.has("size"): # a Large screen outline, and its label clear of the toolbars
@@ -4368,7 +4614,7 @@ func _draw_world() -> void:
 		elif _is_box(i) and StageDefScript.hazard_kind(parts[i]["type"]) != "":
 			_draw_reach(i)
 	for i in parts.size():
-		if not _is_box(i):
+		if not _is_box(i) or StageDefScript.is_mode_object(parts[i]["type"]):
 			continue
 		if StageDefScript.is_pair(parts[i]["type"]):
 			_draw_pair(i, hovered)
@@ -4376,6 +4622,11 @@ func _draw_world() -> void:
 			_draw_part(i, hovered)
 		elif StageDefScript.wind_kind(parts[i]["type"]) != "tunnel": # solid, in list order as the round builds it
 			_draw_wind_marker(i, hovered)
+	var hills: int = 0
+	for i in parts.size(): # over the ground they may lie on (#1410)
+		if StageDefScript.is_mode_object(parts[i]["type"]):
+			hills += 1 if parts[i]["type"] == "HillSpot" else 0
+			_draw_mode_object(i, hovered, hills)
 	var kill: int = _kill_floor_index()
 	if kill >= 0:
 		_draw_kill_floor(kill, hovered)
@@ -4387,6 +4638,8 @@ func _draw_world() -> void:
 		if crush_warning(i) != "" and not StageDefScript.is_pair(parts[i]["type"]): # `_draw_pair()` marks its ends
 			var geometry: Dictionary = drawn_part(i)
 			_draw_bang((geometry["corners"] as PackedVector2Array)[1])
+		elif mode_warning(i) != "":
+			_draw_bang(_vec(parts[i]["pos"]) + Vector2(24.0, -24.0))
 	_draw_handles() # on top, as they are picked first
 	for line: PackedVector2Array in alignment_lines():
 		_world.draw_line(line[0], line[1], ALIGN_COLOR, 1.5 / _zoom)
@@ -4443,6 +4696,8 @@ func _draw_ghost() -> void:
 	var ghosted: Dictionary = {"type": shown["type"], "pos": shown["pos"], "size": shown["size"], "rotation": rad_to_deg(shown["angle"])}
 	var corners: PackedVector2Array = StageDefScript.geometry_corners(StageDefScript.part_geometry(ghosted)) \
 			if StageDefScript.is_wind(shown["type"]) else StageDefScript.world_outline(ghosted)
+	if corners.is_empty(): # a flag, ball or hill spot (#1410)
+		corners = StageDefScript.geometry_corners(StageDefScript.part_geometry(ghosted))
 	_world.draw_colored_polygon(corners, Color(StageDefScript.CATALOGUE[shown["type"]]["color"], 0.4))
 	corners.append(corners[0])
 	_world.draw_polyline(corners, SELECT_COLOR, 2.0 / _zoom)
@@ -4470,6 +4725,77 @@ func _draw_grid(area: Rect2) -> void:
 	for level in 3:
 		if lines[level].size() >= 2:
 			_world.draw_multiline(lines[level], Color(1.0, 1.0, 1.0, alphas[level]), -1.0)
+
+## A goal, base, flag, ball or hill spot (#1410): zones tinted as `ModeZone`
+## tints them, the hill as the round draws it (hill spots numbered in order).
+## Team letters, flags and the ball are nodes (`_refresh_mode_marks()`).
+func _draw_mode_object(i: int, hovered: Dictionary, hill_number: int) -> void:
+	var part: Dictionary = _parts()[i]
+	var selected: bool = _is_selected("part", i)
+	var hot: bool = hovered.get("kind") == "part" and hovered.get("index") == i
+	var outline: Color = SELECT_COLOR if selected else (HOVER_COLOR if hot else UiThemeScript.INK)
+	var width: float = (3.0 if selected else 1.5) / _zoom
+	var at: Vector2 = _vec(part["pos"])
+	match String(part["type"]):
+		"Goal", "Base":
+			var corners: PackedVector2Array = drawn_part(i)["corners"]
+			var tint: Color = ModeZoneScript.TINTS[_team_of(part)]
+			tint.a = 0.28 if part["type"] == "Goal" else 0.2
+			_world.draw_colored_polygon(corners, tint)
+			corners.append(corners[0])
+			_world.draw_polyline(corners, outline if selected or hot else Color(tint, 1.0), width)
+			return
+		"HillSpot":
+			KingOfTheHillScript.draw_hill(_world, at, hill_radius(), &"empty", Color.WHITE, 0.0, false, Vector2.ZERO, 0)
+			_draw_text(at + Vector2(-4.0, -30.0), str(hill_number), 20, UiThemeScript.INK)
+	var half := Vector2.ONE * 24.0
+	_world.draw_rect(Rect2(at - half, half * 2.0), outline, false, width)
+
+## 0 for red, 1 for blue, as the round counts teams.
+static func _team_of(part: Dictionary) -> int:
+	return maxi((StageDefScript.CATALOGUE[part["type"]]["params"]["team"]["options"] as Array).find(
+		StageDefScript.setting(part, "team")), 0)
+
+## Rebuilds the nodes over the mode objects (#1410), made by the round's own
+## code: each zone's team letter as `Stage` places it, flags and the ball.
+func _refresh_mode_marks() -> void:
+	if _world == null:
+		return
+	if _mode_marks == null:
+		_mode_marks = Node2D.new()
+		_mode_marks.name = "ModeMarks"
+		_world.add_child(_mode_marks)
+	for child: Node in _mode_marks.get_children():
+		_mode_marks.remove_child(child)
+		child.queue_free()
+	for i in _parts().size():
+		var part: Dictionary = _parts()[i]
+		var type: String = part["type"]
+		var mark: Node = null
+		match type:
+			"Goal", "Base":
+				var badge: Control = TeamBadgeScript.new(_team_of(part), StageScript.ZONE_BADGE_PX)
+				badge.position = _vec(part["pos"]) - Vector2.ONE * StageScript.ZONE_BADGE_PX * 0.5
+				mark = badge
+			"Flag":
+				var flag: Node2D = CaptureTheFlagScript.build_flag(_team_of(part))
+				flag.position = _vec(part["pos"])
+				mark = flag
+			"BallSpawn":
+				var ball := Node2D.new()
+				SoccerScript.build_ball_visuals(ball)
+				ball.position = _vec(part["pos"])
+				mark = ball
+		if mark != null:
+			mark.name = "%s%d" % [type, i]
+			_mode_marks.add_child(mark)
+			_ignore_mouse(mark)
+
+static func _ignore_mouse(node: Node) -> void:
+	if node is Control:
+		(node as Control).mouse_filter = Control.MOUSE_FILTER_IGNORE
+	for child: Node in node.get_children():
+		_ignore_mouse(child)
 
 func _draw_part(i: int, hovered: Dictionary) -> void:
 	var part: Dictionary = _parts()[i]
@@ -4917,6 +5243,8 @@ func _refresh() -> void:
 	_landings.clear()
 	_warnings = _weapon_warnings()
 	_crush = _crush_warnings()
+	_mode_warns = _mode_warnings()
+	_refresh_mode_marks()
 	if _preview_button != null:
 		_preview_button.theme_type_variation = UiThemeScript.SEG_BUTTON_ON if _preview else UiThemeScript.SEG_BUTTON
 	if _mirror_button != null:
@@ -5101,6 +5429,9 @@ func _refresh_settings() -> void:
 				_show_number(control as Range, key, float(params[key]))
 			"choice":
 				(control as OptionButton).select((specs[key]["options"] as Array).find(params[key]))
+				var badge: Node = _settings_rows.find_child("ParamTeamBadge", true, false)
+				if key == "team" and badge != null:
+					badge.set_team((specs[key]["options"] as Array).find(params[key]))
 			"points":
 				(control as Button).text = tr("STAGE_EDITOR_PATH_DONE" if is_drawing_path() else "STAGE_EDITOR_PATH_DRAW")
 		_grey_out(control, key, specs[key], params)
@@ -5218,6 +5549,11 @@ func _build_settings(entry: Dictionary) -> void:
 				picker.focus_mode = Control.FOCUS_NONE
 				picker.item_selected.connect(func(at: int) -> void: set_param(key, options[at]))
 				control = picker
+				if key == "team": # its letter, as the round badges it (#1410)
+					var badge: Control = TeamBadgeScript.new(options.find(StageDefScript.setting(_parts()[_sel_index], key)), 30)
+					badge.name = "ParamTeamBadge"
+					badge.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+					_settings_rows.add_child(badge)
 			"points": # drawn and edited on the canvas (#1404)
 				var draw: Button = ScreenKitScript.themed_button(tr("STAGE_EDITOR_PATH_DRAW"), UiThemeScript.ACTION_BUTTON, "Param_" + key)
 				draw.focus_mode = Control.FOCUS_NONE

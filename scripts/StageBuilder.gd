@@ -16,9 +16,12 @@ extends RefCounted
 ## scenes already in the project.
 ##
 ## Parts are named `Part0`, `Part1`, ... in definition order (a definition
-## carries no part names). A teleporter pair (#1407) is two Teleporter nodes,
-## `PartN` and `PartNB`, each the other's `twin`. Not wired into the rotation
-## or the host toggles yet; that waits for the editor (#1047).
+## carries no part names), except mode objects (#1410), named as Stage.gd reads
+## them (`StageDef.mode_node_name()`). Every mode object in the definition is
+## built; a round's own stage comes from `StageDef.for_mode()`. A teleporter
+## pair (#1407) is two Teleporter nodes, `PartN` and `PartNB`, each the other's
+## `twin`. Not wired into the rotation or the host toggles yet; that waits for
+## the editor (#1047).
 ##
 ## #1049: every built stage carries its definition, in its JSON shape
 ## (`StageDef.to_json_data()`), as the `DEF_META` metadata, which `pack()` keeps.
@@ -27,6 +30,7 @@ extends RefCounted
 
 const StageDefScript := preload("res://scripts/StageDef.gd")
 const StageScript := preload("res://scripts/Stage.gd")
+const GameModesScript := preload("res://scripts/GameModes.gd")
 
 ## The rotation weight a mode tag gives a stage in that mode, and in any other,
 ## the same as the built-in mode stages (Bastion, Mesa, Pitch).
@@ -151,12 +155,15 @@ static func _build_valid(def: Dictionary) -> Node2D:
 	stage.name = _node_name(def["name"])
 	stage.set_meta("custom_stage_name", def["name"])
 	stage.set_meta(DEF_META, StageDefScript.to_json_data(def))
-	var modes: Array = def["modes"]
-	if not modes.is_empty():
-		var weights: Dictionary = {"_other": OTHER_MODE_WEIGHT}
-		for mode: String in modes:
+	# #1410: a Soccer or Capture the Flag tag counts once the objects are all there.
+	var weights: Dictionary = {}
+	for mode: String in def["modes"]:
+		if not (GameModesScript.needs_own_stages(mode) and not StageDefScript.mode_missing(def, mode).is_empty()):
 			weights[mode] = TAGGED_MODE_WEIGHT
+	if not weights.is_empty():
+		weights["_other"] = OTHER_MODE_WEIGHT
 		stage.mode_weights = weights
+	stage.hill_moves = bool(def.get("hill_moves", false))
 	# #1409: a Large stage, which the rotation gives only to big enough rounds.
 	if def.get("size", "") == StageDefScript.SIZE_LARGE:
 		stage.view_size = StageDefScript.LARGE_VIEW
@@ -171,6 +178,8 @@ static func _build_valid(def: Dictionary) -> Node2D:
 	var parts: Array = def["parts"]
 	for i in parts.size():
 		var node: Node2D = _build_part(i, parts[i])
+		if StageDefScript.is_mode_object(parts[i]["type"]):
+			node.name = StageDefScript.mode_node_name(parts, i)
 		stage.add_child(node)
 		if StageDefScript.is_pair(parts[i]["type"]):
 			stage.add_child(_build_exit(node, parts, i))
