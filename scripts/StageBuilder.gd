@@ -150,6 +150,9 @@ static func _build_valid(def: Dictionary) -> Node2D:
 		for mode: String in modes:
 			weights[mode] = TAGGED_MODE_WEIGHT
 		stage.mode_weights = weights
+	# #1409: a Large stage, which the rotation gives only to big enough rounds.
+	if def.get("size", "") == StageDefScript.SIZE_LARGE:
+		stage.view_size = StageDefScript.LARGE_VIEW
 	var parts: Array = def["parts"]
 	for i in parts.size():
 		var node: Node2D = _build_part(i, parts[i])

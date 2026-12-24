@@ -86,6 +86,8 @@ const FallingRockScript := preload("res://scripts/FallingRock.gd")
 const CollapsingFloorScript := preload("res://scripts/CollapsingFloor.gd")
 const ScreenKitScript := preload("res://scripts/ScreenKit.gd")
 const UiThemeScript := preload("res://scripts/UiTheme.gd")
+const StageRotationScript := preload("res://scripts/StageRotation.gd")
+const StageScript := preload("res://scripts/Stage.gd")
 
 const TOOL_SELECT: String = "select"
 const TOOL_PLATFORM: String = "platform"
@@ -141,6 +143,10 @@ const LISTS: Array[String] = ["parts", "spawns", "weapon_spawns"]
 enum StepKind { PLAIN, REORDER, REWRITE }
 ## The normal screen, outlined about the origin for scale.
 const SCREEN_SIZE: Vector2 = Vector2(1600, 900)
+## #1409: where a kill floor goes when a Large view would bring it on screen,
+## as on the built-in large stages.
+const LARGE_KILL_FLOOR_Y: float = 700.0
+const SETUP_WIDTH_PX: float = 1040.0
 ## A new stage's name. Not translated: a stage's file key keeps only ASCII
 ## letters and digits (`CustomStages.file_key()`).
 const NEW_STAGE_NAME: String = "New stage"
@@ -317,6 +323,8 @@ var _overlay: Control
 var _confirm_action: Callable = Callable()
 var _confirm_cancel: Callable = Callable()
 var _file_dialog: FileDialog
+## The Stage setup popup's column (#1409), while that popup is open.
+var _setup: VBoxContainer
 
 func _ready() -> void:
 	_world = Node2D.new()
@@ -442,9 +450,95 @@ func weapon_warning_text() -> String:
 		lines.append(tr("STAGE_EDITOR_WEAPON_NO_GROUND"))
 	return "\n".join(lines)
 
+## #1409: what the stage's screen (Normal or Large) leaves wrong: a kill floor
+## a Large view shows, or a spawn outside the view.
+func view_warning_text() -> String:
+	var view: Vector2 = stage_view_size()
+	var lines := PackedStringArray()
+	var kill: int = _kill_floor_index()
+	if view != SCREEN_SIZE and kill >= 0 and _vec(_parts()[kill]["pos"]).y - KILL_SURFACE_RISE < view.y * 0.5:
+		lines.append(tr("STAGE_EDITOR_KILL_ON_SCREEN"))
+	if _spawns().any(func(spawn: Variant) -> bool: return not Rect2(-view * 0.5, view).has_point(_vec(spawn))):
+		lines.append(tr("STAGE_EDITOR_SPAWN_OFF_SCREEN"))
+	return "\n".join(lines)
+
+# --- Stage setup (#1409) ----------------------------------------------------------
+
+## The world view the stage's round shows: its screen outline.
+func stage_view_size() -> Vector2:
+	return StageDefScript.LARGE_VIEW if _def.get("size", "") == StageDefScript.SIZE_LARGE else SCREEN_SIZE
+
+## The fewest players the rotation gives a Large stage to.
+static func large_min_players() -> int:
+	return StageRotationScript.new().large_stage_min_players
+
+## Makes the stage Large or Normal, one undo step; false when it already is. A
+## kill floor the Large view would bring on screen moves below it in that step.
+func set_stage_size(large: bool) -> bool:
+	_end_drag()
+	if large == _def.has("size"):
+		return false
+	var before: Dictionary = working_def()
+	if large:
+		_def["size"] = StageDefScript.SIZE_LARGE
+		var kill: int = _kill_floor_index()
+		if kill >= 0:
+			var at: Vector2 = _vec(_parts()[kill]["pos"])
+			var top: float = at.y - KILL_SURFACE_RISE
+			if top >= SCREEN_SIZE.y * 0.5 and top < StageDefScript.LARGE_VIEW.y * 0.5:
+				_parts()[kill]["pos"] = _arr(Vector2(at.x, LARGE_KILL_FLOOR_Y))
+	else:
+		_def.erase("size")
+	_record(before)
+	_refresh()
+	return true
+
+## The size, background and modes, in one popup.
+func show_setup() -> void:
+	_apply_pending_angle()
+	_end_drag()
+	var column: VBoxContainer = _open_popup("Setup", SETUP_WIDTH_PX)
+	_setup = column
+	ScreenKitScript.popup_head(column, tr("STAGE_EDITOR_SETUP"), 34, close_popup)
+	var sizes: HFlowContainer = _setup_row(column, "STAGE_EDITOR_SIZE")
+	_setup_button(sizes, "Size_normal", tr("STAGE_EDITOR_SIZE_NORMAL"), set_stage_size.bind(false))
+	_setup_button(sizes, "Size_large", tr("STAGE_EDITOR_SIZE_LARGE"), set_stage_size.bind(true))
+	column.add_child(ScreenKitScript.themed_label(tr("STAGE_EDITOR_LARGE_NOTE") % large_min_players(), TEXT_PX,
+		UiThemeScript.HINT_LABEL, HORIZONTAL_ALIGNMENT_LEFT, "SizeNote", TextServer.AUTOWRAP_WORD_SMART))
+	_sync_setup()
+	(sizes.find_child("Size_normal", true, false) as Button).grab_focus()
+
+## A headed row of the setup popup, wrapping in a long language.
+func _setup_row(column: VBoxContainer, heading: String) -> HFlowContainer:
+	column.add_child(ScreenKitScript.themed_label(tr(heading), 20, UiThemeScript.INK_BOLD_LABEL))
+	var row := HFlowContainer.new()
+	row.add_theme_constant_override("h_separation", 10)
+	row.add_theme_constant_override("v_separation", 8)
+	column.add_child(row)
+	return row
+
+func _setup_button(row: Container, button_name: String, text: String, action: Callable) -> Button:
+	var button: Button = ScreenKitScript.themed_button(text, UiThemeScript.SEG_BUTTON, button_name, true)
+	button.add_theme_font_size_override("font_size", 20)
+	button.pressed.connect(func() -> void: action.call())
+	row.add_child(button)
+	return button
+
+## Shows the open setup popup's choices as the definition has them.
+func _sync_setup() -> void:
+	if _overlay == null or not is_instance_valid(_setup) or not _overlay.is_ancestor_of(_setup):
+		return
+	var large: bool = _def.has("size")
+	_show_chosen("Size_normal", not large)
+	_show_chosen("Size_large", large)
+
+func _show_chosen(button_name: String, chosen: bool) -> void:
+	var button: Button = _setup.find_child(button_name, true, false) as Button
+	button.theme_type_variation = UiThemeScript.SEG_BUTTON_ON if chosen else UiThemeScript.SEG_BUTTON
+
 func _warning_text() -> String:
 	var lines := PackedStringArray()
-	for line: String in [weapon_warning_text(), crush_warning_text(), pair_warning_text()]:
+	for line: String in [weapon_warning_text(), crush_warning_text(), pair_warning_text(), view_warning_text()]:
 		if line != "":
 			lines.append(line)
 	return "\n".join(lines)
@@ -3878,6 +3972,8 @@ func frame_stage() -> void:
 			points.append_array(StageDefScript.world_outline(part))
 	for s: Variant in _spawns() + _weapon_spawns():
 		points.append(_vec(s))
+	if _def.has("size"): # a Large screen outline, all of it
+		points.append_array([-stage_view_size() * 0.5, stage_view_size() * 0.5])
 	for p: Vector2 in points:
 		if first:
 			box = Rect2(p, Vector2.ZERO)
@@ -4086,9 +4182,11 @@ func _draw_world() -> void:
 	var bounds := Rect2(-StageDefScript.BOUNDS_X, -StageDefScript.BOUNDS_Y, StageDefScript.BOUNDS_X * 2.0, StageDefScript.BOUNDS_Y * 2.0)
 	_draw_grid(view_rect.intersection(bounds))
 	_world.draw_rect(bounds, BOUNDS_COLOR, false, 2.0 / _zoom)
-	var screen := Rect2(-SCREEN_SIZE * 0.5, SCREEN_SIZE)
+	var screen := Rect2(-stage_view_size() * 0.5, stage_view_size())
 	_world.draw_rect(screen, Color(UiThemeScript.SKY, 0.8), false, 2.0 / _zoom)
-	_draw_text(screen.position + Vector2(6, -8) / _zoom, tr("STAGE_EDITOR_SCREEN_LABEL"), 16, UiThemeScript.SKY)
+	var label: String = tr("STAGE_EDITOR_SCREEN_LABEL") if not _def.has("size") else \
+			tr("STAGE_EDITOR_LARGE_SCREEN_LABEL") % [int(screen.size.x), int(screen.size.y), large_min_players()]
+	_draw_text(screen.position + Vector2(6, -8) / _zoom, label, 16, UiThemeScript.SKY)
 	if _mirroring: # the centre line
 		_world.draw_dashed_line(Vector2(0, -StageDefScript.BOUNDS_Y), Vector2(0, StageDefScript.BOUNDS_Y), MIRROR_COLOR, 2.0 / _zoom, 14.0 / _zoom)
 	var hovered: Dictionary = item_at(_hover) if _hover_valid and _drag.is_empty() and _draft.is_empty() \
@@ -4545,6 +4643,7 @@ func _build_toolbar() -> void:
 	_bar_button(under, "BringFront", "STAGE_EDITOR_FRONT", bring_to_front)
 	_bar_button(under, "SendBack", "STAGE_EDITOR_TO_BACK", send_to_back)
 	_bar_button(under, "Keys", "STAGE_EDITOR_KEYS", show_keys)
+	_bar_button(under, "Setup", "STAGE_EDITOR_SETUP", show_setup)
 	_build_mirror_bar()
 
 ## The mirroring buttons (#1408), top right of the canvas: a longer row on the
@@ -4651,6 +4750,7 @@ func _refresh() -> void:
 		# The panel has no room for both in every language (#1402).
 		_help_label.visible = not _warning_label.visible
 		_message_label.text = _message
+	_sync_setup()
 	for tool_name: String in _tool_buttons:
 		(_tool_buttons[tool_name] as Button).theme_type_variation = UiThemeScript.SEG_BUTTON_ON if tool_name == _tool else UiThemeScript.SEG_BUTTON
 	_refresh_palette()

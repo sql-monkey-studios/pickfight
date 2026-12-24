@@ -17,7 +17,8 @@ extends RefCounted
 ##              {"type": "KillFloor", "pos": [0, 900]}],
 ##    "spawns": [[-300, -40], ...],       # at least MIN_SPAWNS points
 ##    "weapon_spawns": [[0, -40]],        # optional, at most MAX_WEAPON_SPAWNS
-##    "modes": ["stock"]}                # optional mode tags, from GameModes.IDS
+##    "modes": ["stock"],                # optional mode tags, from GameModes.IDS
+##    "size": "large"}                   # optional, absent: the normal view (#1409)
 ##
 ## Every part type is one entry in CATALOGUE. A part's params are checked against
 ## its entry's param specs (see `check_param()`): a bool, a number with limits, one
@@ -81,6 +82,10 @@ const MAX_PARTS: int = 64
 const MIN_SPAWNS: int = 8
 const MAX_SPAWNS: int = 16
 const MAX_WEAPON_SPAWNS: int = 16
+## #1409: the one "size" a file may name, and the view a Large stage shows, the
+## same as most built-in large stages. Without the key a stage has the normal view.
+const SIZE_LARGE: String = "large"
+const LARGE_VIEW: Vector2 = Vector2(2240.0, 1260.0)
 ## Every position (parts, spawns and weapon spawns) must lie inside
 ## +/- BOUNDS_X, +/- BOUNDS_Y.
 const BOUNDS_X: float = 4000.0
@@ -1202,9 +1207,14 @@ static func validate(data: Variant) -> Dictionary:
 				return _reject("unknown mode tag '%s'" % str(m))
 			if not modes.has(m):
 				modes.append(m)
-	return {"ok": true, "reason": "", "def": {
-		"schema": SCHEMA_VERSION, "name": String(d["name"]), "parts": clean_parts,
-		"spawns": clean_spawns, "weapon_spawns": clean_weapon_spawns, "modes": modes}}
+	var def: Dictionary = {"schema": SCHEMA_VERSION, "name": String(d["name"]), "parts": clean_parts,
+		"spawns": clean_spawns, "weapon_spawns": clean_weapon_spawns, "modes": modes}
+	# #1409: kept only when off its default, so older files are written as before.
+	if d.has("size") and schema != SCHEMA_V1:
+		if typeof(d["size"]) != TYPE_STRING or d["size"] != SIZE_LARGE:
+			return _reject("size must be \"%s\" (leave it out for the normal view)" % SIZE_LARGE)
+		def["size"] = SIZE_LARGE
+	return {"ok": true, "reason": "", "def": def}
 
 ## An accepted (normalised) definition back in its JSON shape: vectors as [x, y]
 ## arrays, ready for `JSON.stringify()` (#1049: sent to Online joiners; #1047:
@@ -1239,6 +1249,8 @@ static func to_json_data(def: Dictionary) -> Dictionary:
 		data["weapon_spawns"] = weapon_spawns
 	if not (def.get("modes", []) as Array).is_empty():
 		data["modes"] = (def["modes"] as Array).duplicate()
+	if def.has("size"):
+		data["size"] = String(def["size"])
 	return data
 
 ## Checks one param value against its spec from CATALOGUE. {"ok": true, "value"}

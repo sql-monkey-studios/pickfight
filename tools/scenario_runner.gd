@@ -1543,6 +1543,14 @@ const SCENARIO_NAMES: PackedStringArray = [
 	"stage_editor_mirror_half_stage_1408",
 	"stage_editor_mirror_once_1408",
 	"stage_editor_mirror_edges_1408",
+	"stage_editor_old_stage_unchanged_1409",
+	"stage_def_size_background_1409",
+	"stage_editor_size_1409",
+	"stage_editor_background_1409",
+	"stage_editor_modes_1409",
+	"stage_editor_setup_test_play_1409",
+	"online_remote_custom_stage_setup_1409",
+	"large_custom_stage_player_minimum_1409",
 ]
 const ANGLE_TOLERANCE: float = 0.01
 const ROTATION_TOLERANCE: float = 0.001
@@ -5055,6 +5063,22 @@ func _run_scenario(name: String) -> Array[String]:
 			return await _scenario_stage_editor_mirror_half_stage_1408()
 		"stage_editor_mirror_once_1408":
 			return await _scenario_stage_editor_mirror_once_1408()
+		"stage_editor_old_stage_unchanged_1409":
+			return await _scenario_stage_editor_old_stage_unchanged_1409()
+		"stage_def_size_background_1409":
+			return await _scenario_stage_def_size_background_1409()
+		"stage_editor_size_1409":
+			return await _scenario_stage_editor_size_1409()
+		"stage_editor_background_1409":
+			return await _scenario_stage_editor_background_1409()
+		"stage_editor_modes_1409":
+			return await _scenario_stage_editor_modes_1409()
+		"stage_editor_setup_test_play_1409":
+			return await _scenario_stage_editor_setup_test_play_1409()
+		"online_remote_custom_stage_setup_1409":
+			return await _scenario_online_remote_custom_stage_setup_1409()
+		"large_custom_stage_player_minimum_1409":
+			return await _scenario_large_custom_stage_player_minimum_1409()
 		"stage_editor_mirror_edges_1408":
 			return await _scenario_stage_editor_mirror_edges_1408()
 		_:
@@ -78089,3 +78113,421 @@ func _middle_1408(points: Array) -> Vector2:
 	for p: Vector2 in points:
 		box = box.expand(p)
 	return box.get_center()
+
+# --- Issue #1409: stage size, background and modes ------------------------------
+
+const Palette1409 := preload("res://scripts/Palette.gd")
+const StageBackground1409 := preload("res://scripts/StageBackground.gd")
+
+## A schema 2 stage without any of the #1409 keys.
+func _stage_1409(stage_name: String = "Ledges") -> Dictionary:
+	var def: Dictionary = _stage_def_1049(stage_name)
+	def["schema"] = 2
+	return def
+
+## `_stage_1409()` with every #1409 setting off its default.
+func _dressed_stage_1409(stage_name: String = "Dressed") -> Dictionary:
+	var def: Dictionary = _stage_1409(stage_name)
+	def["size"] = "large"
+	def["background"] = {"layers": ["rocks", "city"], "sky": "ember", "seed": 4242}
+	def["modes"] = ["stock", "sudden_death"]
+	return def
+
+## `def` built as a round builds it, in the tree as rotation entry `index`.
+func _round_stage_1409(def: Dictionary, index: int = 0) -> Node2D:
+	var stage: Node2D = StageBuilder1049.build(def)["stage"]
+	stage.set("stage_index", index)
+	get_root().add_child(stage)
+	await process_frame
+	return stage
+
+## Everything a stage's backdrop draws, as comparable lines.
+func _backdrop_lines_1409(background: Node) -> PackedStringArray:
+	var lines := PackedStringArray()
+	if background == null:
+		return lines
+	for child: Node in background.get_children():
+		if child is Polygon2D:
+			lines.append("%s %s %s" % [(child as Polygon2D).polygon, (child as Polygon2D).color, (child as Polygon2D).vertex_colors])
+			continue
+		var layer: String = String(child.name)
+		for polygon: Node in child.get_children():
+			lines.append("%s %s %s" % [layer, (polygon as Polygon2D).polygon, (polygon as Polygon2D).color])
+	lines.append("view %s scale %s" % [background.get("view_size"), (background as Node2D).scale])
+	return lines
+
+func _layer_names_1409(background: Node) -> PackedStringArray:
+	var out := PackedStringArray()
+	for child: Node in background.get_children():
+		if not child is Polygon2D and not String(child.name).begins_with("Dress"):
+			out.append(String(child.name).get_slice("_", 1))
+	return out
+
+func _scenario_stage_editor_old_stage_unchanged_1409() -> Array[String]:
+	var failures: Array[String] = []
+	var def: Dictionary = _stage_1409()
+	var checked: Dictionary = StageDef1049.validate(def)
+	var written: Dictionary = StageDef1049.to_json_data(checked["def"])
+	if written.has("size") or written.has("background") or (checked["def"] as Dictionary).has("size") \
+			or (checked["def"] as Dictionary).has("background"):
+		failures.append("an old stage is written with new keys: %s" % [written.keys()])
+	if written.keys() != ["schema", "name", "parts", "spawns", "modes"]:
+		failures.append("an old stage's keys are written as %s" % [written.keys()])
+	for index: int in [0, 1, 2]:
+		var stage: Node2D = await _round_stage_1409(def, index)
+		if stage.get("view_size") != Vector2(1600, 900) or stage.is_large():
+			failures.append("an old stage's view is %s" % stage.get("view_size"))
+		if stage.get("mode_weights") != {"_other": 0.3, "stock": 4.0}:
+			failures.append("an old stage's weights are %s" % [stage.get("mode_weights")])
+		var background: Node = stage.get_background()
+		var mood: Dictionary = Palette1409.mood_for_stage(index)
+		if background.get("sky_top") != mood["sky_top"] or background.get("sky_bottom") != mood["sky_bottom"] \
+				or background.get("rng_seed") != hash("Ledges") or stage.get("mood") != mood:
+			failures.append("index %d: an old stage's backdrop colours or seed changed" % index)
+		if _layer_names_1409(background) != PackedStringArray(["clouds", "mountains", "hills"]) \
+				or background.get_dressing_layers().size() != 3:
+			failures.append("index %d: an old stage's layers are %s with %d dressing" % [index,
+				_layer_names_1409(background), background.get_dressing_layers().size()])
+		await _teardown(stage, false)
+	# Opened and saved again in the editor, the file is as it was.
+	_stages_dir_1047()
+	CustomStages1047.save(def, PackedStringArray())
+	var before: String = FileAccess.get_file_as_string(CustomStages1047.path_of("Ledges"))
+	var editor: Node = await _stage_editor_1047()
+	editor.open_key("Ledges")
+	if editor.stage_view_size() != Vector2(1600, 900) or editor.backdrop() != null:
+		failures.append("the editor shows an old stage with view %s, backdrop %s" % [editor.stage_view_size(), editor.backdrop()])
+	editor.save_stage()
+	var after: String = FileAccess.get_file_as_string(CustomStages1047.path_of("Ledges"))
+	if after != before or after.contains("background") or after.contains("\"size\": \""):
+		failures.append("saving an old stage again changed its file:\n%s" % after)
+	editor.queue_free()
+	await process_frame
+	CustomStages1047.dir_override = ""
+	_scenario_completed = true
+	return failures
+
+func _scenario_stage_def_size_background_1409() -> Array[String]:
+	var failures: Array[String] = []
+	var checked: Dictionary = StageDef1049.validate(_dressed_stage_1409())
+	if not bool(checked["ok"]):
+		failures.append("a dressed stage is refused: %s" % checked["reason"])
+		_scenario_completed = true
+		return failures
+	var written: Dictionary = StageDef1049.to_json_data(checked["def"])
+	if written.get("size") != "large" or written.get("background") != {"layers": ["rocks", "city"], "sky": "ember", "seed": 4242} \
+			or written.get("schema") != 2:
+		failures.append("a dressed stage is written as %s" % [written])
+	var again: Dictionary = StageDef1049.validate(JSON.parse_string(JSON.stringify(written)))
+	if not bool(again["ok"]) or again["def"] != checked["def"]:
+		failures.append("validate(to_json_data(def)) gave %s" % [again])
+	# A default written out is dropped; layers are kept far to near.
+	var defaults: Dictionary = _stage_1409()
+	defaults["background"] = {"layers": ["hills", "clouds", "mountains"]}
+	if StageDef1049.to_json_data(StageDef1049.validate(defaults).get("def", {})).has("background"):
+		failures.append("default layers are written out")
+	var empty: Dictionary = _stage_1409()
+	empty["background"] = {"layers": []}
+	if StageDef1049.to_json_data(StageDef1049.validate(empty).get("def", {})).get("background") != {"layers": []}:
+		failures.append("a bare sky (no layers) is not kept")
+	var bad: Array = [["size", "huge"], ["size", "normal"], ["size", 2], ["size", null],
+		["background", "dusk"], ["background", []], ["background", {"colour": "red"}],
+		["background", {"layers": "city"}], ["background", {"layers": ["castles"]}], ["background", {"layers": [1]}],
+		["background", {"layers": ["city", "city"]}], ["background", {"sky": "neon"}], ["background", {"sky": 3}],
+		["background", {"sky": ""}], ["background", {"seed": 0}], ["background", {"seed": -5}],
+		["background", {"seed": 1.5}], ["background", {"seed": "7"}], ["background", {"seed": 1000000}]]
+	for row: Array in bad:
+		var def: Dictionary = _stage_1409()
+		def[row[0]] = row[1]
+		var result: Dictionary = StageDef1049.validate(def)
+		if bool(result["ok"]) or String(result["reason"]) == "":
+			failures.append("%s = %s was accepted" % row)
+	_scenario_completed = true
+	return failures
+
+## Saves what `editor` holds, reopens it in a fresh editor and returns that one.
+func _reopened_1409(editor: Node, failures: Array[String]) -> Node:
+	if not bool(editor.save_stage(true)["ok"]):
+		failures.append("not saved: %s" % editor.message_text())
+	var key: String = editor.saved_key()
+	editor.queue_free()
+	await process_frame
+	var fresh: Node = await _stage_editor_1047()
+	fresh.open_key(key)
+	return fresh
+
+## One edit is one undo step, and redo brings it back.
+func _one_step_1409(editor: Node, failures: Array[String], what: String, edit: Callable) -> void:
+	var before: Dictionary = editor.working_def()
+	var depth: int = editor.undo_depth()
+	edit.call()
+	var after: Dictionary = editor.working_def()
+	if after == before or editor.undo_depth() != depth + 1 or not editor.is_dirty():
+		failures.append("%s: not one new step" % what)
+		return
+	editor.undo()
+	if editor.working_def() != before:
+		failures.append("%s: undo gave %s" % [what, editor.working_def()])
+	editor.redo()
+	if editor.working_def() != after:
+		failures.append("%s: redo gave %s" % [what, editor.working_def()])
+
+func _scenario_stage_editor_size_1409() -> Array[String]:
+	var failures: Array[String] = []
+	_stages_dir_1047()
+	_stage_editor_reset_1047()
+	var editor: Node = await _stage_editor_1047()
+	var floor_y: Callable = func() -> float: return float(editor.working_def()["parts"][1]["pos"][1])
+	_one_step_1409(editor, failures, "Large", func() -> void: editor.set_stage_size(true))
+	if editor.stage_view_size() != Vector2(2240, 1260) or editor.working_def().get("size") != "large" \
+			or floor_y.call() != 900.0 or editor.weapon_warning_text() != "":
+		failures.append("Large: view %s, floor %s" % [editor.stage_view_size(), floor_y.call()])
+	var depth: int = editor.undo_depth()
+	if editor.set_stage_size(true) or editor.undo_depth() != depth:
+		failures.append("Large twice made a step")
+	editor.show_setup()
+	var note: Label = editor.find_child("SizeNote", true, false) as Label
+	var minimum: int = StageRotation1047.new().large_stage_min_players
+	if note == null or not note.text.contains(str(minimum)):
+		failures.append("the setup popup does not give the %d player minimum: %s" % [minimum, note.text if note != null else "no note"])
+	(editor.find_child("Size_normal", true, false) as Button).pressed.emit()
+	if editor.stage_view_size() != Vector2(1600, 900) or editor.working_def().has("size"):
+		failures.append("the Normal button left view %s" % editor.stage_view_size())
+	(editor.find_child("Size_large", true, false) as Button).pressed.emit()
+	editor.close_popup()
+	editor = await _reopened_1409(editor, failures)
+	if editor.stage_view_size() != Vector2(2240, 1260):
+		failures.append("Large did not survive save and reopen")
+	editor.frame_stage()
+	# A kill floor a Large view would bring on screen moves below it, in the same step.
+	var def: Dictionary = editor.new_stage_def()
+	def["parts"][1]["pos"] = [0.0, 560.0]
+	def["name"] = "Low floor"
+	CustomStages1047.save(def, PackedStringArray())
+	editor.open_key("Low floor")
+	_one_step_1409(editor, failures, "Large over a low floor", func() -> void: editor.set_stage_size(true))
+	if floor_y.call() != 700.0:
+		failures.append("the kill floor is at %s in a Large view" % floor_y.call())
+	if editor.status_text().contains(tr("STAGE_EDITOR_KILL_ON_SCREEN")):
+		failures.append("warned of a kill floor that is off screen")
+	editor.world_press(Vector2(0, 700))
+	editor.world_drag(Vector2(0, 500))
+	editor.world_release(Vector2(0, 500))
+	if not editor.status_text().contains(tr("STAGE_EDITOR_KILL_ON_SCREEN")):
+		failures.append("no warning for a kill floor at %s on a Large screen" % floor_y.call())
+	# A spawn inside the Large view only is off a Normal screen.
+	editor.new_stage()
+	editor.set_stage_size(true)
+	editor.add_spawn(Vector2(1000, -200))
+	if editor.status_text().contains(tr("STAGE_EDITOR_SPAWN_OFF_SCREEN")):
+		failures.append("warned of a spawn inside the Large view")
+	editor.set_stage_size(false)
+	if not editor.status_text().contains(tr("STAGE_EDITOR_SPAWN_OFF_SCREEN")):
+		failures.append("no warning for a spawn off a Normal screen")
+	editor.queue_free()
+	await process_frame
+	CustomStages1047.dir_override = ""
+	_scenario_completed = true
+	return failures
+
+func _scenario_stage_editor_background_1409() -> Array[String]:
+	var failures: Array[String] = []
+	_stages_dir_1047()
+	_stage_editor_reset_1047()
+	var editor: Node = await _stage_editor_1047()
+	if editor.backdrop() != null:
+		failures.append("a new stage's canvas draws a chosen backdrop")
+	_one_step_1409(editor, failures, "a layer on", func() -> void: editor.set_layer("city", true))
+	_one_step_1409(editor, failures, "a layer off", func() -> void: editor.set_layer("clouds", false))
+	_one_step_1409(editor, failures, "a sky", func() -> void: editor.set_sky("midnight"))
+	_one_step_1409(editor, failures, "a shuffle", func() -> void: editor.shuffle_skyline())
+	var chosen: Dictionary = editor.working_def().get("background", {})
+	if chosen.get("layers") != ["mountains", "hills", "city"] or chosen.get("sky") != "midnight" or not chosen.has("seed"):
+		failures.append("the background is %s" % [chosen])
+	var seed_before: Variant = chosen.get("seed")
+	editor.shuffle_skyline()
+	if editor.working_def()["background"]["seed"] == seed_before:
+		failures.append("a shuffle kept the seed")
+	if editor.set_sky("neon") or editor.set_layer("castles", true):
+		failures.append("an unknown sky or layer was taken")
+	editor.set_stage_size(true)
+	var def: Dictionary = editor.working_def()
+	await process_frame
+	var round_stage: Node2D = await _round_stage_1409(def)
+	var want: PackedStringArray = _backdrop_lines_1409(round_stage.get_background())
+	if editor.backdrop() == null or _backdrop_lines_1409(editor.backdrop()) != want:
+		failures.append("the canvas backdrop is not the round's")
+	if _layer_names_1409(round_stage.get_background()) != PackedStringArray(["mountains", "hills", "city"]) \
+			or round_stage.get_background().get_dressing_layers().size() != 0:
+		failures.append("the round's layers are %s" % [_layer_names_1409(round_stage.get_background())])
+	if (round_stage.get("mood") as Dictionary)["sky_top"] != Palette1409.SKIES["midnight"]["sky_top"]:
+		failures.append("the round's sky is not the preset's")
+	await _teardown(round_stage, false)
+	# The preview picture draws the sky and layers chosen.
+	var preview: Image = StagePreviews1047.draw_preview(def).get_image()
+	var plain: Image = StagePreviews1047.draw_preview(editor.new_stage_def()).get_image()
+	var midnight: Color = Palette1409.SKIES["midnight"]["sky_top"]
+	if _color_distance(preview.get_pixel(2, 0), midnight) > 0.02:
+		failures.append("the preview's sky is %s" % preview.get_pixel(2, 0))
+	if _color_distance(plain.get_pixel(2, 0), StagePreviews1047.SKY_TOP) > 0.02:
+		failures.append("a plain stage's preview sky changed: %s" % plain.get_pixel(2, 0))
+	var seen: Dictionary = {}
+	for x in range(0, preview.get_width(), 2):
+		for y in range(0, preview.get_height(), 2):
+			seen[preview.get_pixel(x, y).to_html(false)] = true
+	if not seen.has((Palette1409.SKIES["midnight"]["mid"] as Color).to_html(false)):
+		failures.append("the preview draws no silhouettes")
+	editor = await _reopened_1409(editor, failures)
+	if editor.working_def().get("background") != def["background"]:
+		failures.append("the background reopened as %s" % [editor.working_def().get("background")])
+	# Back to the defaults leaves no key.
+	editor.set_sky("")
+	editor.set_layer("city", false)
+	editor.set_layer("clouds", true)
+	editor.reset_skyline()
+	if editor.working_def().has("background") or editor.backdrop() != null:
+		failures.append("the default background is kept as %s" % [editor.working_def().get("background")])
+	editor.queue_free()
+	await process_frame
+	CustomStages1047.dir_override = ""
+	_scenario_completed = true
+	return failures
+
+func _scenario_stage_editor_modes_1409() -> Array[String]:
+	var failures: Array[String] = []
+	_stages_dir_1047()
+	_stage_editor_reset_1047()
+	var editor: Node = await _stage_editor_1047()
+	var offered: Array = editor.offered_modes()
+	if offered != ["king_of_the_hill", "sudden_death", "stock"]:
+		failures.append("offered modes are %s" % [offered])
+	_one_step_1409(editor, failures, "a mode on", func() -> void: editor.set_mode("stock", true))
+	_one_step_1409(editor, failures, "a second mode", func() -> void: editor.set_mode("king_of_the_hill", true))
+	_one_step_1409(editor, failures, "a mode off", func() -> void: editor.set_mode("stock", false))
+	if editor.set_mode("soccer", true) or editor.set_mode("hot_potato", true):
+		failures.append("a mode that is not offered was taken")
+	editor.show_setup()
+	if editor.find_child("Mode_soccer", true, false) != null:
+		failures.append("the popup offers Soccer")
+	var box: BaseButton = editor.find_child("Mode_sudden_death", true, false) as BaseButton
+	if box == null:
+		failures.append("no Sudden Death box")
+	else:
+		box.button_pressed = true
+	editor.close_popup()
+	if editor.working_def().get("modes") != ["king_of_the_hill", "sudden_death"]:
+		failures.append("the modes are %s" % [editor.working_def().get("modes")])
+	editor = await _reopened_1409(editor, failures)
+	if editor.working_def().get("modes") != ["king_of_the_hill", "sudden_death"]:
+		failures.append("the modes reopened as %s" % [editor.working_def().get("modes")])
+	# A tag the editor does not offer stays through its edits.
+	var def: Dictionary = _stage_1409("Tagged")
+	def["modes"] = ["soccer"]
+	CustomStages1047.save(def, PackedStringArray())
+	editor.open_key("Tagged")
+	editor.set_mode("stock", true)
+	editor.set_mode("stock", false)
+	if editor.working_def().get("modes") != ["soccer"]:
+		failures.append("an unoffered tag became %s" % [editor.working_def().get("modes")])
+	editor.queue_free()
+	await process_frame
+	CustomStages1047.dir_override = ""
+	_scenario_completed = true
+	return failures
+
+func _scenario_stage_editor_setup_test_play_1409() -> Array[String]:
+	var failures: Array[String] = []
+	_stage_editor_reset_1047()
+	var scenes: Array = []
+	StageTestPlayEd1047.change_scene = func(path: String) -> void: scenes.append(path)
+	var editor: Node = await _stage_editor_1047()
+	editor.set_stage_size(true)
+	editor.set_sky("forest")
+	editor.set_mode("stock", true)
+	var def: Dictionary = editor.working_def()
+	var depth: int = editor.undo_depth()
+	if editor.test_play() != "":
+		failures.append("a Large stage was not test-played: %s" % editor.message_text())
+	if StageTestPlayEd1047.def != _stage_editor_norm_1047(def) or StageTestPlayEd1047.def.get("size") != "large":
+		failures.append("the test play lost a setting: %s" % [StageTestPlayEd1047.def])
+	editor.queue_free()
+	await process_frame
+	# Alone, the test round still plays the Large stage, framed on its view.
+	var rig: Dictionary = _koth_stage_rig(STAGE_PATHS[0])
+	var rm: Node = rig["rm"]
+	await _await_ticks(2)
+	rm._stage_rotation.round_player_count = 1
+	var played: Node = rm.stage_scenes[0].instantiate()
+	if rm.stage_scenes.size() != 1 or not rm._stage_rotation.stage_allowed(0) or played.get("view_size") != Vector2(2240, 1260):
+		failures.append("a test play of a Large stage does not allow it alone")
+	played.free()
+	await _teardown(rig["stage"], false)
+	StageTestPlayEd1047.return_to_editor(null)
+	editor = await _stage_editor_1047()
+	if editor.working_def() != def or editor.undo_depth() != depth or editor.stage_view_size() != Vector2(2240, 1260) \
+			or editor.backdrop() == null:
+		failures.append("the editor came back with %s" % [editor.working_def()])
+	editor.queue_free()
+	await process_frame
+	_stage_editor_reset_1047()
+	_scenario_completed = true
+	return failures
+
+func _scenario_online_remote_custom_stage_setup_1409() -> Array[String]:
+	var failures: Array[String] = []
+	var rig: Dictionary = {"nodes": [], "relay": null}
+	var custom_id: int = RemoteClientScript241.stage_paths().size()
+	var def: Dictionary = _dressed_stage_1409()
+	var client: Node = await _rc_client_241(rig, "ws://127.0.0.1:1")
+	client._on_host_text(JSON.stringify({"t": "stage_def", "id": custom_id, "def": def}))
+	client.apply_snapshot(_rc_codec_241(_rc_world_241(custom_id, 1)))
+	client._render()
+	await process_frame
+	var host_stage: Node2D = await _round_stage_1409(def, custom_id)
+	var got: Node = client._stage
+	if got == null:
+		failures.append("the client built no stage")
+	else:
+		if got.get("view_size") != Vector2(2240, 1260) or got.get_view_rect().size != host_stage.get_view_rect().size:
+			failures.append("the client's view is %s" % got.get("view_size"))
+		var window: Vector2 = client.get_viewport().get_visible_rect().size
+		var fit: float = minf(window.x / 2240.0, window.y / 1260.0)
+		if not is_equal_approx(client._camera.zoom.x, fit) or client._camera.global_position != Vector2.ZERO:
+			failures.append("the client's camera zoom is %s, wanted %s" % [client._camera.zoom.x, fit])
+		if _backdrop_lines_1409(got.get_background()) != _backdrop_lines_1409(host_stage.get_background()) \
+				or got.get("mood") != host_stage.get("mood"):
+			failures.append("the client's backdrop differs from the host's")
+	if ControllerServerScript.PROTOCOL_VERSION < 14:
+		failures.append("protocol %d: a joiner from before sizes and backgrounds would be let in" % ControllerServerScript.PROTOCOL_VERSION)
+	await _teardown(host_stage, false)
+	await _rc_close_241(rig)
+	_scenario_completed = true
+	return failures
+
+func _scenario_large_custom_stage_player_minimum_1409() -> Array[String]:
+	var failures: Array[String] = []
+	_stages_dir_1047()
+	var big: Dictionary = _stage_1409("Big")
+	big["size"] = "large"
+	CustomStages1047.save(big, PackedStringArray())
+	CustomStages1047.save(_stage_1409("Plain"), PackedStringArray())
+	var scenes: Array[PackedScene] = CustomStages1047.scenes(PackedStringArray())
+	var rm: Node = _new_stage_dealer([] as Array[PackedScene], 2, 1409)
+	var settings: RefCounted = HostSettings1047.new()
+	settings.persist = false
+	rm._stage_rotation.settings = settings
+	rm._stage_rotation.scenes = scenes
+	for stage_name: String in ["Big", "Plain"]:
+		settings.set_stage_enabled_for("classic", stage_name, true)
+	if scenes.size() != 2 or not rm._stage_rotation.stage_is_large(0) or rm._stage_rotation.stage_is_large(1):
+		failures.append("a saved Large stage is not large in the rotation")
+	else:
+		var minimum: int = rm.large_stage_min_players
+		for count: int in [1, 2, minimum - 1, minimum, 8]:
+			rm._stage_rotation.round_player_count = count
+			if rm._stage_rotation.stage_allowed(0) != (count >= minimum):
+				failures.append("%d players: Large custom stage allowed %s" % [count, rm._stage_rotation.stage_allowed(0)])
+	rm.free()
+	CustomStages1047.dir_override = ""
+	_scenario_completed = true
+	return failures
