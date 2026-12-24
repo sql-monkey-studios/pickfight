@@ -77191,6 +77191,41 @@ func _scenario_stage_editor_history_selection_1408() -> Array[String]:
 	if editor.selected_items() != [_item_1408("part", 2)]:
 		failures.append("a move after an undone To back selects %s" % [editor.selected_items()])
 
+	# A test play keeps what each step was, to undo and to redo.
+	var test_play := func() -> void:
+		editor.restore(editor.editor_state())
+		editor.set_tool("select")
+	for undone: bool in [false, true]:
+		place.call([0.0])
+		editor.pick_part("Platform")
+		_editor_click_1398(editor, Vector2(0, -504))
+		editor.set_tool("select")
+		editor.select_items([_item_1408("part", 2)])
+		editor.send_to_back()
+		if undone:
+			editor.undo()
+		test_play.call()
+		editor.select_items([_item_1408("part", 2 if undone else 0)])
+		if undone:
+			editor.redo()
+		else:
+			editor.undo()
+		if editor.selected_items() != [_item_1408("part", 0 if undone else 2)]:
+			failures.append("after a test play, %s of To back selects %s" % ["redo" if undone else "undo", editor.selected_items()])
+
+		place.call([200.0, -100.0])
+		editor.copy_left_to_right()
+		if undone:
+			editor.undo()
+		test_play.call()
+		pick.call([1 if undone else 0])
+		if undone:
+			editor.redo()
+		else:
+			editor.undo()
+		if not editor.selected_items().is_empty():
+			failures.append("after a test play, %s of Copy left half selects %s of %s" % ["redo" if undone else "undo", picked.call(), left.call()])
+
 	# The order and mirror buttons end a preview before they edit.
 	for act: Callable in [editor.send_to_back, editor.bring_to_front, editor.flip_selection, editor.copy_left_to_right]:
 		place.call([200.0])

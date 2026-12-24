@@ -1027,11 +1027,16 @@ func _mark(entry: Dictionary, kind: StepKind) -> void:
 ## The kind of the step taken from the stack as `entry`, handed on to `other`,
 ## which goes on the other stack for it.
 func _pass_mark(entry: Dictionary, other: Dictionary) -> StepKind:
+	var kind: StepKind = _kind_of(entry)
+	_mark(other, kind)
+	return kind
+
+## The kind noted for the stack entry `entry`.
+func _kind_of(entry: Dictionary) -> StepKind:
 	var kind: StepKind = StepKind.PLAIN
 	for mark: Array in _marks:
 		if is_same(mark[0], entry):
 			kind = maxi(kind, mark[1]) as StepKind
-	_mark(other, kind)
 	return kind
 
 ## After a step back or forth from `old`, keeps the selection on the same items
@@ -3789,6 +3794,8 @@ func editor_state() -> Dictionary:
 	return {"def": working_def(), "key": _key, "dirty": _dirty, "tool": _tool, "part": _picked,
 		"view_center": _view_center, "zoom": _zoom, "selection": selection(),
 		"undo": _undo.duplicate(true), "redo": _redo.duplicate(true), "draft": _draft.duplicate(),
+		# By place in the stack: the copies are not the entries `_marks` knows.
+		"undo_kinds": _undo.map(_kind_of), "redo_kinds": _redo.map(_kind_of),
 		"pair_first": _pair_first.duplicate(), "clipboard": _clipboard.duplicate(true), "mirror": _mirroring}
 
 ## Takes back what `editor_state()` gave.
@@ -3810,6 +3817,12 @@ func restore(state: Dictionary) -> void:
 		_undo.append(step as Dictionary)
 	for step: Variant in state.get("redo", []):
 		_redo.append(step as Dictionary)
+	var undo_kinds: Array = state.get("undo_kinds", [])
+	for i in mini(_undo.size(), undo_kinds.size()):
+		_mark(_undo[i], undo_kinds[i])
+	var redo_kinds: Array = state.get("redo_kinds", [])
+	for i in mini(_redo.size(), redo_kinds.size()):
+		_mark(_redo[i], redo_kinds[i])
 	var sel: Dictionary = state.get("selection", {})
 	if not sel.is_empty():
 		_sel_kind = String(sel.get("kind", ""))
