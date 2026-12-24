@@ -77050,6 +77050,10 @@ func _scenario_stage_editor_multiselect_1408() -> Array[String]:
 	editor.select_items([_item_1408("part", 0)])
 	_step_1408(editor, failures, "copy of an iced platform", editor.duplicate_selected, func(_was: Dictionary, now: Dictionary) -> bool:
 		return _counts_1408(now)[0] == 5 and now["parts"][3]["type"] == "Platform" and now["parts"][4]["type"] == "IcePatch")
+	editor.select_items([_item_1408("part", 2)])
+	_step_1408(editor, failures, "copy of a patch alone", editor.duplicate_selected, func(was: Dictionary, now: Dictionary) -> bool:
+		return _counts_1408(now)[0] == 4 and _at_1401(now["parts"][3]).y == _at_1401(was["parts"][2]).y \
+				and _at_1401(now["parts"][3]).x > _at_1401(was["parts"][2]).x)
 	editor.queue_free()
 	await process_frame
 	CustomStages1047.dir_override = ""
@@ -77159,6 +77163,20 @@ func _scenario_stage_editor_clipboard_1408() -> Array[String]:
 	(editor.find_child("Keys", true, false) as Button).pressed.emit()
 	var popup: Control = editor.popup()
 	var shortcuts: Node = popup.find_child("Shortcuts", true, false) if popup != null else null
+	# It fits on the screen in every language.
+	for locale: String in ["en", "de", "fr", "es", "pt_BR", "zh_CN", "ja", "ko", "ru"]:
+		var was: String = TranslationServer.get_locale()
+		TranslationServer.set_locale(locale)
+		editor.show_keys()
+		await process_frame
+		await process_frame
+		var card: Control = editor.popup().find_child("Card", true, false) as Control
+		if not editor.get_viewport_rect().encloses(card.get_global_rect()):
+			failures.append("%s: the Keys card is %s on a %s screen" % [locale, card.get_global_rect(), editor.get_viewport_rect().size])
+		TranslationServer.set_locale(was)
+	editor.show_keys()
+	popup = editor.popup()
+	shortcuts = popup.find_child("Shortcuts", true, false)
 	var said: String = ""
 	if shortcuts != null:
 		for label: Label in shortcuts.get_children():

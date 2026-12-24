@@ -2951,7 +2951,7 @@ func nudge(way: Vector2, fine: bool = false, repeat: bool = false) -> bool:
 		return false
 	var delta: Vector2 = way * (1.0 if fine else GRID)
 	var done: bool
-	if repeat and _last_action == "nudge" and not _undo.is_empty():
+	if repeat and _last_action == "nudge" and _drag.is_empty() and not _undo.is_empty():
 		done = _try_group(working_def(), selected_items(), delta, 0.0)
 		if done:
 			_dirty = true
@@ -3038,6 +3038,16 @@ func _add_clipping(clip: Dictionary, delta: Vector2) -> bool:
 		for point: Array in clip[kind + "s"]:
 			_markers(kind).append(_arr(_vec(point) + delta))
 			added.append({"kind": kind, "index": _markers(kind).size() - 1})
+	# Patches copied by themselves are laid on a platform, as when placed or
+	# dragged; among other things they keep their places in the group.
+	var patches_only: bool = (clip["spawns"] + clip["weapon_spawns"]).is_empty() \
+			and (clip["parts"] as Array).all(func(part: Dictionary) -> bool: return StageDefScript.is_patch(part["type"]))
+	for i: int in changed if patches_only else []:
+		var part: Dictionary = _parts()[i]
+		if StageDefScript.is_patch(part["type"]) and _platform_under(_parts(), i) < 0:
+			var laid: Dictionary = _laid(part["type"], _vec(part["pos"]), _vec(part["size"]))
+			if not laid.is_empty():
+				_lay(i, laid)
 	var why: String = _group_fault(was, changed)
 	if why != "":
 		_def = was
@@ -3169,7 +3179,7 @@ func _reorder(front: bool) -> bool:
 
 ## Every shortcut, one a line.
 func show_keys() -> void:
-	var column: VBoxContainer = _open_popup("Keys", 1000.0)
+	var column: VBoxContainer = _open_popup("Keys", 1240.0)
 	column.add_child(ScreenKitScript.themed_label(tr("STAGE_EDITOR_KEYS"), 28, UiThemeScript.INK_HEADING_LABEL, HORIZONTAL_ALIGNMENT_CENTER, "Heading"))
 	var grid := GridContainer.new()
 	grid.name = "Shortcuts"
@@ -3178,7 +3188,7 @@ func show_keys() -> void:
 	column.add_child(grid)
 	for line: String in (tr("STAGE_EDITOR_HELP") + " · " + tr("STAGE_EDITOR_KEYS_MORE")).split(" · "):
 		var label: Label = ScreenKitScript.themed_label(line, TEXT_PX, UiThemeScript.INK_LABEL, HORIZONTAL_ALIGNMENT_LEFT, "", TextServer.AUTOWRAP_WORD_SMART)
-		label.custom_minimum_size.x = 460.0
+		label.custom_minimum_size.x = 590.0
 		grid.add_child(label)
 	var close: Button = ScreenKitScript.themed_button(tr("STAGE_EDITOR_CLOSE"), UiThemeScript.YELLOW_BUTTON, "Close", true)
 	close.pressed.connect(close_popup)
