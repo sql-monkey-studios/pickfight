@@ -190,8 +190,8 @@ var _refusal: String = ""
 ## click starts it afresh, and the stage as drawing began.
 var _path_for: int = -1
 var _path_fresh: bool = false
-var _path_base := PackedVector2Array() # its points when drawing began
 var _path_depth: int = 0 # undo steps then
+var _path_kept: bool = false # the first point left the path as it was: no step
 var _path_redo_floor: int = 0 # redo steps from before then, left untouched
 var _preview: bool = false
 var _preview_sec: float = 0.0
@@ -799,7 +799,7 @@ func _after_history() -> void:
 	_drag = {}
 	_fix_selection()
 	if _path_for >= 0: # only drawn steps back or forth: the same part still
-		_path_fresh = StageDefScript.path_points(_parts()[_path_for]) == _path_base
+		_path_fresh = _undo.size() <= _path_depth and not _path_kept # all points undone
 	if _name_edit != null:
 		_name_edit.text = String(_def.get("name", ""))
 	_refresh()
@@ -1593,8 +1593,7 @@ func set_path_drawing(on: bool) -> void:
 		_preview = false
 		_path_for = _selected_path()
 		_path_fresh = true
-		if _path_for >= 0:
-			_path_base = StageDefScript.path_points(_parts()[_path_for])
+		_path_kept = false
 		_path_depth = _undo.size()
 		_path_redo_floor = _redo.size()
 		_message = ""
@@ -1616,6 +1615,8 @@ func _click_path(p: Vector2, shift: bool) -> void:
 	var before: Dictionary = working_def()
 	points.append(offset)
 	_set_points(i, points)
+	if _path_fresh:
+		_path_kept = before == _def
 	_path_fresh = false
 	_push_undo(before)
 	_clear_refusal()
@@ -2457,8 +2458,8 @@ func _key_pressed(key: InputEventKey) -> bool:
 		KEY_P:
 			set_tool(TOOL_PLATFORM)
 		KEY_S:
-			# While drawing, S only pans: picking Spawn would drop the outline.
-			if _draft.is_empty() and _drag.get("mode") != "freehand":
+			# While drawing, S only pans: picking Spawn would drop the outline or path.
+			if _draft.is_empty() and _drag.get("mode") != "freehand" and not is_drawing_path():
 				set_tool(TOOL_SPAWN)
 		KEY_G:
 			set_tool(TOOL_POLYGON)

@@ -74542,11 +74542,34 @@ func _scenario_stage_editor_path_draw_edit_1404() -> Array[String]:
 	_check_drawn_movers_1404(editor, "drawn", failures)
 	_check_drawing_ends_1404(editor, failures)
 	_check_handles_beat_dots_1404(editor, failures)
+	await _check_drawing_keeps_its_place_1404(editor, failures)
 	_stage_editor_reset_1047()
 	editor.queue_free()
 	CustomStages1047.dir_override = ""
 	_scenario_completed = true
 	return failures
+
+## S only pans while a path is drawn, and a first point on the old one stays drawn
+## when a later one is undone.
+func _check_drawing_keeps_its_place_1404(editor: Node, failures: Array[String]) -> void:
+	editor.new_stage()
+	editor.pick_part("MovingPlatform")
+	_editor_click_1398(editor, Vector2(-300, -200))
+	editor.set_tool(editor.TOOL_SELECT)
+	var i: int = int(editor.selection().get("index", -1))
+	var at: Vector2 = _at_1401(_part_1401(editor, i))
+	editor.set_path_drawing(true)
+	await _tap_key(KEY_S)
+	if not editor.is_drawing_path() or editor.current_tool() != editor.TOOL_SELECT:
+		failures.append("S while drawing: drawing %s, tool %s" % [editor.is_drawing_path(), editor.current_tool()])
+	_editor_click_1398(editor, at + Vector2(256, 0))
+	_editor_click_1398(editor, at + Vector2(256, -200))
+	editor.undo()
+	_editor_click_1398(editor, at + Vector2(104, -200))
+	var points: Array = editor.working_def()["parts"][i]["params"]["points"]
+	if points.size() != 2:
+		failures.append("a first point on the old path was redrawn: %s" % [points])
+	editor.set_path_drawing(false)
 
 ## Drawing goes on only while the part being drawn is the same one, and undo and
 ## redo move only through what was drawn.
