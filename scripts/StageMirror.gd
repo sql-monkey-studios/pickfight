@@ -44,7 +44,7 @@ static func part(of: Dictionary, axis: float = 0.0) -> Dictionary:
 		elif HANDED.has(key):
 			var options: Array = spec["options"]
 			params[key] = options[1 - options.find(StageDefScript.setting(of, key))]
-		elif key == "flipped":
+		elif key in ["flipped", "sweep_reverse"]:
 			params[key] = not bool(StageDefScript.setting(of, key))
 		elif not params.has(key):
 			continue
@@ -59,32 +59,37 @@ static func part(of: Dictionary, axis: float = 0.0) -> Dictionary:
 	out["params"] = params
 	return out
 
-## Whether two items are the same thing in the same place: they look and behave
-## alike, however each is written.
-static func same(a: Variant, b: Variant) -> bool:
+## Whether two items take the same room, whatever their settings: type, place,
+## size and outline. Mirror mode makes no copy that would sit so on its source.
+static func same_footprint(a: Variant, b: Variant) -> bool:
 	if a is Array:
 		return _close(a, b)
 	if a["type"] != b["type"]:
 		return false
 	if StageDefScript.is_pair(a["type"]): # either end may be the first
 		return _same_points(StageDefScript.pair_ends(a), StageDefScript.pair_ends(b))
+	if StageDefScript.is_shape(a["type"]) and not HALF_TURN.has(a["type"]):
+		return _same_points(StageDefScript.world_outline(a), StageDefScript.world_outline(b))
+	if not _close(a["pos"], b["pos"]) or bool(StageDefScript.CATALOGUE[a["type"]]["sized"]) and not _close(a["size"], b["size"]):
+		return false
+	var off: float = wrapf(float(a.get("rotation", 0.0)) - float(b.get("rotation", 0.0)), -180.0, 180.0)
+	if HALF_TURN.has(a["type"]):
+		off = wrapf(off, -90.0, 90.0)
+	return absf(off) <= SLACK
+
+## Whether two items are the same thing in the same place: they look and behave
+## alike, however each is written.
+static func same(a: Variant, b: Variant) -> bool:
+	if not same_footprint(a, b):
+		return false
+	if a is Array or StageDefScript.is_pair(a["type"]):
+		return true
 	var entry: Dictionary = StageDefScript.CATALOGUE[a["type"]]
-	var drawn: bool = String(entry.get("shape", "")) == "polygon"
-	if drawn:
-		if not _same_points(StageDefScript.world_outline(a), StageDefScript.world_outline(b)):
-			return false
-	else:
-		if not _close(a["pos"], b["pos"]) or bool(entry["sized"]) and not _close(a["size"], b["size"]):
-			return false
-		var off: float = wrapf(float(a.get("rotation", 0.0)) - float(b.get("rotation", 0.0)), -180.0, 180.0)
-		if HALF_TURN.has(a["type"]):
-			off = wrapf(off, -90.0, 90.0)
-		if absf(off) > SLACK:
-			return false
 	for key: String in entry["params"]:
 		var spec: Dictionary = entry["params"][key]
 		if key == "corners" or spec.has("only") and StageDefScript.setting(a, spec["only"][0]) != spec["only"][1] \
-				or spec.has("unless") and bool(StageDefScript.setting(a, spec["unless"])):
+				or spec.has("unless") and bool(StageDefScript.setting(a, spec["unless"])) \
+				or key == "sweep_reverse" and is_zero_approx(float(StageDefScript.setting(a, "sweep_deg"))):
 			continue # compared above, or without effect
 		var x: Variant = StageDefScript.setting(a, key)
 		var y: Variant = StageDefScript.setting(b, key)
@@ -94,6 +99,18 @@ static func same(a: Variant, b: Variant) -> bool:
 		elif not _close(x, y):
 			return false
 	return true
+
+## The first item of `items` that is the same as `what`, or -1.
+static func find(items: Array, what: Variant) -> int:
+	for k in items.size():
+		if same(items[k], what):
+			return k
+	return -1
+
+## Whether an item is a part of the whole stage rather than of a place in it (a
+## stage gust): it has no other side, and is never copied.
+static func stage_wide(what: Variant) -> bool:
+	return what is Dictionary and StageDefScript.wind_kind(what["type"]) == "gust"
 
 ## The item of `items` that is the mirror of `items[i]` about x = 0, or -1:
 ## never `i` itself, the kill floor or one in `taken`.

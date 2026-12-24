@@ -698,6 +698,7 @@ STAGE_PARAM_COLUMN_LENGTH,Air length,Luftlänge,Longueur du souffle,Largo del ai
 STAGE_PARAM_COLUMN_WIDTH,Air width,Luftbreite,Largeur du souffle,Ancho del aire,Largura do ar,风柱宽度,風の幅,바람 너비,Ширина потока
 STAGE_PARAM_SWEEP,Sweep (°),Schwenk (°),Balayage (°),Barrido (°),Varredura (°),摆动角度 (°),首振り (°),회전 폭 (°),Поворот (°)
 STAGE_PARAM_SWEEP_SEC,Sweep time (s),Schwenkdauer (s),Durée du balayage (s),Tiempo de barrido (s),Tempo de varredura (s),摆动周期 (秒),首振り時間 (秒),회전 시간 (초),Время поворота (с)
+STAGE_PARAM_SWEEP_REVERSE,Reverse sweep,Schwenk umkehren,Inverser le balayage,Invertir el barrido,Inverter a varredura,反向摆动,首振りを反転,회전 방향 반전,Обратный поворот
 STAGE_PARAM_TRAVEL_X,Travel across,Weg seitwärts,Trajet horizontal,Recorrido horizontal,Percurso horizontal,横向移动,横の移動,가로 이동,Ход по горизонтали
 STAGE_PARAM_TRAVEL_Y,Travel up/down,Weg hoch/runter,Trajet vertical,Recorrido vertical,Percurso vertical,纵向移动,縦の移動,세로 이동,Ход по вертикали
 STAGE_PARAM_TRAVEL_SEC,Travel time (s),Fahrtdauer (s),Durée du trajet (s),Tiempo de recorrido (s),Tempo de percurso (s),移动周期 (秒),移動時間 (秒),이동 시간 (초),Время хода (с)

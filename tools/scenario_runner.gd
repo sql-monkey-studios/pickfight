@@ -1541,6 +1541,7 @@ const SCENARIO_NAMES: PackedStringArray = [
 	"stage_editor_clipboard_1408",
 	"stage_editor_mirror_half_stage_1408",
 	"stage_editor_mirror_once_1408",
+	"stage_editor_mirror_edges_1408",
 ]
 const ANGLE_TOLERANCE: float = 0.01
 const ROTATION_TOLERANCE: float = 0.001
@@ -5051,6 +5052,8 @@ func _run_scenario(name: String) -> Array[String]:
 			return await _scenario_stage_editor_mirror_half_stage_1408()
 		"stage_editor_mirror_once_1408":
 			return await _scenario_stage_editor_mirror_once_1408()
+		"stage_editor_mirror_edges_1408":
+			return await _scenario_stage_editor_mirror_edges_1408()
 		_:
 			return ["unknown scenario '%s'" % name]
 ## AC-1: for a spread of input vectors, the weapon's world angle equals the
@@ -77229,7 +77232,7 @@ func _look_1408(part: Dictionary, sx: float) -> Dictionary:
 		ordered.append(_at_1401(part) + StageDef1049.start_offset(part))
 	var params: Dictionary = part.get("params", {})
 	for key: String in StageDef1049.CATALOGUE[type]["params"]:
-		if not key in ["direction", "exit", "travel", "points", "corners", "turn", "flipped"]:
+		if not key in ["direction", "exit", "travel", "points", "corners", "turn", "flipped", "sweep_reverse"]:
 			says.append("%s=%s" % [key, params.get(key)])
 	if bool(StageDef1049.CATALOGUE[type]["shows_direction"]):
 		ordered.append(Vector2.UP.rotated(turn) * 100.0)
@@ -77243,6 +77246,8 @@ func _look_1408(part: Dictionary, sx: float) -> Dictionary:
 		ordered.append(_at_1401(part) + Vector2(q[0], q[1]))
 	if type == "RotatingPlatform" and params["mode"] == "spin":
 		says.append("spin %d" % int((1.0 if params["turn"] == "clockwise" else -1.0) * sx))
+	if type == "Fan" and float(params.get("sweep_deg", 0.0)) > 0.0:
+		says.append("swing %d" % int((-1.0 if params.get("sweep_reverse", false) else 1.0) * sx))
 	return {"says": str(says), "around": around.map(flip), "ordered": ordered.map(flip)}
 
 func _alike_1408(a: Dictionary, b: Dictionary) -> bool:
@@ -77258,7 +77263,7 @@ func _alike_1408(a: Dictionary, b: Dictionary) -> bool:
 
 ## What in `def` has no counterpart across x = 0, or "" when both halves match.
 func _lopsided_1408(def: Dictionary) -> String:
-	var left: Array = (def["parts"] as Array).filter(func(p: Dictionary) -> bool: return p["type"] != "KillFloor")
+	var left: Array = (def["parts"] as Array).filter(func(p: Dictionary) -> bool: return not p["type"] in ["KillFloor", "StageGust"])
 	var spare: Array = left.map(func(p: Dictionary) -> Dictionary: return _look_1408(p, -1.0))
 	for part: Dictionary in left:
 		var look: Dictionary = _look_1408(part, 1.0)
@@ -77458,20 +77463,17 @@ func _scenario_stage_editor_mirror_half_stage_1408() -> Array[String]:
 	_key_1408(editor, KEY_RIGHT)
 	if _lopsided_1408(editor.working_def()) != "":
 		failures.append("nudged through the line: " + _lopsided_1408(editor.working_def()))
-	# Something with no twin is edited alone.
+	# Something with no twin gets its other side when it is edited.
 	editor.new_stage()
 	editor.set_mirror(false)
 	_place_1408(editor, "Platform", Vector2(-304, -504))
 	editor.set_mirror(true)
 	_pick_1408(editor, "Platform", Vector2(-304, -504))
 	_step_1408(editor, failures, "a lone part moved", editor.move_selection.bind(Vector2(0, -40)), func(was: Dictionary, now: Dictionary) -> bool:
-		return _counts_1408(now) == _counts_1408(was))
+		return _counts_1408(now)[0] == _counts_1408(was)[0] + 1 and _lopsided_1408(now) == "")
 
 	# A copy past a limit refuses the whole edit.
 	editor.new_stage()
-	_refused_1408(editor, failures, "a second stage gust", func() -> bool:
-		_place_1408(editor, "StageGust", Vector2(-304, -304))
-		return false, "STAGE_EDITOR_WIND_ONE_GUST")
 	for i in 3:
 		editor.add_spawn(Vector2(-600 + 104 * i, -200))
 	editor.add_spawn(Vector2(0, -600))
@@ -77569,11 +77571,10 @@ func _scenario_stage_editor_mirror_once_1408() -> Array[String]:
 			failures.append("%s: a group flipped twice is %s from %s" % [type, twice["parts"][2], was["parts"][2]])
 		while editor.working_def() != was:
 			editor.undo()
-		if type == "StageGust":
-			_refused_1408(editor, failures, type + " copied across", editor.copy_left_to_right, "STAGE_EDITOR_WIND_ONE_GUST")
-			continue
+		# A stage gust is stage-wide: it stays, and only the markers are copied.
+		var parts_after: int = 3 if type == "StageGust" else 4
 		_step_1408(editor, failures, type + " copied across", editor.copy_left_to_right, func(_old: Dictionary, now: Dictionary) -> bool:
-			return _lopsided_1408(now) == "" and _counts_1408(now)[0] == 4 and _counts_1408(now).slice(1) == [10, 2])
+			return _lopsided_1408(now) == "" and _counts_1408(now)[0] == parts_after and _counts_1408(now).slice(1) == [10, 2])
 		editor.redo()
 		var depth: int = editor.undo_depth()
 		if editor.copy_left_to_right() or editor.undo_depth() != depth:
@@ -77616,6 +77617,249 @@ func _scenario_stage_editor_mirror_once_1408() -> Array[String]:
 	CustomStages1047.dir_override = ""
 	_scenario_completed = true
 	return failures
+
+## Two items of one kind in the same place that look and behave alike, or "".
+func _stacked_1408(def: Dictionary) -> String:
+	var parts: Array = def["parts"]
+	for i in parts.size():
+		for k in i:
+			if parts[i]["type"] != "KillFloor" and _alike_1408(_look_1408(parts[i], 1.0), _look_1408(parts[k], 1.0)):
+				return "two of %s" % parts[i]
+	for list: String in ["spawns", "weapon_spawns"]:
+		for i in (def[list] as Array).size():
+			if (def[list] as Array).find(def[list][i]) != i:
+				return "two of the %s at %s" % [list, def[list][i]]
+	return ""
+
+## The place of the selected part or spawn.
+func _picked_at_1408(editor: Node) -> Vector2:
+	var picked: Dictionary = editor.selection()
+	if picked.is_empty():
+		return Vector2.INF
+	var list: String = "parts" if picked["kind"] == "part" else String(picked["kind"]) + "s"
+	var what: Variant = editor.working_def()[list][picked["index"]]
+	return _at_1401(what) if what is Dictionary else Vector2(what[0], what[1])
+
+## A new stage with mirror mode on.
+func _mirrored_1408(editor: Node) -> void:
+	editor.set_mirror(false)
+	editor.new_stage()
+	editor.set_mirror(true)
+
+## #1408: copying across or mirroring never leaves a stage over a limit, with two
+## items stacked, or no longer the same on both sides.
+func _scenario_stage_editor_mirror_edges_1408() -> Array[String]:
+	var failures: Array[String] = []
+	var editor: Node = await _shape_editor_1401()
+
+	# Copying across can add capacity without adding parts.
+	editor.new_stage()
+	for i in 30:
+		var at := Vector2(-2000 + 176 * (i % 10), -1400 + 160 * (i / 10))
+		_place_1408(editor, "BouncePad", at)
+		_place_1408(editor, "Platform", Vector2(-at.x, at.y + 600))
+	if _counts_1408(editor.working_def())[0] != 62 or editor.capacity_used() != 92:
+		failures.append("30 pads and 30 platforms: %d parts, %d capacity" % [_counts_1408(editor.working_def())[0], editor.capacity_used()])
+	_refused_1408(editor, failures, "copying across past capacity", editor.copy_left_to_right, "STAGE_EDITOR_OVER_CAPACITY")
+
+	# On to the line, a pair of twins becomes one item, whichever is moved.
+	for side: float in [-256.0, 256.0]:
+		_mirrored_1408(editor)
+		_place_1408(editor, "Platform", Vector2(-256, -304))
+		_pick_1408(editor, "Platform", Vector2(side, -304))
+		_step_1408(editor, failures, "a platform moved to the line from %d" % side, editor.move_selection.bind(Vector2(-side, 0)),
+			func(was: Dictionary, now: Dictionary) -> bool:
+				return _counts_1408(now)[0] == _counts_1408(was)[0] - 1 and _stacked_1408(now) == "")
+		editor.redo()
+		editor.undo()
+		_pick_1408(editor, "Platform", Vector2(side, -304))
+		editor.move_selection(Vector2(-side, 0))
+		if _picked_at_1408(editor) != Vector2(0, -308):
+			failures.append("moved to the line from %d: the selection is at %s" % [side, _picked_at_1408(editor)])
+	_mirrored_1408(editor)
+	_place_1408(editor, "Platform", Vector2(-256, -304))
+	editor.set_tool("select")
+	editor.select_items([])
+	_step_1408(editor, failures, "a platform dragged to the line", func() -> bool:
+		_drag_1401(editor, Vector2(256, -304), Vector2(0, -304))
+		return true, func(_was: Dictionary, now: Dictionary) -> bool:
+			return _counts_1408(now)[0] == 3 and _stacked_1408(now) == "" and _picked_at_1408(editor) == Vector2(0, -308))
+	_mirrored_1408(editor)
+	editor.add_spawn(Vector2(-256, -600))
+	if _picked_at_1408(editor) != Vector2(-256, -600):
+		failures.append("after adding a mirrored spawn the selection is at %s" % _picked_at_1408(editor))
+	_step_1408(editor, failures, "a spawn moved to the line", editor.move_selection.bind(Vector2(256, 0)),
+		func(_was: Dictionary, now: Dictionary) -> bool: return _counts_1408(now)[1] == 9 and _stacked_1408(now) == "")
+	# Alt-dragged on to its twin, a copy adds nothing.
+	_mirrored_1408(editor)
+	_place_1408(editor, "Platform", Vector2(-256, -304))
+	editor.add_spawn(Vector2(-256, -600))
+	editor.set_tool("select")
+	for from: Vector2 in [Vector2(-256, -304), Vector2(-256, -600)]:
+		var was: Dictionary = editor.working_def()
+		var depth: int = editor.undo_depth()
+		editor.select_items([])
+		editor.world_press(from, MOUSE_BUTTON_LEFT, false, true)
+		editor.world_drag(Vector2(-from.x, from.y))
+		editor.world_release(Vector2(-from.x, from.y))
+		if editor.working_def() != was or editor.undo_depth() != depth or absf(_picked_at_1408(editor).x + from.x) > 0.1:
+			failures.append("Alt-drag from %s on to its twin: %s, %d steps, selected %s" % [from, _counts_1408(editor.working_def()),
+				editor.undo_depth() - depth, _picked_at_1408(editor)])
+	# A held arrow key through the line and on is one step.
+	_mirrored_1408(editor)
+	_place_1408(editor, "Platform", Vector2(-8, -304))
+	_pick_1408(editor, "Platform", Vector2(-8, -304))
+	_step_1408(editor, failures, "a held arrow through the line", func() -> bool:
+		_key_1408(editor, KEY_RIGHT)
+		_key_1408(editor, KEY_RIGHT, [], true)
+		return true, func(_was: Dictionary, now: Dictionary) -> bool:
+			return _counts_1408(now)[0] == 4 and _lopsided_1408(now) == "" and _stacked_1408(now) == "")
+
+	# Both twins selected: copies, moves and turns keep the halves mirrored.
+	_mirrored_1408(editor)
+	_place_1408(editor, "Platform", Vector2(-304, -504))
+	editor.set_tool("select")
+	var twins: Array = [_item_1408("part", 2), _item_1408("part", 3)]
+	var grew := func(by: int) -> Callable:
+		return func(was: Dictionary, now: Dictionary) -> bool:
+			return _counts_1408(now)[0] == _counts_1408(was)[0] + by and _lopsided_1408(now) == "" and _stacked_1408(now) == ""
+	editor.select_items(twins)
+	_step_1408(editor, failures, "twins duplicated", editor.duplicate_selected, grew.call(2))
+	editor.select_items(twins)
+	editor.copy_selected()
+	_step_1408(editor, failures, "twins pasted", editor.paste.bind(Vector2(400, -800)), grew.call(2))
+	editor.select_items(twins)
+	_step_1408(editor, failures, "twins Alt-dragged", func() -> bool:
+		editor.world_press(Vector2(-304, -504), MOUSE_BUTTON_LEFT, false, true)
+		editor.world_drag(Vector2(-504, -800))
+		editor.world_release(Vector2(-504, -800))
+		return true, grew.call(2))
+	editor.select_items([_item_1408("spawn", 0), _item_1408("spawn", 7)])
+	_step_1408(editor, failures, "twin spawns duplicated", editor.duplicate_selected, func(_was: Dictionary, now: Dictionary) -> bool:
+		return _counts_1408(now)[1] == 10 and _lopsided_1408(now) == "")
+	for row: Array in [["moved", func() -> bool: return editor.move_selection(Vector2(-64, 32)), Vector2(-368, -476)],
+			["turned", editor.rotate_selected.bind(15.0), Vector2(-293.64, -586.68)],
+			["given an angle", func() -> bool: return editor.set_angle(30.0), Vector2(-263.27, -660)],
+			["nudged", editor.nudge.bind(Vector2.LEFT), Vector2(-312, -508)]]:
+		editor.select_items(twins)
+		var at: Vector2 = row[2]
+		_step_1408(editor, failures, "twins " + row[0], row[1], func(_was: Dictionary, now: Dictionary) -> bool:
+			return _lopsided_1408(now) == "" and _at_1401(now["parts"][2]).distance_to(at) < 0.1)
+	editor.select_items(twins)
+	_step_1408(editor, failures, "twins dragged by the right one", func() -> bool:
+		_drag_1401(editor, Vector2(304, -504), Vector2(368, -504))
+		return true, func(_was: Dictionary, now: Dictionary) -> bool:
+			return _lopsided_1408(now) == "" and _at_1401(now["parts"][3]) == Vector2(368, -508))
+
+	# Off the line, or edited without a twin, a part gets its other side.
+	_mirrored_1408(editor)
+	_place_1408(editor, "Platform", Vector2(0, -304))
+	_pick_1408(editor, "Platform", Vector2(0, -304))
+	_step_1408(editor, failures, "a centred part moved off", editor.move_selection.bind(Vector2(-256, 0)), grew.call(1))
+	editor.set_mirror(false)
+	editor.new_stage()
+	_place_1408(editor, "BouncePad", Vector2(-304, -504))
+	editor.set_mirror(true)
+	_pick_1408(editor, "BouncePad", Vector2(-304, -504))
+	_step_1408(editor, failures, "a lone part moved", editor.move_selection.bind(Vector2(0, -40)), grew.call(1))
+	_step_1408(editor, failures, "a lone part dragged", func() -> bool:
+		_drag_1401(editor, Vector2(-304, -504), Vector2(-400, -600))
+		return true, grew.call(1))
+	_pick_1408(editor, "BouncePad", Vector2(-304, -504))
+	_step_1408(editor, failures, "a lone part turned", editor.rotate_selected.bind(15.0), grew.call(1))
+	_step_1408(editor, failures, "a lone part's slider run", func() -> bool:
+		var done: bool = editor.set_param("launch_speed", 2100.0, true) and editor.set_param("launch_speed", 2200.0, true)
+		editor.end_param_run()
+		return done, grew.call(1))
+	_step_1408(editor, failures, "a lone part deleted", editor.delete_selected, func(was: Dictionary, now: Dictionary) -> bool:
+		return _counts_1408(now)[0] == _counts_1408(was)[0] - 1)
+	editor.set_mirror(false)
+	editor.new_stage()
+	editor.add_spawn(Vector2(-200, -104))
+	editor.set_mirror(true)
+	editor.select_items([_item_1408("spawn", 8)])
+	_step_1408(editor, failures, "a lone spawn moved", editor.move_selection.bind(Vector2(0, -40)), func(_was: Dictionary, now: Dictionary) -> bool:
+		return _counts_1408(now)[1] == 10 and _lopsided_1408(now) == "")
+	editor.set_mirror(false)
+	for i in 7:
+		editor.add_spawn(Vector2(-800 + 56 * i, -200))
+	editor.set_mirror(true)
+	editor.select_items([_item_1408("spawn", 8)])
+	_refused_1408(editor, failures, "a lone spawn moved at the cap", editor.move_selection.bind(Vector2(0, -40)), "STAGE_EDITOR_TOO_MANY_SPAWNS")
+
+	# A stage gust is stage-wide: never copied.
+	_mirrored_1408(editor)
+	_step_1408(editor, failures, "a stage gust placed", func() -> bool:
+		_place_1408(editor, "StageGust", Vector2(-304, -304))
+		return true, func(was: Dictionary, now: Dictionary) -> bool:
+			return _counts_1408(now)[0] == _counts_1408(was)[0] + 1)
+	editor.redo()
+	_pick_1408(editor, "StageGust", Vector2(-304, -304))
+	_step_1408(editor, failures, "a stage gust moved", editor.move_selection.bind(Vector2(-40, 0)), func(was: Dictionary, now: Dictionary) -> bool:
+		return _counts_1408(now) == _counts_1408(was))
+	_step_1408(editor, failures, "a stage gust turned", editor.set_param.bind("direction", 180.0), func(was: Dictionary, now: Dictionary) -> bool:
+		return _counts_1408(now) == _counts_1408(was))
+	editor.select_items([])
+	_refused_1408(editor, failures, "a second stage gust", func() -> bool:
+		_place_1408(editor, "StageGust", Vector2(-600, -600))
+		return false, "STAGE_EDITOR_WIND_ONE_GUST")
+
+	# A part whose footprint is its own mirror gets no copy on top of it.
+	for type: String in ["Conveyor", "RotatingPlatform", "Fan"]:
+		_mirrored_1408(editor)
+		_step_1408(editor, failures, type + " placed on the line", func() -> bool:
+			_place_1408(editor, type, Vector2(0, -304))
+			return true, func(was: Dictionary, now: Dictionary) -> bool: return _counts_1408(now)[0] == _counts_1408(was)[0] + 1)
+		editor.redo()
+		_pick_1408(editor, type, Vector2(0, -304))
+		_step_1408(editor, failures, type + " moved off the line", editor.move_selection.bind(Vector2(-400, 0)), grew.call(1))
+		editor.redo()
+		_step_1408(editor, failures, type + " moved back on to it", editor.move_selection.bind(Vector2(400, 0)), func(was: Dictionary, now: Dictionary) -> bool:
+			return _counts_1408(now)[0] == _counts_1408(was)[0] - 1)
+
+	# A mirrored sweeping fan swings the mirrored way.
+	_mirrored_1408(editor)
+	_place_1408(editor, "Fan", Vector2(-600, -304))
+	_pick_1408(editor, "Fan", Vector2(-600, -304))
+	editor.set_param("direction", 30.0)
+	editor.set_param("sweep_deg", 40.0)
+	var swung: Array[Vector2] = await _swung_1408(editor.working_def(), 30)
+	if swung.size() != 2 or swung[0].angle_to(Vector2.from_angle(deg_to_rad(30.0))) > -0.2 \
+			or swung[1].distance_to(Vector2(-swung[0].x, swung[0].y)) > 0.01:
+		failures.append("mirrored sweeping fans point %s" % [swung])
+	# A stage saved before the setting swings as it did; reversed, the other way.
+	editor.set_mirror(false)
+	var old: Dictionary = editor.new_stage_def()
+	for row: Array in [[-600.0, {}], [0.0, {"sweep_reverse": false}], [600.0, {"sweep_reverse": true}]]:
+		var params: Dictionary = {"sweep_deg": 40.0}
+		params.merge(row[1])
+		old["parts"].append({"type": "Fan", "pos": [row[0], -304.0], "params": params})
+	swung = await _swung_1408(old, 30)
+	if swung.size() != 3 or swung[0].y < 0.2 or swung[1].distance_to(swung[0]) > 0.001 \
+			or swung[2].distance_to(Vector2(swung[0].x, -swung[0].y)) > 0.01:
+		failures.append("sweep_reverse unset, off and on points %s" % [swung])
+	editor.queue_free()
+	await process_frame
+	CustomStages1047.dir_override = ""
+	_scenario_completed = true
+	return failures
+
+## Which way each fan of `def`, built as a round builds it, pushes `ticks` on.
+func _swung_1408(def: Dictionary, ticks: int) -> Array[Vector2]:
+	var out: Array[Vector2] = []
+	var built: Dictionary = StageBuilder1049.build(def)
+	if not bool(built["ok"]):
+		push_error("fan fixture: %s" % built["reason"])
+		return out
+	var stage: Node2D = built["stage"]
+	get_root().add_child(stage)
+	await _await_ticks(ticks)
+	var fans: Array = stage.find_children("*", "Node2D", true, false).filter(func(n: Node) -> bool: return n.has_method("air_column"))
+	fans.sort_custom(func(a: Node2D, b: Node2D) -> bool: return a.position.x < b.position.x)
+	for fan: Node2D in fans:
+		out.append(fan.push_direction())
+	await _teardown(stage, false)
+	return out
 
 func _middle_1408(points: Array) -> Vector2:
 	var box := Rect2(points[0], Vector2.ZERO)

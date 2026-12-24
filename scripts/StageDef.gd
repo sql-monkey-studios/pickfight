@@ -235,6 +235,7 @@ const CATALOGUE: Dictionary = {
 			"column_width": {"type": "number", "min": 40.0, "max": 400.0, "step": 10.0, "default": 120.0, "label": "STAGE_PARAM_COLUMN_WIDTH"},
 			"sweep_deg": {"type": "number", "min": 0.0, "max": 90.0, "step": 5.0, "default": 0.0, "label": "STAGE_PARAM_SWEEP"},
 			"sweep_sec": {"type": "number", "min": 2.0, "max": 12.0, "step": 0.5, "default": 4.0, "label": "STAGE_PARAM_SWEEP_SEC"},
+			"sweep_reverse": {"type": "bool", "default": false, "label": "STAGE_PARAM_SWEEP_REVERSE"},
 			"travel": {"type": "point", "min": Vector2(-800, -600), "max": Vector2(800, 600), "step": 8.0, "default": Vector2.ZERO,
 				"label": "STAGE_PARAM_TRAVEL_X", "label_y": "STAGE_PARAM_TRAVEL_Y"},
 			"travel_sec": {"type": "number", "min": 3.0, "max": 20.0, "step": 0.5, "default": 6.0, "label": "STAGE_PARAM_TRAVEL_SEC"}}},

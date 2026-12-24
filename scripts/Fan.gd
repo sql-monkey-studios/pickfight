@@ -12,7 +12,8 @@ extends Node2D
 ## Motion, all timed in physics ticks and all optional:
 ##   `spin_deg_per_sec` -- the column turns continuously.
 ##   `sweep_deg` -- the column swings +-`sweep_deg` about the facing, one
-##                  full back-and-forth per `sweep_sec`.
+##                  full back-and-forth per `sweep_sec`; `sweep_reverse` swings
+##                  it the other way first (what a mirrored fan does, #1408).
 ##   `travel` -- the fan slides to `travel` px from where it was placed and
 ##               back, one round trip per `travel_sec`.
 ## `facing` is the column's direction at rest, in the node's local space.
@@ -31,6 +32,7 @@ const WHOOSH_INTERVAL_SEC: float = 1.0
 @export var spin_deg_per_sec: float = 0.0
 @export var sweep_deg: float = 0.0
 @export var sweep_sec: float = 4.0
+@export var sweep_reverse: bool = false
 @export var travel: Vector2 = Vector2.ZERO
 @export var travel_sec: float = 6.0
 ## Passed to the air column: WindZone.capped (#1403).
@@ -67,7 +69,7 @@ func _ready() -> void:
 func _heading() -> float:
 	var sweep: float = 0.0
 	if sweep_deg != 0.0 and sweep_sec > 0.0:
-		sweep = deg_to_rad(sweep_deg) * sin(TAU * _elapsed / sweep_sec)
+		sweep = deg_to_rad(-sweep_deg if sweep_reverse else sweep_deg) * sin(TAU * _elapsed / sweep_sec)
 	return facing.angle() + _spin + sweep
 
 ## The air column's direction in world space, unit length. An observable seam.
