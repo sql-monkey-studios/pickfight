@@ -74570,6 +74570,30 @@ func _check_drawing_keeps_its_place_1404(editor: Node, failures: Array[String]) 
 	if points.size() != 2:
 		failures.append("a first point on the old path was redrawn: %s" % [points])
 	editor.set_path_drawing(false)
+	# A rename while drawing is an undo step, not a drawn point.
+	var steps: Dictionary = {
+		"rename, point, undo": ["rename", "click", "undo"],
+		"rename, undo, redo": ["rename", "undo", "redo"],
+		"point, undo, rename, undo, redo": ["click", "undo", "rename", "undo", "redo"],
+	}
+	for label: String in steps:
+		editor.new_stage()
+		editor.pick_part("MovingPlatform")
+		_editor_click_1398(editor, Vector2(-300, -200))
+		editor.set_tool(editor.TOOL_SELECT)
+		i = int(editor.selection().get("index", -1))
+		editor.set_path_drawing(true)
+		for step: String in steps[label]:
+			match step:
+				"rename": editor.set_stage_name("Renamed")
+				"click": _editor_click_1398(editor, at + Vector2(200, -200))
+				"undo": editor.undo()
+				"redo": editor.redo()
+		_editor_click_1398(editor, at + Vector2(104, -200))
+		points = editor.working_def()["parts"][i]["params"]["points"]
+		if points.size() != 1:
+			failures.append("%s: the next click did not start a path: %s" % [label, points])
+		editor.set_path_drawing(false)
 
 ## Drawing goes on only while the part being drawn is the same one, and undo and
 ## redo move only through what was drawn.

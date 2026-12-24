@@ -189,8 +189,10 @@ var _refusal: String = ""
 ## The part whose path is being clicked out (#1404), -1 none; whether the next
 ## click starts it afresh, and the stage as drawing began.
 var _path_for: int = -1
+const NO_STEP := 1 << 30 # no point drawn yet
 var _path_fresh: bool = false
 var _path_depth: int = 0 # undo steps then
+var _path_first: int = NO_STEP # undo steps before the first drawn point
 var _path_kept: bool = false # the first point left the path as it was: no step
 var _path_redo_floor: int = 0 # redo steps from before then, left untouched
 var _preview: bool = false
@@ -759,7 +761,10 @@ func _push_undo(before: Dictionary) -> void:
 	while _undo.size() > UNDO_CAP:
 		_undo.pop_front()
 		_path_depth -= 1
+		_path_first -= 1
 	_redo.clear()
+	if _path_fresh: # not a point, and no drawn one is left to redo
+		_path_first = NO_STEP
 	_path_redo_floor = 0
 	_dirty = true
 
@@ -799,7 +804,7 @@ func _after_history() -> void:
 	_drag = {}
 	_fix_selection()
 	if _path_for >= 0: # only drawn steps back or forth: the same part still
-		_path_fresh = _undo.size() <= _path_depth and not _path_kept # all points undone
+		_path_fresh = _undo.size() <= _path_first and not _path_kept # all points undone
 	if _name_edit != null:
 		_name_edit.text = String(_def.get("name", ""))
 	_refresh()
@@ -1595,6 +1600,7 @@ func set_path_drawing(on: bool) -> void:
 		_path_fresh = true
 		_path_kept = false
 		_path_depth = _undo.size()
+		_path_first = NO_STEP
 		_path_redo_floor = _redo.size()
 		_message = ""
 	_refresh()
@@ -1617,6 +1623,7 @@ func _click_path(p: Vector2, shift: bool) -> void:
 	_set_points(i, points)
 	if _path_fresh:
 		_path_kept = before == _def
+		_path_first = _undo.size()
 	_path_fresh = false
 	_push_undo(before)
 	_clear_refusal()
