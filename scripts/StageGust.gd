@@ -52,5 +52,14 @@ func is_gusting() -> bool:
 func push_direction() -> Vector2:
 	return _zone.world_direction() if _zone != null else Vector2.ZERO
 
+## The duck-typed surface Bot reads (#313, #1435): `is_warning()` above,
+## `is_active()` for a gust that is blowing, and `gust_direction()` for the way
+## it pushes. Bot finds a gust by having both `is_warning()` and `gust_direction()`.
+func gust_direction() -> Vector2:
+	return push_direction()
+
+func is_active() -> bool:
+	return is_gusting()
+
 func gust_zone() -> Area2D:
 	return _zone

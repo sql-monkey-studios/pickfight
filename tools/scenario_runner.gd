@@ -33276,22 +33276,22 @@ func _scenario_bot_dodges_moving_saw() -> Array[String]:
 		failures.append("the bot was hit by the saw %d times with avoidance on (%d off)" % [hits[true], hits[false]])
 	_scenario_completed = true
 	return failures
-## No StageGust part exists on this base (#281 has not landed), so the
-## reaction is checked against a duck-typed stand-in: a gust warning from the
-## left makes a bot at rest move upwind, away from the downwind edge.
+## Uses the real StageGust part (#1435), so the reaction is checked against
+## what the game ships, not a stand-in. A rightward gust in its warning makes a
+## bot at rest move upwind (side -1); a gust in its calm does nothing (side 0).
 func _scenario_bot_braces_for_gust_warning() -> Array[String]:
 	var failures: Array[String] = []
 	var made: Array = _bot313(true, 0.0, 450.0)
-	var player: RigidBody2D = made[1]
 	var bot: Node = made[2]
-	var gust := Node2D.new()
-	gust.set_script(load("res://tools/gust_standin.gd"))
-	made[0].get_child(0).add_child(gust)
-	bot._lava_looked_up = false
-	await _await_ticks(30)
-	bot._lava_looked_up = false
-	gust.warning = true
-	gust.direction = Vector2.RIGHT
+	var stage: Node2D = made[0].get_child(0)
+	# calm_sec 8, warning 1.5 s: starting at 8.2 s puts the part in its warning now.
+	var warning := StageGustScript976.new() as Node2D
+	warning.direction = Vector2.RIGHT
+	warning.calm_sec = 8.0
+	warning.warning_sec = 1.5
+	warning.gust_sec = 2.0
+	warning.cycle_offset_sec = 8.2
+	stage.add_child(warning)
 	bot._lava_looked_up = false
 	bot._lava = null
 	await _await_ticks(2)
@@ -33299,9 +33299,20 @@ func _scenario_bot_braces_for_gust_warning() -> Array[String]:
 	print("      gust side for a rightward warning: %.0f" % side)
 	if side != -1.0:
 		failures.append("a rightward gust warning gave side %.0f, expected -1 (upwind)" % side)
-	gust.warning = false
+	warning.free()
+	# A part that is calm (no warning, no push) must not move the bot.
+	var calm := StageGustScript976.new() as Node2D
+	calm.direction = Vector2.RIGHT
+	calm.calm_sec = 8.0
+	calm.warning_sec = 1.5
+	calm.gust_sec = 2.0
+	stage.add_child(calm)
+	bot._lava_looked_up = false
+	bot._lava = null
+	await _await_ticks(2)
 	if bot._gust_side() != 0.0:
-		failures.append("the bot still reacts after the gust warning ended")
+		failures.append("the bot reacts to a calm gust part")
+	calm.free()
 	await _teardown(made[0])
 	return failures
 ## Issue #311: a hazard or ring-out death is credited to whoever last hit the
