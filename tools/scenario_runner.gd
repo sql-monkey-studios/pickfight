@@ -78183,7 +78183,7 @@ func _scenario_stage_editor_old_stage_unchanged_1409() -> Array[String]:
 		var stage: Node2D = await _round_stage_1409(def, index)
 		if stage.get("view_size") != Vector2(1600, 900) or stage.is_large():
 			failures.append("an old stage's view is %s" % stage.get("view_size"))
-		if stage.get("mode_weights") != {"_other": 0.3, "sudden_death": 4.0}:
+		if stage.get("mode_weights") != {"_other": 0.3, "stock": 4.0}:
 			failures.append("an old stage's weights are %s" % [stage.get("mode_weights")])
 		var background: Node = stage.get_background()
 		var mood: Dictionary = Palette1409.mood_for_stage(index)
