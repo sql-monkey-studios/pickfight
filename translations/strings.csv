@@ -740,3 +740,20 @@ STAGE_PART_CONVEYOR,Conveyor belt,Förderband,Tapis roulant,Cinta transportadora
 STAGE_PARAM_BELT_DIRECTION,Runs,Laufrichtung,Sens,Sentido,Sentido,运行方向,進む向き,이동 방향,Направление
 STAGE_OPTION_RIGHT,Right,Rechts,Droite,Derecha,Direita,向右,右,오른쪽,Вправо
 STAGE_OPTION_LEFT,Left,Links,Gauche,Izquierda,Esquerda,向左,左,왼쪽,Влево
+STAGE_PART_SPIKES,Spikes,Stacheln,Pics,Pinchos,Espinhos,尖刺,トゲ,가시,Шипы
+STAGE_PART_SAW,Saw,Säge,Scie,Sierra,Serra,电锯,回転ノコギリ,톱날,Пила
+STAGE_PART_FALLING_ROCK,Falling rock,Steinschlag,Chute de rocher,Roca que cae,Pedra que cai,落石,落石,낙석,Падающий камень
+STAGE_PART_BREAKABLE_WALL,Breakable wall,Brüchige Wand,Mur cassable,Muro rompible,Parede quebrável,可破坏墙,壊れる壁,부서지는 벽,Хрупкая стена
+STAGE_PART_COLLAPSING_FLOOR,Collapsing floor,Einsturzboden,Sol qui s’effondre,Suelo que se derrumba,Chão que desaba,坍塌地板,崩れる床,무너지는 바닥,Обваливающийся пол
+STAGE_PART_CRUMBLING_LEDGE,Crumbling ledge,Bröckelsims,Corniche friable,Cornisa frágil,Beiral frágil,碎裂平台,もろい足場,바스러지는 발판,Крошащийся уступ
+STAGE_PARAM_RADIUS,Radius,Radius,Rayon,Radio,Raio,半径,半径,반지름,Радиус
+STAGE_PARAM_ROCK_EVERY,Time between rocks (s),Pause zwischen Steinen (s),Délai entre rochers (s),Tiempo entre rocas (s),Tempo entre pedras (s),落石间隔 (秒),落石の間隔 (秒),낙석 간격 (초),Пауза между камнями (с)
+STAGE_PARAM_TOUGHNESS,Toughness,Haltbarkeit,Solidité,Resistencia,Resistência,坚固度,頑丈さ,내구도,Прочность
+STAGE_PARAM_COLLAPSES,Gives way,Bricht ein,S’effondre,Se derrumba,Desaba,何时坍塌,崩れ方,무너지는 조건,Обваливается
+STAGE_OPTION_STOOD_ON,When stood on,Wenn man draufsteht,Quand on marche dessus,Al pisarlo,Ao ser pisado,踩踏后,乗ったら,밟으면,Когда на нём стоят
+STAGE_OPTION_TIMED,On a timer,Nach Zeit,Après un délai,Por tiempo,Por tempo,定时,時間で,시간이 되면,По таймеру
+STAGE_PARAM_STAND_SEC,Holds you for (s),Trägt (s),Tient (s),Aguanta (s),Aguenta (s),可站立时间 (秒),耐える時間 (秒),버티는 시간 (초),Держит (с)
+STAGE_PARAM_COLLAPSE_AFTER,Gives way after (s),Bricht ein nach (s),S’effondre après (s),Se derrumba tras (s),Desaba após (s),坍塌时间 (秒),崩れるまで (秒),무너지기까지 (초),Обвал через (с)
+STAGE_PARAM_RETURNS_AFTER,Returns after (s),Kehrt zurück nach (s),Revient après (s),Vuelve tras (s),Volta após (s),恢复时间 (秒),戻るまで (秒),돌아오는 시간 (초),Вернётся через (с)
+STAGE_EDITOR_SAW_OUT,The saw would leave the stage bounds,Die Säge würde aus der Stage fahren,La scie sortirait des limites,La sierra saldría de los límites,A serra sairia dos limites,电锯会移出边界,ノコギリが範囲外に出てしまいます,톱날이 범위를 벗어나요,Пила выйдет за границы
+STAGE_EDITOR_CRUSH_HAZARD,A hazard is on a player spawn: it would hurt someone there,Eine Gefahr liegt auf einem Startpunkt: Dort würde jemand verletzt,Un danger touche un point d’apparition : quelqu’un y serait blessé,Un peligro cae sobre un punto de aparición: heriría a alguien allí,Um perigo está num ponto de surgimento: machucaria alguém ali,有危险物盖住出生点：会伤到那里的人,危険物がスポーン地点にあります：そこにいる人がダメージを受けます,위험 요소가 스폰 지점에 있어요: 그곳에 있으면 다쳐요,Опасность на точке появления: она заденет игрока там

@@ -41,6 +41,11 @@ extends Node2D
 ## it (Shift: anywhere). Moving, turning or reshaping a platform takes the patches
 ## stuck to it along, in the same undo step (`_carry_patches()`, PatchSnap.gd).
 ##
+## Hazards (#1406) are drawn with the parts' own outlines; a saw shows where it
+## travels and a rock the column it falls down to its landing. One that would
+## hurt a fighter standing at a player spawn gets a red "!" and a line in the
+## side panel; it still saves.
+##
 ## The side panel holds
 ## the name, a live status line (StageDef's reason, or "Ready to save") and
 ## New / Open / Save / Import / Export / Test / Back to title. Modes are not
@@ -59,6 +64,10 @@ const HostSettingsScript := preload("res://scripts/HostSettings.gd")
 const StagePreviewsScript := preload("res://scripts/StagePreviews.gd")
 const PatchSnapScript := preload("res://scripts/PatchSnap.gd")
 const ConveyorScript := preload("res://scripts/Conveyor.gd")
+const SpikesScript := preload("res://scripts/Spikes.gd")
+const SawScript := preload("res://scripts/Saw.gd")
+const FallingRockScript := preload("res://scripts/FallingRock.gd")
+const CollapsingFloorScript := preload("res://scripts/CollapsingFloor.gd")
 const ScreenKitScript := preload("res://scripts/ScreenKit.gd")
 const UiThemeScript := preload("res://scripts/UiTheme.gd")
 
@@ -338,7 +347,8 @@ func _weapon_warnings() -> Array[String]:
 	for part: Dictionary in _parts():
 		if part.get("type") == StageDefScript.KILL_FLOOR:
 			surface = _vec(part["pos"]).y - KILL_SURFACE_RISE
-		elif not _weapon_spawns().is_empty() and not StageDefScript.is_wind(part.get("type")):
+		elif not _weapon_spawns().is_empty() and not StageDefScript.is_wind(part.get("type")) \
+				and StageDefScript.hazard_kind(part.get("type")) == "":
 			outlines.append(StageDefScript.world_outline(part))
 	for raw: Variant in _weapon_spawns():
 		var p: Vector2 = _vec(raw)
@@ -374,18 +384,24 @@ func _warning_text() -> String:
 	return "\n".join(PackedStringArray([weapon_warning_text(), crush_warning_text()])).strip_edges()
 
 ## Which movers could crush someone (#1404): they pass through solid ground
-## (any part but a mover or wind) or within a body of a player spawn.
+## (any part but a mover, wind or hazard) or within a body of a player spawn.
+## A hazard (#1406) is "hazard" when a body at a spawn is where it can hurt.
 func _crush_warnings() -> Array[String]:
 	var out: Array[String] = []
 	var solid: Array[PackedVector2Array] = []
 	for part: Dictionary in _parts():
 		if part.get("type") != StageDefScript.KILL_FLOOR and not StageDefScript.is_wind(part.get("type")) \
-				and StageDefScript.mover_kind(part.get("type")) == "":
+				and StageDefScript.mover_kind(part.get("type")) == "" and StageDefScript.hazard_kind(part.get("type")) == "":
 			solid.append(StageDefScript.world_outline(part))
 	# Kept from the last time, so only a mover or ground that changed is redone.
 	var kept: Dictionary = {}
-	for part: Dictionary in _parts():
+	for i in _parts().size():
+		var part: Dictionary = _parts()[i]
 		var why := PackedStringArray()
+		if StageDefScript.hazard_kind(part.get("type")) != "":
+			var area: PackedVector2Array = StageDefScript.hazard_area(_parts(), i, SPAWN_BODY_PX)
+			if _spawns().any(func(spawn: Variant) -> bool: return Geometry2D.is_point_in_polygon(_vec(spawn), area)):
+				why.append("hazard")
 		if StageDefScript.mover_kind(part.get("type")) != "":
 			var key: String = var_to_str(part)
 			var sweep: Dictionary = _sweeps.get(key, {})
@@ -428,10 +444,11 @@ func sweeps_built() -> int:
 func crush_warning(i: int) -> String:
 	return _crush[i] if i >= 0 and i < _crush.size() else ""
 
-## The side panel's lines about movers that could crush someone, "" without any.
+## The side panel's lines about movers that could crush someone and hazards on
+## a spawn, "" without any.
 func crush_warning_text() -> String:
 	var lines := PackedStringArray()
-	for kind: String in ["ground", "spawn"]:
+	for kind: String in ["ground", "spawn", "hazard"]:
 		if _crush.any(func(why: String) -> bool: return why.contains(kind)):
 			lines.append(tr("STAGE_EDITOR_CRUSH_" + kind.to_upper()))
 	return "\n".join(lines)
@@ -649,9 +666,30 @@ func drawn_part(i: int) -> Dictionary:
 		geometry["areas"] = StageDefScript.wind_areas(_parts()[i])
 		geometry["swept"] = StageDefScript.wind_swept(_parts()[i])
 		geometry["corners"] = (geometry["areas"] as Array[PackedVector2Array])[0].duplicate()
+	var art: PackedVector2Array = _hazard_art(_parts()[i], geometry)
+	if not art.is_empty(): # the outline the round draws (#1406)
+		geometry["art"] = art
+	if StageDefScript.hazard_kind(_parts()[i]["type"]) == "rock":
+		geometry["landing"] = StageDefScript.rock_landing(_parts(), i)
 	var marked: bool = bool(StageDefScript.CATALOGUE[_parts()[i]["type"]]["shows_direction"])
 	geometry["chevron"] = _chevron(geometry) if marked else PackedVector2Array()
 	return geometry
+
+## A hazard's outline in the world, from the part's own drawing code (#1406);
+## empty for any other part.
+static func _hazard_art(part: Dictionary, geometry: Dictionary) -> PackedVector2Array:
+	var size: Vector2 = geometry["size"]
+	var local := PackedVector2Array()
+	match StageDefScript.hazard_kind(part["type"]):
+		"spikes":
+			local = SpikesScript.teeth_points(size)
+		"saw":
+			local = SawScript.blade_points(size.x * 0.5)
+		"rock":
+			local = FallingRockScript.outline_of(size.x * 0.5)
+		_:
+			return local
+	return Transform2D(float(geometry["angle"]), geometry["pos"] as Vector2) * local
 
 ## A chevron just past a `part_geometry()` box's top face, pointing along its
 ## local up: left end, tip, right end, the same screen size at every zoom.
@@ -1989,7 +2027,7 @@ func _limit_refused(i: int, was: Dictionary) -> bool:
 	if not StageDefScript.mover_out_of_bounds(_parts()[i]):
 		return false
 	_parts()[i] = was
-	_refuse(tr("STAGE_EDITOR_PATH_OUT"))
+	_refuse(tr("STAGE_EDITOR_SAW_OUT" if was["type"] == "Saw" else "STAGE_EDITOR_PATH_OUT"))
 	return true
 
 func _resize_to(p: Vector2, shift: bool) -> void:
@@ -2427,7 +2465,7 @@ func frame_stage() -> void:
 				points.append_array(area)
 		elif StageDefScript.wind_kind(part.get("type")) == "gust": # it blows everywhere
 			points.append(_vec(part["pos"]))
-		elif StageDefScript.mover_kind(part.get("type")) != "": # all it covers (#1404)
+		elif StageDefScript.mover_reach(part).has_area(): # all it covers (#1404, a saw #1406)
 			var reach: Rect2 = StageDefScript.mover_reach(part)
 			points.append_array([reach.position, reach.end])
 		else:
@@ -2632,6 +2670,8 @@ func _draw_world() -> void:
 	for i in parts.size():
 		if _is_box(i) and StageDefScript.mover_kind(parts[i]["type"]) != "":
 			_draw_motion(i)
+		elif _is_box(i) and StageDefScript.hazard_kind(parts[i]["type"]) != "":
+			_draw_reach(i)
 	for i in parts.size():
 		if not _is_box(i):
 			continue
@@ -2720,7 +2760,8 @@ func _draw_grid(area: Rect2) -> void:
 
 func _draw_part(i: int, hovered: Dictionary) -> void:
 	var part: Dictionary = _parts()[i]
-	var corners: PackedVector2Array = drawn_part(i)["corners"]
+	var drawn: Dictionary = drawn_part(i)
+	var corners: PackedVector2Array = drawn.get("art", drawn["corners"])
 	var selected: bool = _sel_kind == "part" and _sel_index == i
 	if bool((part.get("params", {}) as Dictionary).get("one_way", false)):
 		_world.draw_colored_polygon(corners, Color(StagePreviewsScript.ONE_WAY, 0.55))
@@ -2732,7 +2773,11 @@ func _draw_part(i: int, hovered: Dictionary) -> void:
 	_world.draw_polyline(corners, outline, (3.0 if selected else 1.5) / _zoom)
 	for arrow: PackedVector2Array in belt_arrows(i):
 		_world.draw_polyline(arrow, ConveyorScript.CHEVRON_COLOR, ConveyorScript.CHEVRON_WIDTH)
-	var chevron: PackedVector2Array = drawn_part(i)["chevron"]
+	if part["type"] == "CollapsingFloor": # its sections, as the round draws them
+		var frame := Transform2D(0.0, drawn["pos"] as Vector2)
+		for seam: PackedVector2Array in CollapsingFloorScript.seam_lines(drawn["size"]):
+			_world.draw_polyline(frame * seam, CollapsingFloorScript.SOLID_COLOR.darkened(0.45), 2.0)
+	var chevron: PackedVector2Array = drawn["chevron"]
 	if not chevron.is_empty():
 		_world.draw_polyline(chevron, UiThemeScript.INK, 7.0 / _zoom)
 		_world.draw_polyline(chevron, StageDefScript.CATALOGUE[part["type"]]["color"], 3.0 / _zoom)
@@ -2754,6 +2799,39 @@ func belt_arrows(i: int) -> Array[PackedVector2Array]:
 	for points: PackedVector2Array in ConveyorScript.chevron_lines(geometry["size"]):
 		out.append(at * points)
 	return out
+
+## Where a saw travels, or the column a rock falls down to its landing (#1406),
+## under the parts.
+func _draw_reach(i: int) -> void:
+	var part: Dictionary = _parts()[i]
+	var drawn: Dictionary = drawn_part(i)
+	var selected: bool = _sel_kind == "part" and _sel_index == i
+	var pos: Vector2 = drawn["pos"]
+	var radius: float = (drawn["size"] as Vector2).x * 0.5
+	var tint: Color = SELECT_COLOR if selected else FallingRockScript.MARKER_COLOR
+	var line := Color(tint, 0.9 if selected else 0.6)
+	match StageDefScript.hazard_kind(part["type"]):
+		"saw":
+			var travel: Vector2 = _vec(StageDefScript.setting(part, "travel"))
+			if travel == Vector2.ZERO:
+				return
+			_world.draw_colored_polygon(StageDefScript.hazard_area(_parts(), i, 0.0), Color(tint, 0.12))
+			_world.draw_dashed_line(pos, pos + travel, line, 2.0 / _zoom, 10.0 / _zoom)
+			_world.draw_arc(pos + travel, radius, 0.0, TAU, 32, line, 1.5 / _zoom)
+		"rock":
+			var landing: float = drawn["landing"]
+			var kill: int = _kill_floor_index()
+			var end: float = landing
+			if is_nan(end):
+				end = maxf(pos.y, _vec(_parts()[kill]["pos"]).y if kill >= 0 else StageDefScript.BOUNDS_Y)
+			_world.draw_rect(Rect2(pos.x - radius, pos.y, radius * 2.0, end - pos.y), Color(tint, 0.12))
+			for side: float in [-radius, radius]:
+				_world.draw_dashed_line(Vector2(pos.x + side, pos.y), Vector2(pos.x + side, end), line, 1.5 / _zoom, 10.0 / _zoom)
+			if not is_nan(landing): # the round's landing cross
+				var arm: float = radius * 0.9
+				var at := Vector2(pos.x, landing - radius * 0.3)
+				for way: float in [0.5, -0.5]:
+					_world.draw_line(at + Vector2(-arm, -arm * way), at + Vector2(arm, arm * way), line, 4.0)
 
 ## Where a mover (#1404) goes, under the parts: a path mover's path, a dot at
 ## each point and its box there; a turning one's circle, or how far it tips.

@@ -20,13 +20,8 @@ func _ready() -> void:
 	add_child(shape)
 
 	var half: Vector2 = size / 2.0
-	var teeth: int = maxi(1, int(round(size.x / 24.0)))
-	var points := PackedVector2Array([Vector2(-half.x, half.y)])
-	for i in teeth:
-		var x0: float = -half.x + size.x * float(i) / float(teeth)
-		var x1: float = -half.x + size.x * float(i + 1) / float(teeth)
-		points.append(Vector2((x0 + x1) / 2.0, -half.y))
-		points.append(Vector2(x1, half.y))
+	var teeth: int = _teeth(size)
+	var points: PackedVector2Array = teeth_points(size)
 	_visual = Polygon2D.new()
 	_visual.name = "SpikesVisual"
 	_visual.color = DEFAULT_COLOR
@@ -54,6 +49,22 @@ func _ready() -> void:
 	base.color = Color(0, 0, 0, 0.4)
 	base.polygon = PackedVector2Array([Vector2(-half.x, half.y - 6.0), Vector2(half.x, half.y - 6.0), Vector2(half.x, half.y), Vector2(-half.x, half.y)])
 	_visual.add_child(base)
+
+static func _teeth(of_size: Vector2) -> int:
+	return maxi(1, int(round(of_size.x / 24.0)))
+
+## The row's outline about its centre. Static: the stage editor draws the same
+## teeth (#1406).
+static func teeth_points(of_size: Vector2) -> PackedVector2Array:
+	var half: Vector2 = of_size / 2.0
+	var teeth: int = _teeth(of_size)
+	var points := PackedVector2Array([Vector2(-half.x, half.y)])
+	for i in teeth:
+		var x0: float = -half.x + of_size.x * float(i) / float(teeth)
+		var x1: float = -half.x + of_size.x * float(i + 1) / float(teeth)
+		points.append(Vector2((x0 + x1) / 2.0, -half.y))
+		points.append(Vector2(x1, half.y))
+	return points
 
 func set_hazard_color(colour: Color) -> void:
 	if _visual != null:
