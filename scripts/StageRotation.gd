@@ -41,6 +41,15 @@ var scenes: Array[PackedScene] = []:
 			if not scene.resource_path.begins_with("res://") and names.has(HostSettingsScript.name_of(scene.resource_path)):
 				customs.append(HostSettingsScript.name_of(scene.resource_path))
 		settings.custom_stages = customs
+		var by_mode: Dictionary = {}  # #1410: the customs built for Soccer or CTF
+		for mode: String in [GameModesScript.SOCCER, GameModesScript.CAPTURE_THE_FLAG]:
+			var built := PackedStringArray()
+			for scene: PackedScene in value:
+				var stage_name: String = HostSettingsScript.name_of(scene.resource_path)
+				if customs.has(stage_name) and StageScript.names_mode(scene, mode):
+					built.append(stage_name)
+			by_mode[mode] = built
+		settings.custom_mode_stages = by_mode
 		var comp := PackedStringArray()
 		for scene: PackedScene in value:
 			if StageScript.competitive_of(scene) and names.has(HostSettingsScript.name_of(scene.resource_path)):

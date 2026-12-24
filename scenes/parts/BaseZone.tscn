@@ -1,0 +1,25 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://scripts/ModeZone.gd" id="1"]
+
+[sub_resource type="RectangleShape2D" id="RectangleShape2D_zone"]
+resource_local_to_scene = true
+size = Vector2(308, 180)
+
+; A custom stage's zone (#1410), sized and given its team by StageBuilder,
+; which also names it; see scripts/ModeZone.gd.
+
+[node name="BaseZone" type="Area2D"]
+collision_layer = 0
+collision_mask = 0
+monitoring = false
+monitorable = false
+script = ExtResource("1")
+size = Vector2(308, 180)
+tint_alpha = 0.2
+
+[node name="Shape" type="CollisionShape2D" parent="."]
+shape = SubResource("RectangleShape2D_zone")
+
+[node name="Tint" type="Polygon2D" parent="."]
+z_index = -1

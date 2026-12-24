@@ -2,6 +2,7 @@ extends RefCounted
 ## Baked stage preview images (#647): art/stage_previews/<StageName>.png, made
 ## by tools/capture_stage_previews.gd. Consumers preload this script by path.
 const StageDefScript := preload("res://scripts/StageDef.gd")
+const ModeZoneScript := preload("res://scripts/ModeZone.gd")
 const StageBuilderScript := preload("res://scripts/StageBuilder.gd")
 const StageScript := preload("res://scripts/Stage.gd")
 const StageBackgroundScript := preload("res://scripts/StageBackground.gd")
@@ -26,6 +27,7 @@ const ONE_WAY: Color = Color("b9d7ff")
 const KILL: Color = Color("e0503c")
 const SPAWN: Color = Color("ffd23f")
 const WIND: Color = Color(0.7, 0.85, 1.0)
+const ZONE_STRENGTH: float = 0.55 # how much of its team colour a goal or base takes (#1410)
 
 ## #1047: a drawn preview of a custom stage (a definition in JSON shape, as
 ## `StageDef.to_json_data()` gives), which has no baked art: sky, each part in
@@ -39,6 +41,8 @@ static func draw_preview(def: Dictionary) -> Texture2D:
 	var shapes: Array[PackedVector2Array] = []
 	var kinds: Array[Color] = []
 	var winds: Array[PackedVector2Array] = []
+	var zones: Array[Array] = [] # [corners, team colour]: goals and bases (#1410)
+	var marks: Array[Array] = [] # [point, colour]: flags, ball and hill spots
 	var kill_y: float = NAN
 	var bounds := Rect2()
 	var first: bool = true
@@ -47,6 +51,22 @@ static func draw_preview(def: Dictionary) -> Texture2D:
 			continue
 		if part.get("type") == StageDefScript.KILL_FLOOR:
 			kill_y = float(part["pos"][1])
+			continue
+		if StageDefScript.is_mode_object(part.get("type")): # what a mode plays on, not terrain
+			var spec: Dictionary = StageDefScript.CATALOGUE[part["type"]]
+			var colour: Color = spec["color"]
+			if (spec["params"] as Dictionary).has("team"):
+				colour = ModeZoneScript.TINTS[1 if StageDefScript.setting(part, "team") == "blue" else 0]
+			var corners: PackedVector2Array = StageDefScript.world_outline(part)
+			var reach: Rect2 = StageDefScript.outline_box(corners)
+			if corners.is_empty():
+				var at := Vector2(float(part["pos"][0]), float(part["pos"][1]))
+				marks.append([at, colour])
+				reach = Rect2(at, Vector2.ZERO)
+			else:
+				zones.append([corners, colour])
+			bounds = reach if first else bounds.merge(reach)
+			first = false
 			continue
 		if StageDefScript.is_wind(part.get("type")): # air, not terrain (#1403)
 			if part.get("type") != "StageGust": # it covers the whole view
@@ -118,6 +138,8 @@ static func draw_preview(def: Dictionary) -> Texture2D:
 		backdrop.free()
 	for area: PackedVector2Array in winds: # faint, and under the terrain
 		_fill_shape(image, area, scale, offset, sky[0].lerp(sky[1], 0.5).lerp(WIND, 0.25))
+	for zone: Array in zones: # tinted, and under the terrain
+		_fill_shape(image, zone[0], scale, offset, sky[0].lerp(sky[1], 0.5).lerp(zone[1], ZONE_STRENGTH))
 	for i in shapes.size():
 		_fill_shape(image, shapes[i], scale, offset, kinds[i])
 	if not is_nan(kill_y):
@@ -126,6 +148,9 @@ static func draw_preview(def: Dictionary) -> Texture2D:
 	for v: Vector2 in spawns:
 		var c: Vector2i = (v * scale + offset).round()
 		image.fill_rect(Rect2i(c - Vector2i(3, 3), Vector2i(6, 6)), SPAWN)
+	for mark: Array in marks:
+		var c: Vector2i = ((mark[0] as Vector2) * scale + offset).round()
+		image.fill_rect(Rect2i(c - Vector2i(4, 4), Vector2i(8, 8)), mark[1])
 	return ImageTexture.create_from_image(image)
 
 ## One part's outline on the preview `image`, at least a pixel thick: each row

@@ -28,6 +28,8 @@ var round_manager: Node
 ## Where the hill is, in world space. Left at ZERO, `start_round()` puts it at
 ## the centre of the stage's spawn points.
 var hill_position: Vector2 = Vector2.ZERO
+## Whether something has said where the hill is, the centre included (#1410).
+var _hill_placed: bool = false
 ## Radius, px, of the hill: a live player whose centre is within it is on it.
 ## `start_round()` sets it from the stage's view width (#1198); this is the
 ## floor, the size on a normal 1600-wide view. The ring drawn, the capture test
@@ -117,9 +119,10 @@ func start_round(slots: Array[int]) -> void:
 	for slot: int in _slots:
 		hold_time[slot] = 0.0
 	_watch_players()
+	_hill_placed = hill_position != Vector2.ZERO
 	_load_stage_hill()
 	hill_radius = _radius_for_stage()
-	if hill_position == Vector2.ZERO and round_manager != null:
+	if not _hill_placed and round_manager != null:
 		var points: Array[Vector2] = round_manager._stage_spawn_points
 		if not points.is_empty():
 			var sum := Vector2.ZERO
@@ -256,8 +259,9 @@ func _load_stage_hill() -> void:
 		return
 	hill_spots = stage.get_hill_spots()
 	hill_moves = bool(stage.hill_moves) and hill_spots.size() > 1
-	if hill_position == Vector2.ZERO and not hill_spots.is_empty():
+	if not _hill_placed and not hill_spots.is_empty():
 		hill_position = hill_spots[0]
+		_hill_placed = true
 
 ## The hill radius for the current stage's view (#1198); the base radius with
 ## no stage to ask.

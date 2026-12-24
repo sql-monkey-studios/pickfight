@@ -19,6 +19,7 @@ extends RefCounted
 ##    "weapon_spawns": [[0, -40]],        # optional, at most MAX_WEAPON_SPAWNS
 ##    "modes": ["stock"],                # optional mode tags, from GameModes.IDS
 ##    "size": "large",                   # optional, absent: the normal view (#1409)
+##    "hill_moves": true,                # optional, absent: the hill stays put (#1410)
 ##    "background": {"layers": ["city"], "sky": "ember", "seed": 7}}  # optional, each key too
 ##
 ## #1409: "layers" are StageBackground.KINDS (kept far to near; [] is a bare
@@ -66,6 +67,13 @@ extends RefCounted
 ## cannot hold half of one: "pos" is one end and its "exit" setting the other,
 ## from "pos". `pair_fault()` holds the stage's pairs to their limits.
 ##
+## Mode objects (#1410) are the entries with "mode_object": the sized "Goal" and
+## "Base" and the points "Flag", "BallSpawn" and "HillSpot" (list order: the
+## first is where the hill starts), goals, bases and flags with a required
+## "team". They are never ground. `mode_fault()` holds a stage to one of each
+## per team, one ball spawn and MAX_HILL_SPOTS; `mode_missing()` names what a
+## mode still needs and `for_mode()` leaves out the other modes' objects.
+##
 ## Weapon spawns (#1402) are optional points where pickups appear; without any
 ## they drop above the stage's centre. A normalised definition always has the
 ## list; `to_json_data()` writes it only when it holds something, so a file
@@ -78,6 +86,8 @@ const MovingPlatformScript := preload("res://scripts/MovingPlatform.gd")
 const FallingRockScript := preload("res://scripts/FallingRock.gd")
 const StageBackgroundScript := preload("res://scripts/StageBackground.gd")
 const PaletteScript := preload("res://scripts/Palette.gd")
+const CaptureTheFlagScript := preload("res://scripts/CaptureTheFlag.gd")
+const StageScript := preload("res://scripts/Stage.gd")
 
 const SCHEMA_VERSION: int = 2
 ## Schema 1 files still load (and are upgraded to SCHEMA_VERSION when read). They
@@ -343,7 +353,32 @@ const CATALOGUE: Dictionary = {
 		"params": {
 			"warn_sec": {"type": "number", "min": 0.5, "max": 5.0, "step": 0.1, "default": 0.8, "label": "STAGE_PARAM_WARNING"},
 			"away_sec": {"type": "number", "min": 1.0, "max": 30.0, "step": 0.5, "default": 3.0, "label": "STAGE_PARAM_RETURNS_AFTER"}}},
+	# Mode objects (#1410): what Soccer, Capture the Flag and King of the Hill play on.
+	"Goal": {"scene": "res://scenes/parts/GoalZone.tscn", "mode_object": true, "label": "STAGE_PART_GOAL", "category": "Markers",
+		"placeable": false, "sized": true, "rotatable": false, "shows_direction": false, "cost": 0, "default_size": Vector2(182, 170), "min_size": Vector2(96, 96),
+		"color": Color(0.9, 0.9, 0.9), "icon": "res://art/stage_parts/goal.svg",
+		"params": {"team": TEAM_PARAM}},
+	"Base": {"scene": "res://scenes/parts/BaseZone.tscn", "mode_object": true, "label": "STAGE_PART_BASE", "category": "Markers",
+		"placeable": false, "sized": true, "rotatable": false, "shows_direction": false, "cost": 0, "default_size": Vector2(308, 180), "min_size": Vector2(96, 96),
+		"color": Color(0.9, 0.9, 0.9), "icon": "res://art/stage_parts/base.svg",
+		"params": {"team": TEAM_PARAM}},
+	"Flag": {"scene": "res://scenes/parts/FlagSpot.tscn", "mode_object": true, "label": "STAGE_PART_FLAG", "category": "Markers",
+		"placeable": false, "sized": false, "rotatable": false, "shows_direction": false, "cost": 0, "default_size": Vector2(48, 48),
+		"color": Color(0.9, 0.9, 0.9), "icon": "res://art/stage_parts/flag.svg",
+		"params": {"team": TEAM_PARAM}},
+	"BallSpawn": {"scene": "res://scenes/parts/BallSpot.tscn", "mode_object": true, "label": "STAGE_PART_BALL_SPAWN", "category": "Markers",
+		"placeable": false, "sized": false, "rotatable": false, "shows_direction": false, "cost": 0, "default_size": Vector2(48, 48),
+		"color": Color.WHITE, "icon": "res://art/stage_parts/ball_spawn.svg",
+		"params": {}},
+	"HillSpot": {"scene": "res://scenes/parts/HillSpot.tscn", "mode_object": true, "label": "STAGE_PART_HILL_SPOT", "category": "Markers",
+		"placeable": false, "sized": false, "rotatable": false, "shows_direction": false, "cost": 0, "default_size": Vector2(48, 48),
+		"color": Color(1.0, 0.85, 0.2), "icon": "res://art/stage_parts/hill_spot.svg",
+		"params": {}},
 }
+## Which side a goal, base or flag belongs to (#1410): the built part's `team` is 0 or 1.
+const TEAM_PARAM: Dictionary = {"type": "choice", "options": ["red", "blue"], "values": [0, 1], "default": "red", "required": true,
+	"option_labels": ["TEAM_RED", "TEAM_BLUE"], "prop": "team", "label": "STAGE_PARAM_TEAM"}
+const MAX_HILL_SPOTS: int = 8
 const PATCH_MIN_SIZE: Vector2 = Vector2(32, 8)
 const TELEPORTER_PAIR: String = "TeleporterPair"
 ## #1407: the most pairs a stage takes, and the least between any two ends
@@ -396,6 +431,135 @@ static func half_extents(size: Vector2, angle: float) -> Vector2:
 static func is_wind(type: Variant) -> bool:
 	return wind_kind(type) != ""
 
+## Whether `type` is a goal, base, flag, ball spawn or hill spot (#1410): what a
+## mode plays on, never ground.
+static func is_mode_object(type: Variant) -> bool:
+	return bool((CATALOGUE.get(type, {}) as Dictionary).get("mode_object", false))
+
+## The name Stage.gd reads a mode object `parts[i]` by: "Goal0", "Base1",
+## "Flag0" (0 red, 1 blue), "BallSpawn", or "HillSpot0".. in list order.
+static func mode_node_name(parts: Array, i: int) -> String:
+	var type: String = parts[i]["type"]
+	if (CATALOGUE[type]["params"] as Dictionary).has("team"):
+		return "%s%d" % [type, (TEAM_PARAM["options"] as Array).find(setting(parts[i], "team"))]
+	if type != "HillSpot":
+		return type
+	return "%s%d" % [type, parts.slice(0, i).filter(func(p: Dictionary) -> bool: return p["type"] == type).size()]
+
+## Which mode object limit `parts` break (JSON or normalised shape): "goals",
+## "bases", "flags", "balls", "hills", or "".
+static func mode_fault(parts: Array) -> String:
+	var seen: Dictionary = {}
+	var hills: int = 0
+	for i in parts.size():
+		if not is_mode_object(parts[i].get("type")):
+			continue
+		if parts[i]["type"] == "HillSpot":
+			hills += 1
+			continue
+		var taken: String = mode_node_name(parts, i)
+		if seen.has(taken):
+			return {"Goal": "goals", "Base": "bases", "Flag": "flags", "BallSpawn": "balls"}[parts[i]["type"]]
+		seen[taken] = true
+	return "hills" if hills > MAX_HILL_SPOTS else ""
+
+static func _mode_reason(fault: String) -> String:
+	match fault:
+		"goals":
+			return "only one goal for each team"
+		"bases":
+			return "only one base for each team"
+		"flags":
+			return "only one flag for each team"
+		"balls":
+			return "only one ball spawn"
+		"hills":
+			return "too many hill spots (at most %d hill spots)" % MAX_HILL_SPOTS
+	return ""
+
+## The mode each mode object is for.
+const MODE_OF: Dictionary = {"Goal": GameModesScript.SOCCER, "BallSpawn": GameModesScript.SOCCER,
+	"Base": GameModesScript.CAPTURE_THE_FLAG, "Flag": GameModesScript.CAPTURE_THE_FLAG,
+	"HillSpot": GameModesScript.KING_OF_THE_HILL}
+
+## `def` (JSON or normalised) without the other modes' objects: what a round of
+## `mode_id` is built from, by the host and every Online joiner alike.
+static func for_mode(def: Dictionary, mode_id: String) -> Dictionary:
+	var out: Dictionary = def.duplicate()
+	out["parts"] = (def["parts"] as Array).filter(func(part: Dictionary) -> bool:
+		return not is_mode_object(part["type"]) or MODE_OF[part["type"]] == mode_id)
+	return out
+
+## What the stage camera shows of `def`, round the origin.
+static func view_rect(def: Dictionary) -> Rect2:
+	var shown: Vector2 = LARGE_VIEW if def.get("size", "") == SIZE_LARGE else StageScript.DEFAULT_VIEW_SIZE
+	return Rect2(-shown * 0.5, shown)
+
+## What `def` (a definition `validate()` accepts, in either shape) still lacks
+## to be played in `mode_id`, as translation keys; empty for a mode that needs
+## no objects of its own. The side rules are `ModeKit.place_teams()`'s: Red
+## starts left of the middle, and a side with no spawn may have no floor.
+static func mode_missing(def: Dictionary, mode_id: String) -> Array[String]:
+	var out: Array[String] = []
+	var parts: Array = def["parts"]
+	var at: Dictionary = {} # node name -> centre
+	var boxes: Dictionary = {} # node name -> the object's whole box
+	for i in parts.size():
+		var type: String = parts[i]["type"]
+		if not is_mode_object(type) or MODE_OF[type] != mode_id:
+			continue
+		var centre: Vector2 = _point(parts[i]["pos"])
+		var size: Vector2 = _point(parts[i]["size"]) if bool(CATALOGUE[type]["sized"]) else Vector2.ZERO
+		at[mode_node_name(parts, i)] = centre
+		boxes[mode_node_name(parts, i)] = Rect2(centre - size * 0.5, size)
+	var spawns: Array = (def["spawns"] as Array).map(func(p: Variant) -> Vector2: return _point(p))
+	var one_sided := func(middle: float, usable: Array) -> bool:
+		return usable.all(func(p: Vector2) -> bool: return p.x < middle) or usable.all(func(p: Vector2) -> bool: return p.x >= middle)
+	match mode_id:
+		GameModesScript.KING_OF_THE_HILL:
+			var needed: int = 2 if bool(def.get("hill_moves", false)) else 1
+			if at.size() < needed:
+				out.append("STAGE_NEEDS_HILL" if at.is_empty() else "STAGE_NEEDS_SECOND_HILL")
+		GameModesScript.SOCCER:
+			for need: Array in [["Goal0", "STAGE_NEEDS_RED_GOAL"], ["Goal1", "STAGE_NEEDS_BLUE_GOAL"], ["BallSpawn", "STAGE_NEEDS_BALL"]]:
+				if not at.has(need[0]):
+					out.append(need[1])
+			if at.has("BallSpawn"):
+				var ball: Vector2 = at["BallSpawn"]
+				var goals: Array = ["Goal0", "Goal1"].filter(func(n: String) -> bool: return boxes.has(n)) \
+						.map(func(n: String) -> Rect2: return boxes[n])
+				if goals.size() == 2 and not (at["Goal0"].x < ball.x and at["Goal1"].x > ball.x):
+					out.append("STAGE_NEEDS_GOAL_SIDES")
+				if goals.any(func(goal: Rect2) -> bool: return goal.has_point(ball)):
+					out.append("STAGE_NEEDS_BALL_CLEAR")
+				# Soccer puts nobody inside a goal.
+				var usable: Array = spawns.filter(func(p: Vector2) -> bool:
+					return not goals.any(func(goal: Rect2) -> bool: return goal.has_point(p)))
+				if one_sided.call(ball.x, usable):
+					out.append("STAGE_NEEDS_SPAWN_SIDES_BALL")
+		GameModesScript.CAPTURE_THE_FLAG:
+			for need: Array in [["Flag0", "STAGE_NEEDS_RED_FLAG"], ["Flag1", "STAGE_NEEDS_BLUE_FLAG"],
+					["Base0", "STAGE_NEEDS_RED_BASE"], ["Base1", "STAGE_NEEDS_BLUE_BASE"]]:
+				if not at.has(need[0]):
+					out.append(need[1])
+			if at.has("Flag0") and at.has("Flag1") and at.has("Base0") and at.has("Base1") \
+					and not (at["Flag0"].x < at["Flag1"].x and at["Base0"].x < at["Base1"].x):
+				out.append("STAGE_NEEDS_CTF_SIDES")
+			if at.has("Flag0") and at.has("Flag1") and one_sided.call((at["Flag0"].x + at["Flag1"].x) * 0.5, spawns):
+				out.append("STAGE_NEEDS_SPAWN_SIDES_FLAGS")
+			for team in 2: # a flag in reach of the enemy base would score at a touch
+				var flag: String = "Flag%d" % team
+				var base: String = "Base%d" % (1 - team)
+				if at.has(flag) and boxes.has(base):
+					var box: Rect2 = boxes[base]
+					if (at[flag] as Vector2).distance_to((at[flag] as Vector2).clamp(box.position, box.end)) <= CaptureTheFlagScript.TOUCH_RADIUS:
+						out.append("STAGE_NEEDS_FLAG_CLEAR")
+						break
+	var view: Rect2 = view_rect(def)
+	if boxes.values().any(func(box: Rect2) -> bool: return not view.grow(BOUNDS_SLACK).encloses(box)):
+		out.append("STAGE_NEEDS_IN_VIEW")
+	return out
+
 ## "tunnel", "fan" or "gust" for a wind part's `type`, else "".
 static func wind_kind(type: Variant) -> String:
 	return String((CATALOGUE.get(type, {}) as Dictionary).get("wind", ""))
@@ -414,7 +578,7 @@ static func hazard_kind(type: Variant) -> String:
 ## one that is no ground.
 static func _solid_outline(part: Dictionary) -> PackedVector2Array:
 	var type: Variant = part.get("type")
-	if type == KILL_FLOOR or hazard_kind(type) != "" or wind_kind(type) in ["tunnel", "gust"]:
+	if type == KILL_FLOOR or is_mode_object(type) or hazard_kind(type) != "" or wind_kind(type) in ["tunnel", "gust"]:
 		return PackedVector2Array()
 	# A fan's housing is solid.
 	return geometry_corners(part_geometry(part)) if wind_kind(type) == "fan" else world_outline(part)
@@ -1177,6 +1341,9 @@ static func validate(data: Variant) -> Dictionary:
 	var pairs: Dictionary = pair_fault(clean_parts)
 	if not pairs.is_empty():
 		return _reject(_pair_reason(pairs))
+	var crowded: String = mode_fault(clean_parts)
+	if crowded != "":
+		return _reject(_mode_reason(crowded))
 	if typeof(d.get("spawns")) != TYPE_ARRAY:
 		return _reject("spawns must be an array")
 	var spawns: Array = d["spawns"]
@@ -1222,6 +1389,12 @@ static func validate(data: Variant) -> Dictionary:
 		if typeof(d["size"]) != TYPE_STRING or d["size"] != SIZE_LARGE:
 			return _reject("size must be \"%s\" (leave it out for the normal view)" % SIZE_LARGE)
 		def["size"] = SIZE_LARGE
+	# #1410: written only when true, so older files are written as before.
+	if d.has("hill_moves") and schema != SCHEMA_V1:
+		if typeof(d["hill_moves"]) != TYPE_BOOL:
+			return _reject("hill_moves must be true or false")
+		if d["hill_moves"]:
+			def["hill_moves"] = true
 	if d.has("background") and schema != SCHEMA_V1:
 		var checked: Dictionary = _check_background(d["background"])
 		if checked.has("reason"):
@@ -1299,6 +1472,8 @@ static func to_json_data(def: Dictionary) -> Dictionary:
 		data["modes"] = (def["modes"] as Array).duplicate()
 	if def.has("size"):
 		data["size"] = String(def["size"])
+	if bool(def.get("hill_moves", false)):
+		data["hill_moves"] = true
 	if def.has("background"):
 		data["background"] = (def["background"] as Dictionary).duplicate(true)
 	return data

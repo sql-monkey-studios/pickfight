@@ -442,3 +442,34 @@ Optional top-level keys; the schema stays 2 and a schema 1 file's are ignored.
   looks and plays as before.
 - **Online protocol 14.** A protocol 13 joiner drops unknown top-level keys and
   would show another size and backdrop, so the host refuses it.
+
+## Amendment: mode objects (#1410)
+
+Custom stages can carry what Soccer, Capture the Flag and King of the Hill are
+played on. Protocol 15.
+
+- Parts `Goal` and `Base` (sized, at least 96x96, no rotation), and points
+  `Flag`, `BallSpawn` and `HillSpot`. `Goal`, `Base` and `Flag` name a `team`,
+  `red` or `blue`. They cost nothing and count towards the part limit. They are
+  never ground.
+- A stage holds at most one goal, base and flag per team, one ball spawn and
+  eight hill spots, checked by `StageDef.validate()` on the host and on every
+  Online client. The hill starts on the first hill spot in the list.
+- `hill_moves` (optional, written only when true) moves the King of the Hill
+  hill between the spots. Schema stays 2; schema 1 ignores it.
+- What each mode needs is `StageDef.mode_missing()`: King of the Hill a hill
+  spot (two if it moves); Soccer both goals and a ball spawn outside them, Red's
+  goal left of the ball and Blue's right, a player spawn on each side; Capture
+  the Flag both flags and bases, Red's left of Blue's, a spawn on each side of
+  the flags' midpoint and each flag out of reach of the enemy base. Every object
+  the mode needs is inside the stage's view.
+- A stage with a tag it cannot yet play is still valid and keeps the tag, but
+  that tag gives it no rotation weight and lists it nowhere.
+- A custom stage ticked for Soccer or Capture the Flag that has everything is
+  offered in that mode's stage list, off until the host switches it on. Before
+  this, those two modes offered only their built-in stages.
+- A round shows only the objects of the mode being played. The host builds the
+  round's stage from `StageDef.for_mode()` and sends that same definition to
+  Online joiners, so part ids (node paths) match. Mode objects are built under
+  the names `Stage.gd` reads (`Goal0`, `Base1`, `Flag0`, `BallSpawn`,
+  `HillSpot0`..), so no mode reads a custom stage differently.
