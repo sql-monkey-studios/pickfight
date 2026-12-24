@@ -1853,10 +1853,10 @@ func _click_pair(p: Vector2, shift: bool) -> void:
 		var part: Dictionary = {"type": StageDefScript.TELEPORTER_PAIR, "pos": [0.0, 0.0], "params": {"exit": [0.0, 0.0]}}
 		_set_ends(part, PackedVector2Array([_pair_first[0], at]))
 		_pair_first.clear()
-		_add_copy(part, 1)
+		_add_pair(part, 1)
 
 ## Appends the pair `part` as one undo step, its end `end` selected.
-func _add_copy(part: Dictionary, end: int) -> void:
+func _add_pair(part: Dictionary, end: int) -> void:
 	var before: Dictionary = working_def()
 	_parts().append(part)
 	_push_undo(before)
@@ -1906,7 +1906,7 @@ func duplicate_selected() -> bool:
 					and StageDefScript.end_fault(_parts(), moved[1], others + PackedVector2Array([moved[0]])) == "":
 				var part: Dictionary = (_parts()[i] as Dictionary).duplicate(true)
 				_set_ends(part, moved)
-				_add_copy(part, _sel_end)
+				_add_pair(part, _sel_end)
 				_refresh()
 				return true
 		reach += GRID * 8.0

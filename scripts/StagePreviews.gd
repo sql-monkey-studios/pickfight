@@ -50,6 +50,8 @@ static func draw_preview(def: Dictionary) -> Texture2D:
 				first = false
 			continue
 		if StageDefScript.is_pair(part.get("type")): # a disc an end, in its pair's colour (#1407)
+			if not part.get("params") is Dictionary or not (part["params"] as Dictionary).get("exit") is Array:
+				continue
 			var color: Color = StageDefScript.pair_color(StageDefScript.pair_number(def["parts"], (def["parts"] as Array).find(part)))
 			for end: Vector2 in StageDefScript.pair_ends(part):
 				var disc := PackedVector2Array()
