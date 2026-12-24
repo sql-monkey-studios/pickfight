@@ -319,3 +319,27 @@ PASS  stage_editor_setup_fits_1409
 PASS  custom_soccer_stage_won_1410
 PASS  custom_ctf_stage_online_1410
 52 passed, 0 failed, 52 total
+
+## D2 (editor), run by the builder at a0aa1163: every stage_, custom_, koth_, soccer_, ctf_, online_ and _1410 scenario
+302 passed, 0 failed, 302 total
+
+## every _1410 scenario at 884323a7 (after the review fixes)
+PASS  custom_ctf_stage_online_1410
+PASS  custom_ctf_stage_won_1410
+PASS  custom_koth_stage_online_1410
+PASS  custom_koth_stage_won_1410
+PASS  custom_mode_stage_lists_1410
+PASS  custom_mode_stage_preview_1410
+PASS  custom_soccer_stage_online_1410
+PASS  custom_soccer_stage_won_1410
+PASS  koth_hill_at_centre_1410
+PASS  mode_objects_hidden_elsewhere_1410
+PASS  mode_objects_part_ids_online_1410
+PASS  stage_def_mode_missing_1410
+PASS  stage_def_mode_objects_1410
+PASS  stage_editor_mode_missing_1410
+PASS  stage_editor_mode_objects_1410
+PASS  stage_editor_mode_objects_match_1410
+PASS  stage_editor_unmet_tag_kept_1410
+PASS  stage_test_play_mode_1410
+18 passed, 0 failed, 18 total
