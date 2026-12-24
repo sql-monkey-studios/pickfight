@@ -733,3 +733,10 @@ STAGE_EDITOR_PATH_FULL,A path holds %d points at most,Eine Strecke hat höchsten
 STAGE_EDITOR_PATH_LAST,A path needs at least one point,Eine Strecke braucht mindestens einen Punkt,Un trajet doit garder au moins un point,Un recorrido necesita al menos un punto,Um trajeto precisa de pelo menos um ponto,路径至少需要一个点,経路には点が1つ以上必要です,경로에는 점이 하나 이상 필요해요,В пути нужна хотя бы одна точка
 STAGE_EDITOR_CRUSH_GROUND,A platform moves through solid ground: it could crush someone,Eine Plattform fährt durch festen Boden: Quetschgefahr,Une plateforme traverse le sol : risque d’écrasement,Una plataforma atraviesa suelo sólido: podría aplastar a alguien,Uma plataforma atravessa chão sólido: pode esmagar alguém,有平台穿过实心地面：可能把人压扁,足場が地面を通り抜けます：挟まれるおそれがあります,발판이 단단한 지형을 지나가요: 누군가 끼일 수 있어요,Платформа проходит сквозь твёрдый грунт: может раздавить
 STAGE_EDITOR_CRUSH_SPAWN,A platform moves through a player spawn: it could crush someone,Eine Plattform fährt durch einen Startpunkt: Quetschgefahr,Une plateforme traverse un point d’apparition : risque d’écrasement,Una plataforma atraviesa un punto de aparición: podría aplastar a alguien,Uma plataforma atravessa um ponto de surgimento: pode esmagar alguém,有平台经过出生点：可能把人压扁,足場がスポーン地点を通ります：挟まれるおそれがあります,발판이 스폰 지점을 지나가요: 누군가 끼일 수 있어요,Платформа проходит через точку появления: может раздавить
+STAGE_PART_ICE,Ice patch,Eisfläche,Plaque de glace,Placa de hielo,Placa de gelo,冰面,氷の床,얼음판,Лёд
+STAGE_PART_MUD,Mud patch,Schlammfläche,Flaque de boue,Charco de barro,Poça de lama,泥地,泥の床,진흙,Грязь
+STAGE_PART_SPEED_STRIP,Speed strip,Tempostreifen,Bande d'accélération,Franja de velocidad,Faixa de velocidade,加速带,加速床,가속 발판,Полоса ускорения
+STAGE_PART_CONVEYOR,Conveyor belt,Förderband,Tapis roulant,Cinta transportadora,Esteira rolante,传送带,ベルトコンベア,컨베이어 벨트,Конвейер
+STAGE_PARAM_BELT_DIRECTION,Runs,Laufrichtung,Sens,Sentido,Sentido,运行方向,進む向き,이동 방향,Направление
+STAGE_OPTION_RIGHT,Right,Rechts,Droite,Derecha,Direita,向右,右,오른쪽,Вправо
+STAGE_OPTION_LEFT,Left,Links,Gauche,Izquierda,Esquerda,向左,左,왼쪽,Влево

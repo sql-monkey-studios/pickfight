@@ -44,6 +44,10 @@ extends RefCounted
 ## "points" (offsets from "pos", the path's first point), the "turn" one turns
 ## about its centre. All a mover covers (`mover_reach()`) stays in bounds.
 ##
+## Surface patches (#1405) are the entries with a "patch": thin solid strips that
+## change how a fighter standing on them moves. Which platform one lies on is not
+## in the file (PatchSnap.gd works it out for the editor).
+##
 ## Weapon spawns (#1402) are optional points where pickups appear; without any
 ## they drop above the stage's centre. A normalised definition always has the
 ## list; `to_json_data()` writes it only when it holds something, so a file
@@ -137,6 +141,7 @@ const SWEEP_STEP_DEG: float = 3.0
 ##   color         its colour in the editor and the drawn preview
 ##   wind          set for a wind part (#1403): "tunnel", "fan" or "gust"
 ##   mover         set for a mover (#1404): "path" or "turn"
+##   patch         set for a surface patch (#1405), which the editor lays on platforms
 ##   icon          its palette icon
 ##   params        name -> spec. A spec's "type" is one of:
 ##                 bool (default), number (min, max, step, default), choice
@@ -246,7 +251,27 @@ const CATALOGUE: Dictionary = {
 				"option_labels": ["STAGE_OPTION_CLOCKWISE", "STAGE_OPTION_ANTICLOCKWISE"], "prop": "spin_sign", "label": "STAGE_PARAM_TURN_WAY"},
 			"max_tilt": {"type": "number", "min": 5.0, "max": 60.0, "step": 5.0, "default": 25.0, "only": ["mode", "tilt"],
 				"prop": "max_tilt_deg", "label": "STAGE_PARAM_MAX_TILT"}}},
+	"IcePatch": {"scene": "res://scenes/parts/IcePatch.tscn", "patch": true, "label": "STAGE_PART_ICE", "category": "Surfaces",
+		"placeable": true, "sized": true, "rotatable": true, "shows_direction": false, "cost": 2, "default_size": Vector2(160, 8),
+		"min_size": PATCH_MIN_SIZE, "color": Color(0.7, 0.86, 0.96), "icon": "res://art/stage_parts/ice.svg",
+		"params": {}},
+	"MudPatch": {"scene": "res://scenes/parts/MudPatch.tscn", "patch": true, "label": "STAGE_PART_MUD", "category": "Surfaces",
+		"placeable": true, "sized": true, "rotatable": true, "shows_direction": false, "cost": 2, "default_size": Vector2(160, 10),
+		"min_size": PATCH_MIN_SIZE, "color": Color(0.32, 0.21, 0.12), "icon": "res://art/stage_parts/mud.svg",
+		"params": {}},
+	"SpeedStrip": {"scene": "res://scenes/parts/SpeedStrip.tscn", "patch": true, "label": "STAGE_PART_SPEED_STRIP", "category": "Surfaces",
+		"placeable": true, "sized": true, "rotatable": true, "shows_direction": false, "cost": 2, "default_size": Vector2(160, 8),
+		"min_size": PATCH_MIN_SIZE, "color": Color(0.1, 0.4, 0.45), "icon": "res://art/stage_parts/speed_strip.svg",
+		"params": {}},
+	"Conveyor": {"scene": "res://scenes/parts/Conveyor.tscn", "patch": true, "label": "STAGE_PART_CONVEYOR", "category": "Surfaces",
+		"placeable": true, "sized": true, "rotatable": true, "shows_direction": false, "cost": 2, "default_size": Vector2(240, 12),
+		"min_size": PATCH_MIN_SIZE, "color": Color(0.3, 0.3, 0.34), "icon": "res://art/stage_parts/conveyor.svg",
+		"params": {
+			"direction": {"type": "choice", "options": ["right", "left"], "values": [false, true], "default": "right",
+				"option_labels": ["STAGE_OPTION_RIGHT", "STAGE_OPTION_LEFT"], "prop": "reversed", "label": "STAGE_PARAM_BELT_DIRECTION"},
+			"speed": {"type": "number", "min": 40.0, "max": 240.0, "step": 10.0, "default": 140.0, "prop": "belt_speed", "label": "STAGE_PARAM_SPEED"}}},
 }
+const PATCH_MIN_SIZE: Vector2 = Vector2(32, 8)
 const SHAPE_SCENE: String = "res://scenes/parts/ShapePart.tscn"
 ## The palette's tabs, in order; one with nothing in it is not shown.
 const CATEGORIES: Array[String] = ["Terrain", "Movers", "Launch", "Surfaces", "Hazards", "Markers"]
@@ -298,6 +323,10 @@ static func setting(part: Dictionary, key: String) -> Variant:
 	if params is Dictionary and (params as Dictionary).has(key):
 		return (params as Dictionary)[key]
 	return ((CATALOGUE[part["type"]]["params"] as Dictionary)[key] as Dictionary).get("default")
+
+## Whether `type` is a surface patch (#1405).
+static func is_patch(type: Variant) -> bool:
+	return bool((CATALOGUE.get(type, {}) as Dictionary).get("patch", false))
 
 ## "path", "turn" or "" (#1404).
 static func mover_kind(type: Variant) -> String:

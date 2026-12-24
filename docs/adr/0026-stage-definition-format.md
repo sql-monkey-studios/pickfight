@@ -349,3 +349,26 @@ schema 1 file still loads).
   moving platform at its start position, not at `pos`.
 - **Online protocol 9.** A protocol 8 joiner refuses the new types. Both parts
   follow the host's state (`NET_VARS`, #976).
+
+## Amendment: surface patches (#1405)
+
+`IcePatch`, `MudPatch`, `SpeedStrip` and `Conveyor` are schema 2 parts (no schema
+bump; a schema 1 file still loads).
+
+- **The file does not say what a patch lies on.** A patch is an ordinary part with
+  its own `pos`, `size` and `rotation`. The editor works out which platform it is
+  stuck to from where they are: its underside on one of the platform's tops, at
+  the same angle, within half a pixel (`PatchSnap.gd`). So a hand-written file
+  behaves like a drawn one, there is no reference to go stale, and the round and
+  the Online joiner need to know nothing about it.
+- **Laid on still ground only**: platforms and shapes, tops up to 60 degrees. Not
+  on movers, since the patch would stay behind when the platform moves.
+- **A belt's direction is a setting, not a signed speed.** `direction` is `right`
+  or `left` along the strip, `speed` is 40 to 240. `Conveyor.reversed` turns the
+  speed round once as the belt starts; everything after reads the one signed
+  `belt_speed` as before.
+- **The top speed is one a fighter can walk against.** The blind walking swing used
+  for the wind limit gains ground against level belts at 140, 180 and 240 in 4 s,
+  and loses it at 300. Built-in belts run at 140 and 150.
+- **At least 32 by 8 px**, all four; ice, mud and strip have no settings.
+- **Online protocol 10.** A protocol 9 joiner refuses the new types.

@@ -32,6 +32,9 @@ const PartKitScript := preload("res://scripts/PartKit.gd")
 ## Belt speed in px/s, signed: positive carries along the strip's +X (right
 ## when unrotated), negative the other way.
 @export var belt_speed: float = 140.0
+## Turns `belt_speed` round once, as the belt starts: a custom stage (#1405) sets
+## a speed and a direction, and everything else reads the one signed speed.
+@export var reversed: bool = false
 
 ## Steel grey, a shade off the terrain, with amber chevrons for the direction.
 const BELT_COLOR: Color = Color(0.3, 0.3, 0.34, 1)
@@ -43,6 +46,7 @@ const _PUSH_RATE: float = 12.0
 const _DETECTOR_ABOVE: float = 6.0
 const _DETECTOR_BELOW: float = 2.0
 const _CHEVRON_SPACING: float = 40.0
+const CHEVRON_WIDTH: float = 2.0
 
 ## Issue #976: the chevrons scroll on a clock the Online client keeps in step
 ## with the host's (NetSync.gd); within a few pixels is in step.
@@ -64,6 +68,8 @@ var _chevrons: Node2D
 var _scroll: float = 0.0
 
 func _ready() -> void:
+	if reversed:
+		belt_speed = -belt_speed
 	PartKitScript.add_rect_shape(self, size)
 
 	var belt := Polygon2D.new()
@@ -87,15 +93,30 @@ func carry_direction() -> Vector2:
 func _rebuild_chevrons() -> void:
 	for child: Node in _chevrons.get_children():
 		child.queue_free()
-	var h: float = size.y * 0.35
-	var count: int = maxi(1, int(size.x / _CHEVRON_SPACING))
-	for i in count:
+	for points: PackedVector2Array in chevron_lines(size):
 		var chevron := Line2D.new()
-		chevron.width = 2.0
+		chevron.width = CHEVRON_WIDTH
 		chevron.default_color = CHEVRON_COLOR
-		chevron.points = PackedVector2Array([Vector2(-h, -h), Vector2(h, 0), Vector2(-h, h)])
-		chevron.position = Vector2(-size.x / 2.0 + _CHEVRON_SPACING * (float(i) + 0.5), 0)
+		chevron.points = points
 		_chevrons.add_child(chevron)
+
+## The chevrons of a `box` belt running right, about its centre, unscrolled.
+static func chevron_lines(box: Vector2) -> Array[PackedVector2Array]:
+	var h: float = box.y * 0.35
+	var out: Array[PackedVector2Array] = []
+	for i in maxi(1, int(box.x / _CHEVRON_SPACING)):
+		var x: float = -box.x / 2.0 + _CHEVRON_SPACING * (float(i) + 0.5)
+		out.append(PackedVector2Array([Vector2(x - h, -h), Vector2(x + h, 0), Vector2(x - h, h)]))
+	return out
+
+## Where the chevrons of a belt at signed `speed` are, `scroll` along: mirrored
+## when it runs backwards. The stage editor draws them with this too (#1405).
+static func chevron_frame(speed: float, scroll: float) -> Transform2D:
+	return Transform2D(Vector2.RIGHT if speed >= 0.0 else Vector2.LEFT, Vector2.DOWN, Vector2(scroll, 0.0))
+
+## The scroll of a belt at `speed`, `delta` seconds after `scroll`.
+static func scrolled(scroll: float, speed: float, delta: float) -> float:
+	return fposmod(scroll + speed * _SCROLL_SCALE * delta, _CHEVRON_SPACING)
 
 func _physics_process(delta: float) -> void:
 	for id: int in _clunk_wait.keys():
@@ -128,6 +149,5 @@ func _carry(body: RigidBody2D, delta: float) -> void:
 ## Scrolls the chevrons along the belt, wrapping each spacing, and mirrors
 ## them when the belt runs backwards.
 func _animate(delta: float) -> void:
-	_scroll = fposmod(_scroll + belt_speed * _SCROLL_SCALE * delta, _CHEVRON_SPACING)
-	_chevrons.position.x = _scroll
-	_chevrons.scale.x = 1.0 if belt_speed >= 0.0 else -1.0
+	_scroll = scrolled(_scroll, belt_speed, delta)
+	_chevrons.transform = chevron_frame(belt_speed, _scroll)

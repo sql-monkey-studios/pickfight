@@ -36,6 +36,11 @@ extends Node2D
 ## "pos" stays at the centre of its outline's box. A refused shape or edit says
 ## why and changes nothing.
 ##
+## Surface patches (#1405) are laid on platforms: while one is placed or moved it
+## rests on the nearest platform's or shape's top, at its angle and no wider than
+## it (Shift: anywhere). Moving, turning or reshaping a platform takes the patches
+## stuck to it along, in the same undo step (`_carry_patches()`, PatchSnap.gd).
+##
 ## The side panel holds
 ## the name, a live status line (StageDef's reason, or "Ready to save") and
 ## New / Open / Save / Import / Export / Test / Back to title. Modes are not
@@ -52,6 +57,8 @@ const StageTestPlayScript := preload("res://scripts/StageTestPlay.gd")
 const RemoteClientScript := preload("res://scripts/RemoteClient.gd")
 const HostSettingsScript := preload("res://scripts/HostSettings.gd")
 const StagePreviewsScript := preload("res://scripts/StagePreviews.gd")
+const PatchSnapScript := preload("res://scripts/PatchSnap.gd")
+const ConveyorScript := preload("res://scripts/Conveyor.gd")
 const ScreenKitScript := preload("res://scripts/ScreenKit.gd")
 const UiThemeScript := preload("res://scripts/UiTheme.gd")
 
@@ -198,6 +205,8 @@ var _path_redo_floor: int = 0 # redo steps from before then, left untouched
 var _preview: bool = false
 var _preview_sec: float = 0.0
 var _preview_button: Button
+## Seconds the belts' arrows have run (#1405).
+var _belt_sec: float = 0.0
 ## Per part, why a mover is warned of: "ground", "spawn", both or "".
 var _crush: Array[String] = []
 ## What each mover covers and which grounds it crosses, by the mover as text.
@@ -262,6 +271,7 @@ func _process(delta: float) -> void:
 func _physics_process(delta: float) -> void:
 	if _preview: # in step with the physics, as a round's movers are
 		_preview_sec += delta
+	_belt_sec += delta
 
 # --- The definition -------------------------------------------------------------
 
@@ -752,9 +762,12 @@ static func _as_floats(v: Variant) -> Variant:
 
 # --- Undo -----------------------------------------------------------------------
 
-## Records `before` as an undo step when the definition has changed since.
+## Records `before` as an undo step when the definition has changed since. The
+## patches stuck to a platform that changed go with it, in the same step.
 func _push_undo(before: Dictionary) -> void:
 	_last_action = ""
+	for i in _parts().size():
+		_carry_patches(before, i)
 	if before == _def:
 		return
 	_undo.append(before)
@@ -767,6 +780,45 @@ func _push_undo(before: Dictionary) -> void:
 		_path_first = NO_STEP
 	_path_redo_floor = 0
 	_dirty = true
+
+## Puts the patches that were stuck to platform `i` in `before` where it takes
+## them now, and holds it back from the bounds as far as they need. Always worked
+## from `before`, so it may run on every step of a drag.
+func _carry_patches(before: Dictionary, i: int) -> void:
+	var was: Array = before["parts"]
+	if was.size() != _parts().size() or not PatchSnapScript.is_platform(was[i]) or was[i]["type"] != _parts()[i]["type"]:
+		return
+	if was[i] == _parts()[i] and _drag.is_empty(): # not dragged back to where it began
+		return
+	var stuck: Array[int] = []
+	for k in was.size():
+		if StageDefScript.is_patch(was[k]["type"]) and PatchSnapScript.resting_on(was[k], was[i]) >= 0 and _platform_under(was, k) == i:
+			stuck.append(k)
+	_follow(was, i, stuck)
+	var over := Vector2.ZERO
+	for k in stuck:
+		var out: Vector2 = PatchSnapScript.outside(_parts()[k])
+		for axis in 2:
+			if absf(out[axis]) > maxf(absf(over[axis]), StageDefScript.BOUNDS_SLACK):
+				over[axis] = out[axis]
+	if over != Vector2.ZERO:
+		# Whole pixels, so pushing on at the edge comes to the same place.
+		var back: Vector2 = (over.abs() - Vector2.ONE * StageDefScript.BOUNDS_SLACK).ceil() * over.sign()
+		_parts()[i]["pos"] = _arr(_vec(_parts()[i]["pos"]) - back)
+		_follow(was, i, stuck)
+
+## Puts the `stuck` patches where platform `i`, once as in `was`, takes them.
+func _follow(was: Array, i: int, stuck: Array[int]) -> void:
+	for k in stuck:
+		_parts()[k] = (was[k] as Dictionary).duplicate(true) if was[i] == _parts()[i] \
+				else PatchSnapScript.followed(was[k], was[i], _parts()[i], StageDefScript.min_size(was[k]["type"]).x)
+
+## The platform in `parts` that patch `k` is stuck to, or -1.
+static func _platform_under(parts: Array, k: int) -> int:
+	for i in parts.size():
+		if PatchSnapScript.is_platform(parts[i]) and PatchSnapScript.resting_on(parts[k], parts[i]) >= 0:
+			return i
+	return -1
 
 func undo() -> bool:
 	_end_drag() # a move in progress is the step undone
@@ -1793,9 +1845,13 @@ func world_drag(p: Vector2, shift: bool = false) -> void:
 		"freehand":
 			_extend_stroke(p)
 			return # nothing in the stage changes until it is let go
+	if _drag.has("before") and _drag.get("kind", "part") == "part":
+		_carry_patches(_drag["before"], _drag["index"])
 	_refresh()
 
 func _drag_move(p: Vector2, shift: bool) -> void:
+	if _drag["kind"] == "part" and StageDefScript.is_patch(_parts()[_drag["index"]]["type"]) and _drag_patch(p, shift):
+		return
 	var to: Vector2 = snap(_drag["origin"] + (p - _drag["press"]), shift)
 	var i: int = _drag["index"]
 	if _drag["kind"] == "part" and _parts()[i]["type"] == DRAWN_PART:
@@ -1812,6 +1868,37 @@ func _drag_move(p: Vector2, shift: bool) -> void:
 	else: # the kill floor moves only up and down
 		var pos: Vector2 = _drag["origin"]
 		_parts()[i]["pos"] = _arr(Vector2(pos.x, clampf(to.y, -StageDefScript.BOUNDS_Y, StageDefScript.BOUNDS_Y)))
+
+## The held patch laid where its middle, moved with the pointer, is nearest to a
+## platform; worked from the patch as the drag found it. False when it moves like
+## any other part: with Shift, or with no platform to lie on.
+func _drag_patch(p: Vector2, shift: bool) -> bool:
+	var i: int = _drag["index"]
+	var from: Dictionary = _drag["before"]["parts"][i]
+	_parts()[i] = from.duplicate(true)
+	var press: Vector2 = _drag["press"]
+	if press.distance_to(p) * _zoom < CLICK_PX:
+		return true
+	if shift:
+		return false
+	var laid: Dictionary = _laid(from["type"], _vec(from["pos"]) + p - press, _vec(from["size"]))
+	if laid.is_empty():
+		return false
+	_lay(i, laid)
+	return true
+
+## Where a `type` patch of `size` with its middle at `at` lies on the nearest
+## platform (PatchSnap.laid()), or {} with none to lie on.
+func _laid(type: String, at: Vector2, size: Vector2) -> Dictionary:
+	var least: float = StageDefScript.min_size(type).x
+	var top: PackedVector2Array = PatchSnapScript.nearest_top(_parts(), at, least)
+	return {} if top.is_empty() else PatchSnapScript.laid(top, at, size, least, GRID)
+
+## Writes a `_laid()` place to part `i`.
+func _lay(i: int, laid: Dictionary) -> void:
+	var part: Dictionary = _parts()[i]
+	part.merge(laid, true)
+	PatchSnapScript.level(part)
 
 ## The turn handle dragged to `p`: the angle swept about the part's centre since
 ## the press, added to where it began and snapped. Always worked from the part as
@@ -1938,7 +2025,7 @@ func world_release(p: Vector2, shift: bool = false) -> void:
 	_drag = {}
 	match String(drag["mode"]):
 		"draw":
-			_add_part(_picked, _placing_rect(drag, p, shift))
+			_add_part(_picked, _placing_rect(drag, p, shift), _placing_laid(drag, p, shift))
 		"freehand":
 			_extend_stroke(p)
 			var stroke: PackedVector2Array = _stroke
@@ -1962,6 +2049,21 @@ func _placing_rect(drag: Dictionary, p: Vector2, shift: bool) -> Rect2:
 	var least: Vector2 = StageDefScript.min_size(_picked)
 	return _boxed(_drawn_rect(drag["start"], snap(p, shift), least), least)
 
+## The place on a platform the picked patch would take with the mouse at `p`
+## (`_laid()`): at its default size, or as long as the drag along the platform
+## nearest to where it began. {} for any other part, with Shift, or with no
+## platform to lie on.
+func _placing_laid(drag: Dictionary, p: Vector2, shift: bool) -> Dictionary:
+	if shift or not StageDefScript.is_patch(_picked):
+		return {}
+	var size: Vector2 = StageDefScript.CATALOGUE[_picked]["default_size"]
+	if drag.is_empty() or (drag["press"] as Vector2).distance_to(p) * _zoom < CLICK_PX:
+		return _laid(_picked, p, size)
+	var from: Vector2 = drag["press"]
+	var least: float = StageDefScript.min_size(_picked).x
+	var top: PackedVector2Array = PatchSnapScript.nearest_top(_parts(), from, least)
+	return {} if top.is_empty() else PatchSnapScript.drawn(top, from, p, size.y, least, GRID)
+
 ## What a press here would place, as {"type", "pos", "size", "angle"}, or {}
 ## when nothing is being placed.
 func ghost() -> Dictionary:
@@ -1976,6 +2078,9 @@ func ghost() -> Dictionary:
 			"pos": _clamp_point(snap(_hover, _hover_free)), "size": Vector2.ZERO, "angle": 0.0}
 	if _picked == "":
 		return {}
+	var laid: Dictionary = _placing_laid(_drag, _hover, _hover_free)
+	if not laid.is_empty():
+		return {"type": _picked, "pos": _vec(laid["pos"]), "size": _vec(laid["size"]), "angle": deg_to_rad(laid["rotation"])}
 	var rect: Rect2 = _placing_rect(_drag, _hover, _hover_free)
 	return {"type": _picked, "pos": rect.get_center(), "size": rect.size, "angle": 0.0}
 
@@ -1985,9 +2090,10 @@ static func _drawn_rect(a: Vector2, b: Vector2, least: Vector2) -> Rect2:
 	var h: float = clampf(absf(b.y - a.y), least.y, StageDefScript.MAX_PART_HEIGHT)
 	return Rect2(a.x if b.x >= a.x else a.x - w, a.y if b.y >= a.y else a.y - h, w, h)
 
-## Places a `type` part in `rect`, selected, at its default settings; refused
-## (with why) past StageDef.MAX_PARTS, MAX_CAPACITY or MAX_STAGE_CORNERS.
-func _add_part(type: String, rect: Rect2) -> bool:
+## Places a `type` part in `rect` (a patch at `laid`, when it lies on a platform),
+## selected, at its default settings; refused (with why) past StageDef.MAX_PARTS,
+## MAX_CAPACITY or MAX_STAGE_CORNERS.
+func _add_part(type: String, rect: Rect2, laid: Dictionary = {}) -> bool:
 	var entry: Dictionary = StageDefScript.CATALOGUE[type]
 	var corners: int = StageDefScript.corner_count({"type": type, "size": _arr(entry["default_size"])})
 	var refusal: String = _room_refusal(type, corners)
@@ -2003,7 +2109,10 @@ func _add_part(type: String, rect: Rect2) -> bool:
 			part["params"] = params
 		_parts().append(part)
 		var i: int = _parts().size() - 1
-		_set_box(i, rect)
+		if laid.is_empty():
+			_set_box(i, rect)
+		else:
+			_lay(i, laid)
 		_hold_mover(i)
 		var fault: String = StageDefScript.wind_fault(_parts())
 		if fault != "" or StageDefScript.mover_out_of_bounds(_parts()[i]):
@@ -2578,7 +2687,7 @@ func _draw_ghost() -> void:
 	if shown["type"] == WEAPON_SPAWN_ITEM:
 		_draw_crate(shown["pos"], 0.45, Color(SELECT_COLOR, 0.8), 2.0)
 		return
-	var ghosted: Dictionary = {"type": shown["type"], "pos": shown["pos"], "size": shown["size"]}
+	var ghosted: Dictionary = {"type": shown["type"], "pos": shown["pos"], "size": shown["size"], "rotation": rad_to_deg(shown["angle"])}
 	var corners: PackedVector2Array = StageDefScript.geometry_corners(StageDefScript.part_geometry(ghosted)) \
 			if StageDefScript.is_wind(shown["type"]) else StageDefScript.world_outline(ghosted)
 	_world.draw_colored_polygon(corners, Color(StageDefScript.CATALOGUE[shown["type"]]["color"], 0.4))
@@ -2621,6 +2730,8 @@ func _draw_part(i: int, hovered: Dictionary) -> void:
 	var outline: Color = SELECT_COLOR if selected else (HOVER_COLOR if hovered.get("kind") == "part" and hovered.get("index") == i else UiThemeScript.INK)
 	corners.append(corners[0])
 	_world.draw_polyline(corners, outline, (3.0 if selected else 1.5) / _zoom)
+	for arrow: PackedVector2Array in belt_arrows(i):
+		_world.draw_polyline(arrow, ConveyorScript.CHEVRON_COLOR, ConveyorScript.CHEVRON_WIDTH)
 	var chevron: PackedVector2Array = drawn_part(i)["chevron"]
 	if not chevron.is_empty():
 		_world.draw_polyline(chevron, UiThemeScript.INK, 7.0 / _zoom)
@@ -2628,6 +2739,21 @@ func _draw_part(i: int, hovered: Dictionary) -> void:
 	if StageDefScript.mover_kind(part["type"]) == "turn": # the hub, as the round draws it
 		var hub: float = RotatingPlatformScript.hub_radius(StageDefScript.part_geometry(part)["size"])
 		_world.draw_circle(_vec(part["pos"]), hub, RotatingPlatformScript.HUB_COLOR)
+
+## A conveyor's arrows in the world, moving as the round's do; none for any other
+## part.
+func belt_arrows(i: int) -> Array[PackedVector2Array]:
+	var part: Dictionary = _parts()[i]
+	var out: Array[PackedVector2Array] = []
+	if part["type"] != "Conveyor":
+		return out
+	var speed: float = float(StageDefScript.setting(part, "speed")) * (-1.0 if StageDefScript.setting(part, "direction") == "left" else 1.0)
+	var geometry: Dictionary = StageDefScript.part_geometry(part)
+	var at: Transform2D = Transform2D(float(geometry["angle"]), geometry["pos"] as Vector2) \
+			* ConveyorScript.chevron_frame(speed, ConveyorScript.scrolled(0.0, speed, _belt_sec))
+	for points: PackedVector2Array in ConveyorScript.chevron_lines(geometry["size"]):
+		out.append(at * points)
+	return out
 
 ## Where a mover (#1404) goes, under the parts: a path mover's path, a dot at
 ## each point and its box there; a turning one's circle, or how far it tips.

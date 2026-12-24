@@ -1513,6 +1513,12 @@ const SCENARIO_NAMES: PackedStringArray = [
 	"relay_link_first_refused_then_relay_up_goes_online_1428",
 	"relay_link_first_failure_retries_are_bounded_1428",
 	"relay_link_accepted_but_silent_is_a_failure_1428",
+	"stage_def_surface_patches_1405",
+	"custom_surface_patches_act_on_fighter_1405",
+	"stage_editor_surface_patches_1405",
+	"stage_editor_patches_follow_platform_1405",
+	"surface_patches_online_1405",
+	"conveyor_walk_limit_1405",
 	"online_off_or_left_during_retry_stays_offline_1428",
 	"online_says_connecting_while_retrying_and_new_try_is_at_once_1428",
 	"relay_tcp_timeout_leaves_time_for_a_second_address_1428",
@@ -4970,6 +4976,18 @@ func _run_scenario(name: String) -> Array[String]:
 			return await _scenario_relay_link_first_failure_retries_are_bounded_1428()
 		"relay_link_accepted_but_silent_is_a_failure_1428":
 			return await _scenario_relay_link_accepted_but_silent_is_a_failure_1428()
+		"stage_def_surface_patches_1405":
+			return await _scenario_stage_def_surface_patches_1405()
+		"custom_surface_patches_act_on_fighter_1405":
+			return await _scenario_custom_surface_patches_act_on_fighter_1405()
+		"stage_editor_surface_patches_1405":
+			return await _scenario_stage_editor_surface_patches_1405()
+		"stage_editor_patches_follow_platform_1405":
+			return await _scenario_stage_editor_patches_follow_platform_1405()
+		"surface_patches_online_1405":
+			return await _scenario_surface_patches_online_1405()
+		"conveyor_walk_limit_1405":
+			return await _scenario_conveyor_walk_limit_1405()
 		"online_off_or_left_during_retry_stays_offline_1428":
 			return await _scenario_online_off_or_left_during_retry_stays_offline_1428()
 		"online_says_connecting_while_retrying_and_new_try_is_at_once_1428":
@@ -69493,7 +69511,7 @@ func _scenario_stage_editor_palette_place_tune_undo_1398() -> Array[String]:
 	var failures: Array[String] = []
 	_stage_editor_reset_1047()
 	var editor: Node = await _stage_editor_1047()
-	if editor.palette_tabs() != ["Terrain", "Movers", "Launch", "Markers"] or editor.palette_items("Markers") != ["Spawn", "WeaponSpawn"] or editor.palette_items("Terrain") != ["Platform", "Ramp", "Triangle", "Circle", "HalfCircle", "RoundedSlab", "PolygonTool", "FreehandTool"]:
+	if editor.palette_tabs() != ["Terrain", "Movers", "Launch", "Surfaces", "Markers"] or editor.palette_items("Markers") != ["Spawn", "WeaponSpawn"] or editor.palette_items("Terrain") != ["Platform", "Ramp", "Triangle", "Circle", "HalfCircle", "RoundedSlab", "PolygonTool", "FreehandTool"]:
 		failures.append("tabs %s, terrain %s, markers %s" % [editor.palette_tabs(), editor.palette_items("Terrain"), editor.palette_items("Markers")])
 	(editor.find_child("Tab_Launch", true, false) as Button).pressed.emit()
 	var item: Button = editor.find_child("Item_BouncePad", true, false) as Button
@@ -74916,5 +74934,564 @@ func _scenario_stage_editor_crush_warnings_1404() -> Array[String]:
 	_stage_editor_reset_1047()
 	editor.queue_free()
 	CustomStages1047.dir_override = ""
+	_scenario_completed = true
+	return failures
+
+# --- Issue #1405: ice, mud, speed strips and conveyors as custom-stage parts ----
+
+const PatchSnap1405 := preload("res://scripts/PatchSnap.gd")
+
+func _patch_1405(type: String, pos: Array, params: Dictionary = {}, size: Array = [160.0, 8.0]) -> Dictionary:
+	return {"type": type, "pos": pos, "size": size, "params": params}
+
+## The limits of each new part's size, angle and settings.
+func _scenario_stage_def_surface_patches_1405() -> Array[String]:
+	var failures: Array[String] = []
+	var turned: Dictionary = _patch_1405("MudPatch", [0.0, -200.0])
+	turned["rotation"] = 30.0
+	var over: Dictionary = turned.duplicate(true)
+	over["rotation"] = 181.0
+	var cases: Array = [
+		["ice", _patch_1405("IcePatch", [0.0, -200.0]), ""], ["mud", _patch_1405("MudPatch", [0.0, -200.0]), ""],
+		["a strip", _patch_1405("SpeedStrip", [0.0, -200.0]), ""], ["a belt", _patch_1405("Conveyor", [0.0, -200.0]), ""],
+		["a turned patch", turned, ""], ["turned too far", over, "rotation"],
+		["the smallest", _patch_1405("IcePatch", [0.0, -200.0], {}, [32.0, 8.0]), ""],
+		["too short", _patch_1405("IcePatch", [0.0, -200.0], {}, [31.0, 8.0]), "smaller than 32x8"],
+		["too thin", _patch_1405("Conveyor", [0.0, -200.0], {}, [32.0, 7.0]), "smaller than 32x8"],
+		["out of bounds", _patch_1405("SpeedStrip", [3950.0, -200.0]), "out of bounds"],
+		["a slow belt left", _patch_1405("Conveyor", [0.0, -200.0], {"direction": "left", "speed": 40.0}), ""],
+		["the fastest belt", _patch_1405("Conveyor", [0.0, -200.0], {"speed": 240.0}), ""],
+		["too slow", _patch_1405("Conveyor", [0.0, -200.0], {"speed": 39.0}), "param 'speed' must be"],
+		["too fast", _patch_1405("Conveyor", [0.0, -200.0], {"speed": 241.0}), "param 'speed' must be"],
+		["a NaN speed", _patch_1405("Conveyor", [0.0, -200.0], {"speed": NAN}), "param 'speed' must be a number"],
+		["a belt running up", _patch_1405("Conveyor", [0.0, -200.0], {"direction": "up"}), "param 'direction' must be one of"],
+		["a node property", _patch_1405("Conveyor", [0.0, -200.0], {"belt_speed": 9000.0}), "unknown param"],
+		["ice with a setting", _patch_1405("IcePatch", [0.0, -200.0], {"speed": 100.0}), "unknown param"]]
+	for case: Array in cases:
+		var res: Dictionary = StageDef1049.validate(_shape_def_1401([case[1]]))
+		if bool(res["ok"]) != (case[2] == "") or (case[2] != "" and not String(res["reason"]).contains(case[2])):
+			failures.append("%s: accepted %s (%s)" % [case[0], res["ok"], res["reason"]])
+	for way: Array in [["right", 90.0], ["left", -90.0]]:
+		var built: Dictionary = StageBuilder1049.build(_shape_def_1401([
+			_patch_1405("Conveyor", [0.0, -200.0], {"direction": way[0], "speed": 90.0})]))
+		get_root().add_child(built["stage"])
+		if built["stage"].get_node("Part1").get("belt_speed") != way[1]:
+			failures.append("a belt running %s at 90 has speed %s" % [way[0], built["stage"].get_node("Part1").get("belt_speed")])
+		built["stage"].free()
+	var older: Dictionary = _stage_with_part_1398("Old", _patch_1405("IcePatch", [0.0, -200.0]))
+	older["schema"] = 1
+	if bool(StageDef1049.validate(older)["ok"]):
+		failures.append("a schema 1 file took an ice patch")
+	_scenario_completed = true
+	return failures
+
+## How far along a platform turned `tilt` a fighter gets in 1 s on `type` laid
+## over it (bare for ""): shoved (ice), pushed steadily (mud, strip) or let be.
+func _patch_travel_1405(type: String, params: Dictionary, tilt: float, push: float, shove: float) -> float:
+	var ground: Dictionary = {"type": "Platform", "pos": [0.0, -300.0], "size": [1600.0, 24.0], "rotation": tilt}
+	var parts: Array = [ground]
+	if type != "":
+		var top: PackedVector2Array = PatchSnap1405.nearest_top([ground], Vector2(0, -330), 32.0)
+		var patch: Dictionary = PatchSnap1405.laid(top, Vector2(0, -330), Vector2(1600, 8), 32.0, 8.0)
+		patch.merge({"type": type, "params": params})
+		parts.append(patch)
+	var built: Dictionary = StageBuilder1049.build(_shape_def_1401(parts))
+	if not bool(built["ok"]):
+		print("      not built: %s" % built["reason"])
+		return NAN
+	var stage: Node2D = built["stage"]
+	get_root().add_child(stage)
+	var way: Vector2 = Vector2.RIGHT.rotated(deg_to_rad(tilt))
+	var up: Vector2 = Vector2.UP.rotated(deg_to_rad(tilt))
+	var player: RigidBody2D = _spawn_player(stage, Vector2(0, -300) - way * 300.0 + up * 260.0)
+	# From high enough that the pickaxe, which starts out hanging down, comes up
+	# clear of the platform.
+	player.set_input_vector(Vector2.UP)
+	await _await_ticks(75)
+	if player.get_colliding_bodies().is_empty():
+		print("      not down on it, at %s" % player.global_position)
+		await _teardown(stage, false)
+		return NAN
+	var from: Vector2 = player.global_position
+	player.linear_velocity += way * shove
+	for tick in 60:
+		player.apply_central_force(way * push)
+		await physics_frame
+	var went: float = (player.global_position - from).dot(way)
+	await _teardown(stage, false)
+	return went
+
+## Each patch does to a fighter on a custom stage what it does on a built-in one,
+## lying on a level platform and on a turned one.
+func _scenario_custom_surface_patches_act_on_fighter_1405() -> Array[String]:
+	var failures: Array[String] = []
+	for tilt: float in [0.0, 12.0]:
+		var bare: float = await _patch_travel_1405("", {}, tilt, 0.0, 0.0)
+		var slid: float = await _patch_travel_1405("", {}, tilt, 0.0, 300.0)
+		var ran: float = await _patch_travel_1405("", {}, tilt, SPEED_RUN_FORCE, 0.0)
+		var ice: float = await _patch_travel_1405("IcePatch", {}, tilt, 0.0, 300.0)
+		var mud: float = await _patch_travel_1405("MudPatch", {}, tilt, SPEED_RUN_FORCE, 0.0)
+		var strip: float = await _patch_travel_1405("SpeedStrip", {}, tilt, SPEED_RUN_FORCE, 0.0)
+		var right: float = await _patch_travel_1405("Conveyor", {"speed": 200.0}, tilt, 0.0, 0.0)
+		var left: float = await _patch_travel_1405("Conveyor", {"speed": 200.0, "direction": "left"}, tilt, 0.0, 0.0)
+		print("      at %d deg, px in 1 s: shoved %.0f, on ice %.0f; pushed %.0f, in mud %.0f, on a strip %.0f; let be %.0f, belt right %.0f, left %.0f"
+			% [tilt, slid, ice, ran, mud, strip, bare, right, left])
+		if not (slid > 5.0 and ice > slid * 2.0):
+			failures.append("at %s: ice carried a shove %.0f px, bare ground %.0f" % [tilt, ice, slid])
+		if not (ran > 50.0 and mud < ran * 0.8):
+			failures.append("at %s: ran %.0f px in mud, %.0f on bare ground" % [tilt, mud, ran])
+		if not strip > ran * 1.1:
+			failures.append("at %s: ran %.0f px on a strip, %.0f on bare ground" % [tilt, strip, ran])
+		if not (right > bare + 100.0 and left < bare - 100.0):
+			failures.append("at %s: carried %.0f and %.0f px by belts, %.0f without" % [tilt, right, left, bare])
+	_scenario_completed = true
+	return failures
+
+## Every patch and belt arrow of `editor`'s stage is drawn where the round
+## builds it.
+func _check_drawn_patches_1405(editor: Node, what: String, failures: Array[String]) -> void:
+	var built: Dictionary = StageBuilder1049.build(editor.working_def())
+	if not bool(built["ok"]):
+		failures.append("%s: not buildable: %s" % [what, built["reason"]])
+		return
+	var stage: Node2D = built["stage"]
+	get_root().add_child(stage)
+	var parts: Array = editor.working_def()["parts"]
+	for i in parts.size():
+		if not StageDef1049.is_patch(parts[i]["type"]):
+			continue
+		var node: Node2D = stage.get_node("Part%d" % i)
+		var drawn: Dictionary = editor.drawn_part(i)
+		if (drawn["pos"] as Vector2).distance_to(node.position) > 0.1 or drawn["size"] != node.get("size") \
+				or absf(angle_difference(float(drawn["angle"]), node.rotation)) > 0.001:
+			failures.append("%s: %s drawn at %s %s turned %s, built at %s %s turned %s" % [what, parts[i]["type"], drawn["pos"],
+				drawn["size"], drawn["angle"], node.position, node.get("size"), node.rotation])
+		if parts[i]["type"] != "Conveyor":
+			continue
+		# Run for as long as the editor's have, the round's arrows are where it draws them.
+		node.call("_animate", editor._belt_sec)
+		var arrows: Array[PackedVector2Array] = editor.belt_arrows(i)
+		var lines: Array[Node] = node.get_node("Chevrons").get_children()
+		if arrows.size() != lines.size():
+			failures.append("%s: %d belt arrows drawn, %d built" % [what, arrows.size(), lines.size()])
+			continue
+		for k in lines.size():
+			var line: Line2D = lines[k]
+			for c in 3:
+				if (line.global_transform * line.points[c]).distance_to(arrows[k][c]) > 0.1:
+					failures.append("%s: belt arrow %d drawn at %s, built at %s" % [what, k, arrows[k], line.global_transform * line.points])
+					break
+	stage.free()
+
+## The patch tools: the tab, and each patch laid on the nearest platform's top by
+## click, drag and move, at its angle, trimmed to it, freely with Shift, one undo
+## step each; then saved, reopened and test-played.
+func _scenario_stage_editor_surface_patches_1405() -> Array[String]:
+	var failures: Array[String] = []
+	var editor: Node = await _shape_editor_1401()
+	_stages_dir_1047()
+	editor.set_stage_name("Patches")
+	var types: Array = ["IcePatch", "MudPatch", "SpeedStrip", "Conveyor"]
+	if not editor.palette_tabs().has("Surfaces") or editor.palette_items("Surfaces") != types:
+		failures.append("the Surfaces tab holds %s" % [editor.palette_items("Surfaces")])
+	# A platform 400 long turned 30 degrees, well above the floor (top at y 188).
+	editor.pick_part("Platform")
+	_drag_1401(editor, Vector2(400, -400), Vector2(800, -376))
+	editor.set_angle(30.0)
+	var slope: int = int(editor.selection()["index"])
+	var heights: Dictionary = {"IcePatch": 8.0, "MudPatch": 10.0, "SpeedStrip": 8.0, "Conveyor": 12.0}
+	var widths: Dictionary = {"IcePatch": 160.0, "MudPatch": 160.0, "SpeedStrip": 160.0, "Conveyor": 240.0}
+	for k in types.size():
+		for flat: bool in [true, false]:
+			var at := Vector2(-430.0 + 200.0 * k, 90.0) if flat else Vector2(600, -480)
+			var what: String = "%s on the %s" % [types[k], "floor" if flat else "slope"]
+			editor.pick_part(types[k])
+			editor.world_drag(at)
+			var ghost: Dictionary = editor.ghost()
+			var depth: int = editor.undo_depth()
+			_editor_click_1398(editor, at)
+			var i: int = int(editor.selection().get("index", -1))
+			var part: Dictionary = _part_1401(editor, i)
+			var turn: float = 0.0 if flat else 30.0
+			if part["type"] != types[k] or editor.undo_depth() != depth + 1 or _size_1401(part) != Vector2(widths[types[k]], heights[types[k]]) \
+					or not is_equal_approx(float(part.get("rotation", 0.0)), turn) or part.has("rotation") == flat:
+				failures.append("%s: placed %s in %d steps" % [what, part, editor.undo_depth() - depth])
+			if (ghost["pos"] as Vector2).distance_to(_at_1401(part)) > 0.01 or ghost["size"] != _size_1401(part) \
+					or not is_equal_approx(rad_to_deg(ghost["angle"]), turn):
+				failures.append("%s: the ghost showed %s, placed %s" % [what, ghost, part])
+			# Its underside is on the platform's top.
+			var down: Vector2 = Vector2.DOWN.rotated(deg_to_rad(turn))
+			var top: Vector2 = Vector2(0, 188) if flat else Vector2(600, -388) - down * 12.0
+			if absf((_at_1401(part) + down * heights[types[k]] * 0.5 - top).dot(down)) > 0.01:
+				failures.append("%s: not resting on it, at %s" % [what, part["pos"]])
+	_check_drawn_patches_1405(editor, "placed", failures)
+	# Drawn along the slope, trimmed at its end; drawn backwards on the floor.
+	var way: Vector2 = Vector2.RIGHT.rotated(deg_to_rad(30.0))
+	editor.pick_part("MudPatch")
+	_drag_1401(editor, Vector2(600, -420) - way * 100.0, Vector2(600, -420) + way * 900.0)
+	var drawn: Dictionary = _part_1401(editor, int(editor.selection()["index"]))
+	var ends: float = (_at_1401(drawn) - Vector2(600, -388)).dot(way) + _size_1401(drawn).x * 0.5
+	if absf(ends - 200.0) > 0.01 or _size_1401(drawn).x < 280.0 or _size_1401(drawn).x > 340.0:
+		failures.append("drawn off the slope's end: %s, ending %.1f along" % [drawn, ends])
+	_drag_1401(editor, Vector2(500, 180), Vector2(396, 240))
+	drawn = _part_1401(editor, int(editor.selection()["index"]))
+	if drawn["pos"] != [452.0, 183.0] or drawn["size"] != [104.0, 10.0]:
+		failures.append("drawn backwards on the floor: %s" % drawn)
+	# Wider than the platform: trimmed to it.
+	editor.pick_part("Platform")
+	_drag_1401(editor, Vector2(-700, -400), Vector2(-600, -376))
+	editor.pick_part("Conveyor")
+	_editor_click_1398(editor, Vector2(-620, -430))
+	var belt: int = int(editor.selection()["index"])
+	var ledge: Dictionary = _part_1401(editor, belt - 1)
+	if _size_1401(_part_1401(editor, belt)) != Vector2(_size_1401(ledge).x, 12) or _part_1401(editor, belt)["pos"][0] != ledge["pos"][0]:
+		failures.append("a belt on a %s ledge is %s" % [ledge["size"], _part_1401(editor, belt)])
+	# Shift places it freely, level on the grid's px, and moves it freely.
+	editor.pick_part("IcePatch")
+	editor.world_press(Vector2(-303, -301), MOUSE_BUTTON_LEFT, true)
+	editor.world_release(Vector2(-303, -301), true)
+	var free: int = int(editor.selection()["index"])
+	if _part_1401(editor, free)["pos"] != [-303.0, -301.0] or _part_1401(editor, free).has("rotation"):
+		failures.append("with Shift, placed %s" % _part_1401(editor, free))
+	editor.set_tool("select")
+	var held: Dictionary = editor.working_def()
+	var steps: int = editor.undo_depth()
+	# A click that slips a pixel selects it and moves nothing.
+	editor.world_press(Vector2(-303, -301))
+	editor.world_drag(Vector2(-302, -301))
+	editor.world_release(Vector2(-302, -301))
+	if editor.working_def() != held or editor.undo_depth() != steps:
+		failures.append("a click moved the free patch to %s" % [_part_1401(editor, free)["pos"]])
+	_drag_1401(editor, Vector2(-303, -301), Vector2(-203, -251), true)
+	if _part_1401(editor, free)["pos"] != [-203.0, -251.0]:
+		failures.append("with Shift, moved to %s" % [_part_1401(editor, free)["pos"]])
+	# Moved onto the slope and on to the floor in one drag: as laid there.
+	steps = editor.undo_depth()
+	editor.world_press(Vector2(-203, -251))
+	editor.world_drag(Vector2(600, -420))
+	if not is_equal_approx(float(_part_1401(editor, free).get("rotation", 0.0)), 30.0):
+		failures.append("dragged over the slope, it is %s" % _part_1401(editor, free))
+	editor.world_drag(Vector2(-500, 150))
+	editor.world_release(Vector2(-500, 150))
+	if _part_1401(editor, free) != {"type": "IcePatch", "pos": [-496.0, 184.0], "size": [160.0, 8.0]} or editor.undo_depth() != steps + 1:
+		failures.append("moved to the floor, it is %s in %d steps" % [_part_1401(editor, free), editor.undo_depth() - steps])
+	# The belt's settings, in the card.
+	editor.select_at(_at_1401(_part_1401(editor, belt)))
+	await process_frame
+	var speed: HSlider = editor.find_child("Param_speed", true, false) as HSlider
+	var runs: OptionButton = editor.find_child("Param_direction", true, false) as OptionButton
+	if speed == null or runs == null or runs.item_count != 2 or runs.get_item_text(1).begins_with("STAGE_"):
+		failures.append("the belt's settings are not in the card")
+	else:
+		speed.value = 200.0
+		runs.item_selected.emit(1)
+		if _part_1401(editor, belt)["params"] != {"direction": "left", "speed": 200.0}:
+			failures.append("the belt is set to %s" % _part_1401(editor, belt)["params"])
+	var seen: PackedVector2Array = editor.belt_arrows(belt)[0]
+	await _await_ticks(6)
+	var moved: float = editor.belt_arrows(belt)[0][1].x - seen[1].x
+	if absf(fposmod(moved, 40.0) - fposmod(-200.0 * 6.0 / 60.0, 40.0)) > 4.0 or seen[1].x > seen[0].x:
+		failures.append("the left belt's arrows point %s and moved %.1f px in 0.1 s" % [seen, moved])
+	_check_drawn_patches_1405(editor, "set up", failures)
+	if StagePreviews1047.draw_preview(editor.working_def()) == null:
+		failures.append("no preview")
+	var def: Dictionary = editor.working_def()
+	var saved: Dictionary = editor.save_stage()
+	if not bool(saved["ok"]):
+		failures.append("not saved: %s" % saved["reason"])
+	else:
+		editor.new_stage()
+		editor.open_key(saved["key"])
+		if editor.working_def() != def:
+			failures.append("reopened as %s, saved %s" % [editor.working_def(), def])
+	var went: Array = []
+	StageTestPlayEd1047.change_scene = func(path: String) -> void: went.append(path)
+	var problem: String = editor.test_play()
+	if problem != "" or went.is_empty():
+		failures.append("test play: '%s' %s" % [problem, went])
+	# With only a mover and no platform there is nothing to lie on: placed freely.
+	editor.restore({"def": _shape_def_1401([_mover_1404([0.0, -200.0])])})
+	var bare: Dictionary = editor.working_def()
+	(bare["parts"] as Array).remove_at(0)
+	editor._load_def(bare, "")
+	editor.pick_part("IcePatch")
+	_editor_click_1398(editor, Vector2(0, -220))
+	if _part_1401(editor, int(editor.selection()["index"]))["pos"] != [0.0, -220.0]:
+		failures.append("over a moving platform, placed %s" % _part_1401(editor, int(editor.selection()["index"])))
+	_stage_editor_reset_1047()
+	editor.queue_free()
+	CustomStages1047.dir_override = ""
+	_scenario_completed = true
+	return failures
+
+## Patches go with their platform, live and in its one undo step: moved, turned,
+## resized, given another outline; a patch lying elsewhere stays.
+func _scenario_stage_editor_patches_follow_platform_1405() -> Array[String]:
+	var failures: Array[String] = []
+	var editor: Node = await _shape_editor_1401()
+	editor.pick_part("Platform")
+	_drag_1401(editor, Vector2(-200, -304), Vector2(200, -280))
+	var slab: int = int(editor.selection()["index"])
+	editor.pick_part("IcePatch")
+	_editor_click_1398(editor, Vector2(-100, -320))
+	var ice: int = int(editor.selection()["index"])
+	editor.pick_part("Conveyor")
+	_editor_click_1398(editor, Vector2(80, -320))
+	var belt: int = int(editor.selection()["index"])
+	editor.pick_part("MudPatch") # on the floor
+	_editor_click_1398(editor, Vector2(0, 150))
+	var mud: int = int(editor.selection()["index"])
+	editor.pick_part("IcePatch") # touching the slab's side, not on it
+	editor.world_press(Vector2(280, -288), MOUSE_BUTTON_LEFT, true)
+	editor.world_release(Vector2(280, -288), true)
+	var beside: int = int(editor.selection()["index"])
+	editor.set_tool("select")
+	var start: Dictionary = editor.working_def()
+	# Where a patch is in its platform's own frame.
+	var local := func(i: int) -> Array:
+		var on: Dictionary = StageDef1049.part_geometry(_part_1401(editor, slab))
+		var it: Dictionary = StageDef1049.part_geometry(_part_1401(editor, i))
+		return [((it["pos"] as Vector2) - on["pos"]).rotated(-float(on["angle"])), it["size"], rad_to_deg(angle_difference(on["angle"], it["angle"]))]
+	var was: Array = [local.call(ice), local.call(belt)]
+	var check := func(what: String, depth: int) -> void:
+		for k in 2:
+			var now: Array = local.call([ice, belt][k])
+			if (now[0] as Vector2).distance_to(was[k][0]) > 0.02 or now[1] != was[k][1] or absf(now[2]) > 0.01:
+				failures.append("%s: patch %d is at %s on its platform, was %s" % [what, k, now, was[k]])
+		for i: int in [mud, beside]:
+			if _part_1401(editor, i) != start["parts"][i]:
+				failures.append("%s: a patch not on it moved to %s" % [what, _part_1401(editor, i)])
+		if editor.undo_depth() != depth:
+			failures.append("%s: %d undo steps" % [what, editor.undo_depth() - depth + 1])
+	# Moved: along with it while the button is down, back with it, and let go.
+	var steps: int = editor.undo_depth()
+	editor.world_press(Vector2(0, -288))
+	editor.world_drag(Vector2(-400, -488))
+	check.call("dragging", steps)
+	editor.world_drag(Vector2(0, -288))
+	if editor.working_def() != start:
+		failures.append("dragged back to where it began, the stage is not as it was")
+	editor.world_drag(Vector2(-400, -488))
+	editor.world_release(Vector2(-400, -488))
+	check.call("moved", steps + 1)
+	# Turned by the handle, the keys and the field, past upright and back.
+	editor.set_angle(37.0)
+	check.call("turned", steps + 2)
+	editor.rotate_selected(105.0)
+	check.call("turned over", steps + 3)
+	var handle: Vector2 = editor.rotate_handle_point()
+	_drag_1401(editor, handle, _at_1401(_part_1401(editor, slab)) + Vector2.UP * 60.0)
+	if _part_1401(editor, slab).has("rotation") and absf(_part_1401(editor, slab)["rotation"]) > 10.0:
+		failures.append("the handle turned it to %s" % _part_1401(editor, slab)["rotation"])
+	check.call("turned back", steps + 4)
+	for k in 4:
+		editor.undo()
+	if editor.working_def() != start:
+		failures.append("four undos did not bring it all back")
+	editor.redo()
+	check.call("redone", steps + 1)
+	editor.undo()
+	# Resized from the right: patches keep their place, trimmed to what is left.
+	editor.select_at(Vector2(0, -280))
+	_drag_1401(editor, editor.handle_point(3), Vector2(40, -288))
+	if _part_1401(editor, slab)["size"] != [240.0, 24.0]:
+		failures.append("resized to %s" % [_part_1401(editor, slab)["size"]])
+	if _part_1401(editor, ice) != start["parts"][ice]:
+		failures.append("the ice moved to %s in a resize that left room" % _part_1401(editor, ice))
+	if _part_1401(editor, belt)["size"] != [240.0, 12.0] or _part_1401(editor, belt)["pos"] != [-80.0, -310.0]:
+		failures.append("the belt is %s on a platform 240 long" % _part_1401(editor, belt))
+	editor.undo()
+	# From the top: they rise with it.
+	_drag_1401(editor, editor.handle_point(1), Vector2(0, -340))
+	if _part_1401(editor, ice)["pos"][1] != start["parts"][ice]["pos"][1] - 40.0 or _part_1401(editor, belt)["pos"][1] != start["parts"][belt]["pos"][1] - 40.0:
+		failures.append("the top raised 40: ice %s, belt %s" % [_part_1401(editor, ice)["pos"], _part_1401(editor, belt)["pos"]])
+	editor.undo()
+	if editor.working_def() != start:
+		failures.append("undoing the resizes did not bring it all back")
+	# A ramp turned round (its setting) and a polygon's corner pulled up.
+	editor.pick_part("Ramp")
+	_editor_click_1398(editor, Vector2(600, -300))
+	var ramp: int = int(editor.selection()["index"])
+	editor.pick_part("SpeedStrip")
+	_editor_click_1398(editor, Vector2(600, -320))
+	var strip: int = int(editor.selection()["index"])
+	var tilt: float = rad_to_deg(atan2(80.0, 240.0))
+	if absf(float(_part_1401(editor, strip).get("rotation", 0.0)) + tilt) > 0.01:
+		failures.append("on a ramp the strip is turned %s" % _part_1401(editor, strip).get("rotation"))
+	editor.select_at(Vector2(690, -270))
+	editor.set_param("flipped", true)
+	if int(editor.selection()["index"]) != ramp or absf(float(_part_1401(editor, strip).get("rotation", 0.0)) - tilt) > 0.01 \
+			or PatchSnap1405.resting_on(_part_1401(editor, strip), _part_1401(editor, ramp)) < 0:
+		failures.append("the ramp flipped, the strip is %s" % _part_1401(editor, strip))
+	for wound: Array in [[[-600, -600], [-200, -600], [-200, -500], [-600, -500]], [[-600, -500], [-200, -500], [-200, -600], [-600, -600]]]:
+		editor.set_tool("polygon")
+		_clicks_1401(editor, wound.map(func(p: Array) -> Vector2: return Vector2(p[0], p[1])) + [Vector2(wound[0][0], wound[0][1])])
+		var block: int = int(editor.selection()["index"])
+		editor.pick_part("MudPatch")
+		_editor_click_1398(editor, Vector2(-400, -620))
+		var on: int = int(editor.selection()["index"])
+		if _part_1401(editor, on)["pos"] != [-400.0, -605.0]:
+			failures.append("on a drawn block the mud is at %s" % [_part_1401(editor, on)["pos"]])
+		editor.set_tool("select")
+		editor.select_at(Vector2(-400, -550))
+		var corner: int = 1 if wound[0][1] == -600 else 2
+		_drag_1401(editor, Vector2(-200, -600), Vector2(-200, -704))
+		var up: float = rad_to_deg(atan2(-104.0, 400.0))
+		if editor.corner_point(corner) != Vector2(-200, -704) or absf(float(_part_1401(editor, on).get("rotation", 0.0)) - up) > 0.01 \
+				or PatchSnap1405.resting_on(_part_1401(editor, on), _part_1401(editor, block)) < 0:
+			failures.append("a corner pulled up, the mud is %s" % _part_1401(editor, on))
+		# A corner added in the middle of its edge leaves it, pulled up tips it.
+		editor.undo()
+		var mid := Vector2(-400, -600)
+		editor.world_press(mid)
+		editor.world_release(mid)
+		if _part_1401(editor, on)["pos"] != [-400.0, -605.0] or _size_1401(_part_1401(editor, on)).x != 160.0:
+			failures.append("a corner added under the mud moved it: %s" % _part_1401(editor, on))
+		_drag_1401(editor, mid, Vector2(-400, -700))
+		if PatchSnap1405.resting_on(_part_1401(editor, on), _part_1401(editor, block)) < 0 or not bool(StageDef1049.validate(editor.working_def())["ok"]):
+			failures.append("the block peaked, the mud is %s" % _part_1401(editor, on))
+		while editor.undo_depth() > 0 and editor.working_def()["parts"].size() > block:
+			editor.undo()
+	# An upside-down ramp flipped: ice on its flat side stays on it.
+	editor.set_tool("select")
+	editor.select_at(Vector2(690, -270))
+	editor.set_param("flipped", false)
+	editor.set_angle(180.0)
+	editor.pick_part("IcePatch")
+	_editor_click_1398(editor, Vector2(600, -350))
+	var flat: int = int(editor.selection()["index"])
+	var lying: Dictionary = _part_1401(editor, flat)
+	editor.set_tool("select")
+	editor.select_at(_at_1401(_part_1401(editor, ramp)) + Vector2(-60, -30))
+	if int(editor.selection()["index"]) != ramp or lying.has("rotation"):
+		failures.append("the ramp is not upside down with ice on it: %s" % lying)
+	editor.set_param("flipped", true)
+	if _part_1401(editor, flat) != lying:
+		failures.append("an upside-down ramp flipped, the ice went from %s to %s" % [lying, _part_1401(editor, flat)])
+	# Pushed into each corner of the stage, it stays a stage that saves, with the
+	# patches still on it, there and when it comes back.
+	editor._load_def(start, "")
+	editor.set_tool("select")
+	editor.select_at(Vector2(0, -280))
+	editor.set_angle(50.0)
+	for corner: Vector2 in [Vector2(-9000, -9000), Vector2(9000, -9000), Vector2(9000, 9000), Vector2(-9000, 9000)]:
+		_drag_1401(editor, _at_1401(_part_1401(editor, slab)), corner)
+		if not bool(StageDef1049.validate(editor.working_def())["ok"]):
+			failures.append("pushed towards %s: %s" % [corner, StageDef1049.validate(editor.working_def())["reason"]])
+		check.call("pushed towards %s" % corner, editor.undo_depth())
+		var there: Dictionary = editor.working_def()
+		var depth: int = editor.undo_depth()
+		_drag_1401(editor, _at_1401(_part_1401(editor, slab)), corner)
+		if editor.working_def() != there or editor.undo_depth() != depth:
+			failures.append("pushed on towards %s, it changed" % corner)
+	_drag_1401(editor, _at_1401(_part_1401(editor, slab)), Vector2.ZERO)
+	check.call("back from the edge", editor.undo_depth())
+	# Drawn along a slope longer than any part may be, a patch stops at the limit.
+	editor._load_def(_shape_def_1401([{"type": "Ramp", "pos": [0.0, -1000.0], "size": [2000.0, 1000.0]}]), "")
+	editor.pick_part("IcePatch")
+	_drag_1401(editor, Vector2(-990, -510), Vector2(990, -1510))
+	var long: Dictionary = _part_1401(editor, int(editor.selection()["index"]))
+	if long["type"] != "IcePatch" or long["size"][0] != StageDef1049.MAX_PART_WIDTH or not bool(StageDef1049.validate(editor.working_def())["ok"]):
+		failures.append("along a slope of 2236 the ice is %s" % long)
+	_stage_editor_reset_1047()
+	editor.queue_free()
+	_scenario_completed = true
+	return failures
+
+## A joiner builds the host's patches from its definition, keeps the belt's
+## arrows in step, refuses a hostile one, and an older joiner is turned away.
+func _scenario_surface_patches_online_1405() -> Array[String]:
+	var failures: Array[String] = []
+	var rig: Dictionary = {"nodes": [], "relay": null}
+	var custom_id: int = RemoteClientScript241.stage_paths().size()
+	var patches: Array = [_patch_1405("IcePatch", [-400.0, 184.0]), _patch_1405("MudPatch", [-200.0, 100.0], {}, [160.0, 10.0]),
+		_patch_1405("SpeedStrip", [300.0, -300.0]), _patch_1405("Conveyor", [200.0, 100.0], {"direction": "left", "speed": 220.0}, [240.0, 12.0])]
+	for i in 4:
+		patches[i]["rotation"] = [12.0, 35.0, -20.0, -30.0][i]
+	var def: Dictionary = _shape_def_1401(patches, "Online patches")
+	var client: Node = await _rc_client_241(rig, "ws://127.0.0.1:1")
+	client._on_host_text(JSON.stringify({"t": "stage_def", "id": custom_id, "def": def}))
+	_pf_feed_976(client, _rc_world_241(custom_id, 1))
+	await process_frame
+	var holder := SubViewport.new()
+	holder.world_2d = World2D.new()
+	get_root().add_child(holder)
+	var host_stage: Node2D = StageBuilder1049.build(def)["stage"]
+	host_stage.set("stage_index", custom_id)
+	holder.add_child(host_stage)
+	await physics_frame
+	var belt: Node2D = host_stage.get_node("Part4")
+	var pairs: Array = []
+	for i in range(1, 5):
+		var node: Node2D = host_stage.get_node("Part%d" % i)
+		var copy: Node2D = client.part_node(NetSyncScript976.part_id(host_stage, node)) as Node2D
+		if copy == null:
+			copy = client.find_child("Part%d" % i, true, false) as Node2D
+		if copy == null:
+			failures.append("the client has no Part%d" % i)
+			continue
+		pairs.append([node, copy])
+	if pairs.size() == 4: # half a chevron out of step, as far as it goes
+		belt.set("_scroll", fposmod(float(pairs[3][1].get("_scroll")) + 20.0, 40.0))
+	var world: Dictionary = _rc_world_241(custom_id, 1)
+	world["parts"] = [{"part_id": NetSyncScript976.part_id(host_stage, belt), "state": NetSyncScript976.part_state(belt)}]
+	_pf_feed_976(client, world)
+	await _await_ticks(2)
+	for pair: Array in pairs:
+		var node: Node2D = pair[0]
+		var copy: Node2D = pair[1]
+		if copy.position.distance_to(node.position) > 0.01 or absf(angle_difference(copy.rotation, node.rotation)) > 0.001 \
+				or copy.get("size") != node.get("size") or copy.get_script() != node.get_script():
+			failures.append("%s: the client's at %s turned %s, host %s %s" % [node.name, copy.position, copy.rotation, node.position, node.rotation])
+	if pairs.size() == 4:
+		var copy: Node2D = pairs[3][1]
+		var apart: float = absf(wrapf(float(copy.get("_scroll")) - float(belt.get("_scroll")), -20.0, 20.0))
+		if copy.get("belt_speed") != -220.0 or belt.get("belt_speed") != -220.0 or apart > 8.0: # the clock's tolerance, and a tick
+			failures.append("belts run %s and %s, %.1f px apart" % [belt.get("belt_speed"), copy.get("belt_speed"), apart])
+	var bad: Array = [_patch_1405("Conveyor", [0.0, 0.0], {"speed": 9000.0}), _patch_1405("IcePatch", [0.0, 0.0], {}, [8.0, 8.0])]
+	for i in bad.size():
+		client._on_host_text(JSON.stringify({"t": "stage_def", "id": custom_id + 1 + i, "def": _shape_def_1401([bad[i]], "Bad")}))
+		if client._custom_stages.has(custom_id + 1 + i):
+			failures.append("the client kept hostile definition %d" % i)
+	if ControllerServerScript.PROTOCOL_VERSION < 10:
+		failures.append("protocol %d: a joiner from before patches would be let in" % ControllerServerScript.PROTOCOL_VERSION)
+	holder.queue_free()
+	await _rc_close_241(rig)
+	_scenario_completed = true
+	return failures
+
+## How far right a fighter swinging blindly gets in 4 s against a level belt at
+## `speed`, one swing every `beat` ticks.
+func _belt_walk_1405(speed: float, beat: int) -> float:
+	var built: Dictionary = StageBuilder1049.build(_shape_def_1401([
+		{"type": "Platform", "pos": [0.0, -300.0], "size": [2000.0, 24.0]},
+		_patch_1405("Conveyor", [0.0, -318.0], {"direction": "left"}, [2000.0, 12.0])]))
+	var stage: Node2D = built["stage"]
+	stage.get_node("Part2").set("belt_speed", speed) # past the limit too
+	get_root().add_child(stage)
+	var player: RigidBody2D = _spawn_player(stage, Vector2(-300, -560))
+	player.set_input_vector(Vector2.UP)
+	await _await_ticks(75)
+	var from: float = player.global_position.x
+	for tick in 240:
+		var part: float = float(tick % beat) / beat
+		player.set_input_vector(Vector2.from_angle(lerpf(-0.6, PI * 0.85, part / 0.6) if part < 0.6 \
+				else lerpf(-PI * 1.15, -0.6, (part - 0.6) / 0.4)))
+		await physics_frame
+	var went: float = player.global_position.x - from
+	await _teardown(stage, false)
+	return went
+
+## The fastest belt the format takes is one a fighter can still walk against.
+func _scenario_conveyor_walk_limit_1405() -> Array[String]:
+	var failures: Array[String] = []
+	var fastest: float = StageDef1049.CATALOGUE["Conveyor"]["params"]["speed"]["max"]
+	for speed: float in [fastest, 300.0]:
+		var went: Array[float] = []
+		for beat: int in [34, 40, 46]:
+			went.append(await _belt_walk_1405(speed, beat))
+		print("      against %.0f, swinging every 34, 40 and 46 ticks: %.0f, %.0f, %.0f px" % [speed, went[0], went[1], went[2]])
+		if speed == fastest and went.max() < 100.0:
+			failures.append("no rhythm gained ground against the fastest belt (%.0f): %s" % [speed, went])
 	_scenario_completed = true
 	return failures
