@@ -4340,8 +4340,6 @@ func _build_toolbar() -> void:
 	second.add_theme_constant_override("separation", 6)
 	under.add_child(second)
 	for action: Array in [["BringFront", "STAGE_EDITOR_FRONT", bring_to_front], ["SendBack", "STAGE_EDITOR_TO_BACK", send_to_back],
-			["Mirror", "STAGE_EDITOR_MIRROR", func() -> void: set_mirror(not _mirroring)],
-			["FlipSelection", "STAGE_EDITOR_FLIP", flip_selection], ["CopyLeft", "STAGE_EDITOR_COPY_LEFT", copy_left_to_right],
 			["Keys", "STAGE_EDITOR_KEYS", show_keys]]:
 		var button: Button = ScreenKitScript.themed_button(tr(action[1]), UiThemeScript.SEG_BUTTON, action[0])
 		button.add_theme_font_size_override("font_size", 20)
@@ -4350,6 +4348,35 @@ func _build_toolbar() -> void:
 			get_viewport().gui_release_focus()
 			call.call())
 		second.add_child(button)
+	_build_mirror_bar()
+
+## The mirroring buttons (#1408), top right of the canvas: a longer row on the
+## left would cover its middle.
+func _build_mirror_bar() -> void:
+	var bar := PanelContainer.new()
+	bar.name = "ToolbarMirror"
+	bar.theme_type_variation = UiThemeScript.CREAM_PANEL
+	bar.mouse_filter = Control.MOUSE_FILTER_STOP
+	bar.mouse_force_pass_scroll_events = false
+	bar.anchor_left = 1.0
+	bar.anchor_right = 1.0
+	bar.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	bar.offset_left = -PANEL_WIDTH_PX - 8.0
+	bar.offset_right = -PANEL_WIDTH_PX - 8.0
+	bar.offset_top = 16.0
+	_ui_root.add_child(bar)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 6)
+	bar.add_child(row)
+	for action: Array in [["Mirror", "STAGE_EDITOR_MIRROR", func() -> void: set_mirror(not _mirroring)],
+			["FlipSelection", "STAGE_EDITOR_FLIP", flip_selection], ["CopyLeft", "STAGE_EDITOR_COPY_LEFT", copy_left_to_right]]:
+		var button: Button = ScreenKitScript.themed_button(tr(action[1]), UiThemeScript.SEG_BUTTON, action[0])
+		button.add_theme_font_size_override("font_size", 20)
+		var call: Callable = action[2]
+		button.pressed.connect(func() -> void:
+			get_viewport().gui_release_focus()
+			call.call())
+		row.add_child(button)
 		if action[0] == "Mirror":
 			_mirror_button = button
 
