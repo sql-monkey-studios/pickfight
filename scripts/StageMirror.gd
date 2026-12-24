@@ -13,6 +13,9 @@ const SLACK: float = 0.05
 const HALF_TURN: Array[String] = ["Platform", "RoundedSlab", "Circle", "RotatingPlatform"]
 ## Choice settings with a handedness: mirrored, each takes its other option.
 const HANDED: Array[String] = ["direction", "turn"]
+## Settings that say where a part travels: part of the room it takes. (A
+## teleporter's "exit" is compared by its ends.)
+const REACHES: Array[String] = ["travel", "points"]
 
 ## `item` as it looks on the other side of the line x = `axis`.
 static func item(what: Variant, axis: float = 0.0) -> Variant:
@@ -59,13 +62,18 @@ static func part(of: Dictionary, axis: float = 0.0) -> Dictionary:
 	out["params"] = params
 	return out
 
-## Whether two items take the same room, whatever their settings: type, place,
-## size and outline. Mirror mode makes no copy that would sit so on its source.
+## Whether two items take the same room, whatever their other settings: type,
+## place, size, outline and where it travels. Mirror mode makes no copy that
+## would sit so on its source.
 static func same_footprint(a: Variant, b: Variant) -> bool:
 	if a is Array:
 		return _close(a, b)
 	if a["type"] != b["type"]:
 		return false
+	for key: String in REACHES:
+		if StageDefScript.CATALOGUE[a["type"]]["params"].has(key) \
+				and not _close(StageDefScript.setting(a, key), StageDefScript.setting(b, key)):
+			return false
 	if StageDefScript.is_pair(a["type"]): # either end may be the first
 		return _same_points(StageDefScript.pair_ends(a), StageDefScript.pair_ends(b))
 	if StageDefScript.is_shape(a["type"]) and not HALF_TURN.has(a["type"]):

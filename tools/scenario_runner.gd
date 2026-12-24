@@ -77751,6 +77751,19 @@ func _scenario_stage_editor_mirror_edges_1408() -> Array[String]:
 		return true, func(_was: Dictionary, now: Dictionary) -> bool:
 			return _lopsided_1408(now) == "" and _at_1401(now["parts"][3]) == Vector2(368, -508))
 
+	# On the line but travelling to one side, a mover still has another side.
+	_mirrored_1408(editor)
+	_step_1408(editor, failures, "a moving platform placed on the line", func() -> bool:
+		_place_1408(editor, "MovingPlatform", Vector2(0, -304))
+		return true, func(was: Dictionary, now: Dictionary) -> bool:
+			return _counts_1408(now)[0] == _counts_1408(was)[0] + 2 and _lopsided_1408(now) == "")
+	_mirrored_1408(editor)
+	_place_1408(editor, "Saw", Vector2(0, -304))
+	_pick_1408(editor, "Saw", Vector2(0, -304))
+	_step_1408(editor, failures, "a centred saw given a travel", editor.set_param.bind("travel", [96.0, 0.0]),
+		func(was: Dictionary, now: Dictionary) -> bool:
+			return _counts_1408(now)[0] == _counts_1408(was)[0] + 1 and _lopsided_1408(now) == "")
+
 	# Off the line, or edited without a twin, a part gets its other side.
 	_mirrored_1408(editor)
 	_place_1408(editor, "Platform", Vector2(0, -304))
