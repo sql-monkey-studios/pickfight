@@ -412,3 +412,12 @@ loads).
   straight on; no end where a fighter (24 px round) would overlap solid ground as
   the round starts; every ring inside the stage bounds.
 - **Online protocol 12.** A protocol 11 joiner refuses the new type.
+
+## Amendment: fan sweep direction (#1408)
+
+- **Format.** `Fan` gains the bool `sweep_reverse` (default false): a sweeping fan
+  swings the other way, which mirroring needs. The schema stays 2.
+- **Written only when true.** `to_json_data()` leaves the key out when it is
+  false, so a fan stage that was not mirrored stays readable by older builds.
+- **Online protocol 13.** A protocol 12 joiner refuses a definition with a
+  setting it does not know, so the host refuses it when it joins.

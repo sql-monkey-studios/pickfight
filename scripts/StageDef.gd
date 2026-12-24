@@ -235,6 +235,7 @@ const CATALOGUE: Dictionary = {
 			"column_width": {"type": "number", "min": 40.0, "max": 400.0, "step": 10.0, "default": 120.0, "label": "STAGE_PARAM_COLUMN_WIDTH"},
 			"sweep_deg": {"type": "number", "min": 0.0, "max": 90.0, "step": 5.0, "default": 0.0, "label": "STAGE_PARAM_SWEEP"},
 			"sweep_sec": {"type": "number", "min": 2.0, "max": 12.0, "step": 0.5, "default": 4.0, "label": "STAGE_PARAM_SWEEP_SEC"},
+			"sweep_reverse": {"type": "bool", "default": false, "omit_default": true, "label": "STAGE_PARAM_SWEEP_REVERSE"},
 			"travel": {"type": "point", "min": Vector2(-800, -600), "max": Vector2(800, 600), "step": 8.0, "default": Vector2.ZERO,
 				"label": "STAGE_PARAM_TRAVEL_X", "label_y": "STAGE_PARAM_TRAVEL_Y"},
 			"travel_sec": {"type": "number", "min": 3.0, "max": 20.0, "step": 0.5, "default": 6.0, "label": "STAGE_PARAM_TRAVEL_SEC"}}},
@@ -1216,8 +1217,16 @@ static func to_json_data(def: Dictionary) -> Dictionary:
 			out["size"] = _arr(part["size"])
 		if part.has("rotation"):
 			out["rotation"] = float(part["rotation"])
-		if not (part.get("params", {}) as Dictionary).is_empty():
-			out["params"] = _json_params(part["params"])
+		var params: Dictionary = _json_params(part.get("params", {}))
+		# A setting newer than the stages already out there ("omit_default") is
+		# written only when used, so an older build still reads the rest.
+		var specs: Dictionary = (CATALOGUE.get(part["type"], {}) as Dictionary).get("params", {})
+		for key: String in specs:
+			var spec: Dictionary = specs[key]
+			if bool(spec.get("omit_default", false)) and params.has(key) and params[key] == spec["default"]:
+				params.erase(key)
+		if not params.is_empty():
+			out["params"] = params
 		parts.append(out)
 	var spawns: Array = []
 	for p: Vector2 in def.get("spawns", []):
@@ -1307,6 +1316,11 @@ static func _json_params(params: Dictionary) -> Dictionary:
 
 static func _arr(v: Vector2) -> Array:
 	return [v.x, v.y]
+
+## Why `validate()` would refuse this JSON-shaped part by itself, or "" (#1408:
+## the editor checks the parts of a group before it takes them).
+static func part_problem(part: Dictionary) -> String:
+	return String(_check_part(part, 0).get("reason", ""))
 
 static func _check_part(raw: Variant, i: int, schema: int = SCHEMA_VERSION) -> Dictionary:
 	if typeof(raw) != TYPE_DICTIONARY:
