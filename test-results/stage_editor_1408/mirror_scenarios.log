@@ -1,70 +1,168 @@
 Godot Engine v4.6.2.stable.official.71f334935 - https://godotengine.org
 
 SteamPlatform: GodotSteam not present, Steam off
-WARNING: Exponent too high
-     at: built_in_strtod (core/string/ustring.cpp:2556)
-     GDScript backtrace (most recent call first):
-         [0] _commit_angle (res://scripts/StageEditor.gd:4841)
-         [1] <anonymous lambda> (res://scripts/StageEditor.gd:4813)
-         [2] <anonymous lambda> (res://scripts/StageEditor.gd:4812)
-         [3] _key_event (res://tools/scenario_runner.gd:5566)
-         [4] _tap_key (res://tools/scenario_runner.gd:5570)
-         [5] _scenario_stage_editor_angle_field_1400 (res://tools/scenario_runner.gd:70156)
-         [6] _type_1400 (res://tools/scenario_runner.gd:70071)
-WARNING: Exponent too high
-     at: built_in_strtod (core/string/ustring.cpp:2556)
-     GDScript backtrace (most recent call first):
-         [0] _commit_angle (res://scripts/StageEditor.gd:4841)
-         [1] <anonymous lambda> (res://scripts/StageEditor.gd:4813)
-         [2] <anonymous lambda> (res://scripts/StageEditor.gd:4812)
-         [3] _key_event (res://tools/scenario_runner.gd:5566)
-         [4] _tap_key (res://tools/scenario_runner.gd:5570)
-         [5] _scenario_stage_editor_angle_field_1400 (res://tools/scenario_runner.gd:70156)
-         [6] _type_1400 (res://tools/scenario_runner.gd:70071)
-WARNING: Exponent too high
-     at: built_in_strtod (core/string/ustring.cpp:2556)
-     GDScript backtrace (most recent call first):
-         [0] _commit_angle (res://scripts/StageEditor.gd:4841)
-         [1] <anonymous lambda> (res://scripts/StageEditor.gd:4813)
-         [2] <anonymous lambda> (res://scripts/StageEditor.gd:4812)
-         [3] _key_event (res://tools/scenario_runner.gd:5566)
-         [4] _tap_key (res://tools/scenario_runner.gd:5570)
-         [5] _scenario_stage_editor_angle_field_1400 (res://tools/scenario_runner.gd:70156)
-         [6] _type_1400 (res://tools/scenario_runner.gd:70071)
-PASS  stage_editor_angle_field_1400
-PASS  stage_editor_asks_before_replacing_1047
-PASS  stage_editor_card_takes_no_keys_or_wheel_1398
-PASS  stage_editor_clipboard_1408
-PASS  stage_editor_corner_edit_1401
-      33 see-saws, 30 platforms: opened in 24 ms, a drag and its release 24 ms
-PASS  stage_editor_crush_warnings_1404
-PASS  stage_editor_delete_or_tool_ends_drag_1398
-PASS  stage_editor_draft_is_not_lost_1401
-PASS  stage_editor_draw_move_resize_delete_1047
-PASS  stage_editor_draws_what_the_round_builds_1398
+      phases: CALM > TELL > GUST > CALM; gust gained 491.0 px/s; worst calm/tell gain 0.000 px/s
+      tint alpha calm 0.08, tell 0.12 > 0.32; streaks calm 40, end of tell 871 px/s
+PASS  wind_gust_tell_then_push
+      after 1 s of steady wind: vx -699.0 px/s, tint alpha 0.32
+PASS  wind_steady_pushes_constantly
+      head in the gust 60/60 ticks; worst aim error 0.0000 rad; body drifted 0.00 px
+PASS  wind_does_not_push_heads
+      1 s of steady wind carried: umbrella 1772 px, pickaxe 480 px
+PASS  umbrella_catches_more_wind_than_pickaxe
+      fan facing left: vx gained -351.2 px/s, push direction (-1.0, 0.0)
+PASS  fan_pushes_body_along_its_facing
+      spinning fan turned 30.0 degrees in a quarter second (expected about 30)
+PASS  rotating_fan_push_direction_changes
+PASS  online_part_fan_976
+PASS  online_part_wind_zone_976
+PASS  windy_stage_favours_umbrella_pickups
+PASS  cjk_subsets_cover_every_translated_character_849
+PASS  stage_def_good_and_hostile_1045
+PASS  stage_def_schema_2_catalogue_and_capacity_1398
+PASS  stage_editor_palette_place_tune_undo_1398
 PASS  stage_editor_every_placeable_part_1398
-      1023 points to 2 corners in 416 ms
-      2047 points to 2 corners in 9 ms
-PASS  stage_editor_freehand_cost_1401
-PASS  stage_editor_freehand_tool_1401
-PASS  stage_editor_hazard_warnings_1406
-PASS  stage_editor_hazards_1406
-PASS  stage_editor_mirror_half_stage_1408
-PASS  stage_editor_mirror_once_1408
-PASS  stage_editor_mover_preview_1404
-PASS  stage_editor_movers_1404
-PASS  stage_editor_multiselect_1408
-PASS  stage_editor_new_stage_is_valid_1047
+PASS  stage_editor_draws_what_the_round_builds_1398
       rise above the pad: 188 px at 1000, 759 px at 2500
 PASS  stage_editor_pad_launches_in_test_play_1398
 PASS  stage_editor_pad_reopens_and_off_step_value_kept_1398
+PASS  stage_editor_thin_pad_drags_by_its_middle_1398
+PASS  stage_editor_card_takes_no_keys_or_wheel_1398
+PASS  stage_def_rotated_bounds_1398
 PASS  stage_editor_pad_shows_direction_1398
-PASS  stage_editor_palette_place_tune_undo_1398
-PASS  stage_editor_patches_follow_platform_1405
-PASS  stage_editor_path_draw_edit_1404
-PASS  stage_editor_polygon_tool_1401
-PASS  stage_editor_presets_place_edit_1401
+PASS  stage_editor_delete_or_tool_ends_drag_1398
+WARNING: Exponent too high
+     at: built_in_strtod (core/string/ustring.cpp:2556)
+     GDScript backtrace (most recent call first):
+         [0] validate_text (res://scripts/StageDef.gd:1120)
+         [1] _scenario_stage_def_turned_platform_and_one_way_limit_1400 (res://tools/scenario_runner.gd:69926)
+         [2] _run_scenario (res://tools/scenario_runner.gd:4541)
+         [3] _run_one (res://tools/scenario_runner.gd:1984)
+         [4] _run_all (res://tools/scenario_runner.gd:1943)
+         [5] _run_one (res://tools/scenario_runner.gd:1994)
+         [6] _run_scenario (res://tools/scenario_runner.gd:4539)
+         [7] _scenario_stage_editor_delete_or_tool_ends_drag_1398 (res://tools/scenario_runner.gd:64811)
+WARNING: Exponent too high
+     at: built_in_strtod (core/string/ustring.cpp:2556)
+     GDScript backtrace (most recent call first):
+         [0] validate_text (res://scripts/StageDef.gd:1120)
+         [1] _scenario_stage_def_turned_platform_and_one_way_limit_1400 (res://tools/scenario_runner.gd:69926)
+         [2] _run_scenario (res://tools/scenario_runner.gd:4541)
+         [3] _run_one (res://tools/scenario_runner.gd:1984)
+         [4] _run_all (res://tools/scenario_runner.gd:1943)
+         [5] _run_one (res://tools/scenario_runner.gd:1994)
+         [6] _run_scenario (res://tools/scenario_runner.gd:4539)
+         [7] _scenario_stage_editor_delete_or_tool_ends_drag_1398 (res://tools/scenario_runner.gd:64811)
+WARNING: Exponent too high
+     at: built_in_strtod (core/string/ustring.cpp:2556)
+     GDScript backtrace (most recent call first):
+         [0] validate_text (res://scripts/StageDef.gd:1120)
+         [1] _scenario_stage_def_turned_platform_and_one_way_limit_1400 (res://tools/scenario_runner.gd:69926)
+         [2] _run_scenario (res://tools/scenario_runner.gd:4541)
+         [3] _run_one (res://tools/scenario_runner.gd:1984)
+         [4] _run_all (res://tools/scenario_runner.gd:1943)
+         [5] _run_one (res://tools/scenario_runner.gd:1994)
+         [6] _run_scenario (res://tools/scenario_runner.gd:4539)
+         [7] _scenario_stage_editor_delete_or_tool_ends_drag_1398 (res://tools/scenario_runner.gd:64811)
+WARNING: Exponent too high
+     at: built_in_strtod (core/string/ustring.cpp:2556)
+     GDScript backtrace (most recent call first):
+         [0] validate_text (res://scripts/StageDef.gd:1120)
+         [1] _scenario_stage_def_turned_platform_and_one_way_limit_1400 (res://tools/scenario_runner.gd:69926)
+         [2] _run_scenario (res://tools/scenario_runner.gd:4541)
+         [3] _run_one (res://tools/scenario_runner.gd:1984)
+         [4] _run_all (res://tools/scenario_runner.gd:1943)
+         [5] _run_one (res://tools/scenario_runner.gd:1994)
+         [6] _run_scenario (res://tools/scenario_runner.gd:4539)
+         [7] _scenario_stage_editor_delete_or_tool_ends_drag_1398 (res://tools/scenario_runner.gd:64811)
+WARNING: Exponent too high
+     at: built_in_strtod (core/string/ustring.cpp:2556)
+     GDScript backtrace (most recent call first):
+         [0] validate_text (res://scripts/StageDef.gd:1120)
+         [1] _scenario_stage_def_turned_platform_and_one_way_limit_1400 (res://tools/scenario_runner.gd:69926)
+         [2] _run_scenario (res://tools/scenario_runner.gd:4541)
+         [3] _run_one (res://tools/scenario_runner.gd:1984)
+         [4] _run_all (res://tools/scenario_runner.gd:1943)
+         [5] _run_one (res://tools/scenario_runner.gd:1994)
+         [6] _run_scenario (res://tools/scenario_runner.gd:4539)
+         [7] _scenario_stage_editor_delete_or_tool_ends_drag_1398 (res://tools/scenario_runner.gd:64811)
+WARNING: Exponent too high
+     at: built_in_strtod (core/string/ustring.cpp:2556)
+     GDScript backtrace (most recent call first):
+         [0] validate_text (res://scripts/StageDef.gd:1120)
+         [1] _scenario_stage_def_turned_platform_and_one_way_limit_1400 (res://tools/scenario_runner.gd:69926)
+         [2] _run_scenario (res://tools/scenario_runner.gd:4541)
+         [3] _run_one (res://tools/scenario_runner.gd:1984)
+         [4] _run_all (res://tools/scenario_runner.gd:1943)
+         [5] _run_one (res://tools/scenario_runner.gd:1994)
+         [6] _run_scenario (res://tools/scenario_runner.gd:4539)
+         [7] _scenario_stage_editor_delete_or_tool_ends_drag_1398 (res://tools/scenario_runner.gd:64811)
+PASS  stage_def_turned_platform_and_one_way_limit_1400
+PASS  stage_editor_turns_by_handle_and_keys_1400
+PASS  stage_editor_turn_keys_go_by_place_1400
+WARNING: Exponent too high
+     at: built_in_strtod (core/string/ustring.cpp:2556)
+     GDScript backtrace (most recent call first):
+         [0] _commit_angle (res://scripts/StageEditor.gd:4924)
+         [1] <anonymous lambda> (res://scripts/StageEditor.gd:4896)
+         [2] <anonymous lambda> (res://scripts/StageEditor.gd:4895)
+         [3] _key_event (res://tools/scenario_runner.gd:5569)
+         [4] _tap_key (res://tools/scenario_runner.gd:5573)
+         [5] _scenario_stage_editor_angle_field_1400 (res://tools/scenario_runner.gd:70159)
+         [6] _type_1400 (res://tools/scenario_runner.gd:70074)
+WARNING: Exponent too high
+     at: built_in_strtod (core/string/ustring.cpp:2556)
+     GDScript backtrace (most recent call first):
+         [0] _commit_angle (res://scripts/StageEditor.gd:4924)
+         [1] <anonymous lambda> (res://scripts/StageEditor.gd:4896)
+         [2] <anonymous lambda> (res://scripts/StageEditor.gd:4895)
+         [3] _key_event (res://tools/scenario_runner.gd:5569)
+         [4] _tap_key (res://tools/scenario_runner.gd:5573)
+         [5] _scenario_stage_editor_angle_field_1400 (res://tools/scenario_runner.gd:70159)
+         [6] _type_1400 (res://tools/scenario_runner.gd:70074)
+WARNING: Exponent too high
+     at: built_in_strtod (core/string/ustring.cpp:2556)
+     GDScript backtrace (most recent call first):
+         [0] _commit_angle (res://scripts/StageEditor.gd:4924)
+         [1] <anonymous lambda> (res://scripts/StageEditor.gd:4896)
+         [2] <anonymous lambda> (res://scripts/StageEditor.gd:4895)
+         [3] _key_event (res://tools/scenario_runner.gd:5569)
+         [4] _tap_key (res://tools/scenario_runner.gd:5573)
+         [5] _scenario_stage_editor_angle_field_1400 (res://tools/scenario_runner.gd:70159)
+         [6] _type_1400 (res://tools/scenario_runner.gd:70074)
+PASS  stage_editor_angle_field_1400
+PASS  stage_editor_resizes_a_turned_part_1400
+PASS  stage_editor_turn_stays_in_bounds_and_picks_turned_1400
 PASS  stage_editor_refuses_a_steep_one_way_1400
+PASS  stage_editor_typed_angle_applies_before_buttons_1400
+PASS  stage_editor_presets_place_edit_1401
+PASS  stage_editor_polygon_tool_1401
+PASS  stage_editor_freehand_tool_1401
+PASS  stage_editor_corner_edit_1401
+PASS  stage_editor_shape_refusals_1401
+RoundManager: match seed 7 (replay with -- --seed=7)
+PASS  stage_editor_shapes_save_test_play_1401
+PASS  stage_editor_draft_is_not_lost_1401
+      1023 points to 2 corners in 417 ms
+      2047 points to 2 corners in 9 ms
+PASS  stage_editor_freehand_cost_1401
+      whooshes: entry 1, staying 0, quick re-entry 0, later re-entry 1, protected 0, dead 0
+PASS  fan_plays_whoosh_on_entry_once_per_second_1084
+PASS  custom_stage_def_round_trips_and_packs_1049
+Controller page: http://10.0.0.137:65130/
+Controller page: http://10.0.0.90:65130/
+    stage_def frame: fixture 396 bytes, biggest 7445 bytes
+PASS  custom_stage_def_sent_to_pc_joiners_1049
+Controller page: http://10.0.0.137:65132/
+Controller page: http://10.0.0.90:65132/
+Controller page: http://10.0.0.137:65134/
+Controller page: http://10.0.0.90:65134/
+PASS  title_stage_editor_card_1047
+PASS  stage_editor_new_stage_is_valid_1047
+PASS  stage_editor_draw_move_resize_delete_1047
+PASS  stage_editor_save_open_import_export_1047
+PASS  stage_editor_test_play_round_trip_1047
+PASS  stage_editor_asks_before_replacing_1047
 WARNING: CustomStages: could not recover Kept.json.bak: Can't create; it is kept
      at: push_warning (core/variant/variant_utility.cpp:1034)
      GDScript backtrace (most recent call first):
@@ -72,37 +170,138 @@ WARNING: CustomStages: could not recover Kept.json.bak: Can't create; it is kept
          [1] _recover_group (res://scripts/CustomStages.gd:233)
          [2] _recover_stranded (res://scripts/CustomStages.gd:192)
          [3] list (res://scripts/CustomStages.gd:122)
-         [4] show_open_list (res://scripts/StageEditor.gd:4950)
-         [5] _scenario_stage_editor_reports_failed_recovery_1253 (res://tools/scenario_runner.gd:65137)
+         [4] show_open_list (res://scripts/StageEditor.gd:5033)
+         [5] _scenario_stage_editor_reports_failed_recovery_1253 (res://tools/scenario_runner.gd:65140)
 PASS  stage_editor_reports_failed_recovery_1253
-PASS  stage_editor_resizes_a_turned_part_1400
-PASS  stage_editor_rock_landings_1406
-PASS  stage_editor_save_open_import_export_1047
-PASS  stage_editor_shape_refusals_1401
-RoundManager: match seed 7 (replay with -- --seed=7)
-PASS  stage_editor_shapes_save_test_play_1401
-PASS  stage_editor_surface_patches_1405
-PASS  stage_editor_teleporter_pairs_1407
-PASS  stage_editor_test_play_round_trip_1047
-PASS  stage_editor_thin_pad_drags_by_its_middle_1398
-PASS  stage_editor_turn_keys_go_by_place_1400
-PASS  stage_editor_turn_stays_in_bounds_and_picks_turned_1400
-PASS  stage_editor_turns_by_handle_and_keys_1400
-PASS  stage_editor_typed_angle_applies_before_buttons_1400
+WARNING: Exponent too high
+     at: built_in_strtod (core/string/ustring.cpp:2556)
+     GDScript backtrace (most recent call first):
+         [0] validate_text (res://scripts/StageDef.gd:1120)
+         [1] _scenario_stage_def_weapon_spawns_1402 (res://tools/scenario_runner.gd:72722)
+         [2] _run_scenario (res://tools/scenario_runner.gd:4940)
+         [3] _run_one (res://tools/scenario_runner.gd:1984)
+         [4] _run_all (res://tools/scenario_runner.gd:1943)
+         [5] _run_one (res://tools/scenario_runner.gd:1994)
+         [6] _run_scenario (res://tools/scenario_runner.gd:4763)
+         [7] _scenario_stage_editor_reports_failed_recovery_1253 (res://tools/scenario_runner.gd:65153)
+WARNING: Exponent too high
+     at: built_in_strtod (core/string/ustring.cpp:2556)
+     GDScript backtrace (most recent call first):
+         [0] validate_text (res://scripts/StageDef.gd:1120)
+         [1] _scenario_stage_def_weapon_spawns_1402 (res://tools/scenario_runner.gd:72722)
+         [2] _run_scenario (res://tools/scenario_runner.gd:4940)
+         [3] _run_one (res://tools/scenario_runner.gd:1984)
+         [4] _run_all (res://tools/scenario_runner.gd:1943)
+         [5] _run_one (res://tools/scenario_runner.gd:1994)
+         [6] _run_scenario (res://tools/scenario_runner.gd:4763)
+         [7] _scenario_stage_editor_reports_failed_recovery_1253 (res://tools/scenario_runner.gd:65153)
+PASS  stage_def_weapon_spawns_1402
 RoundManager: match seed 7 (replay with -- --seed=7)
       side panel min height, warned/not: en 653/777, de 653/829, fr 682/858, es 653/803, pt_BR 653/803, zh_CN 654/726, ja 654/752, ko 662/760, ru 682/832
 PASS  stage_editor_weapon_spawns_1402
+      side probe at 700: 477.86
+      side probe at 800: 45.68
+      gust probe at 1800: 366.71
+      up probe at 3000: 2.28
+      one held tunnel, its direction kept: (79.61365, -46.01732), wanted (79.48794, -45.89238)
+      a held downward tunnel: (-0.000012, 79.7041), wanted (0.0, 79.48794)
+      an updraft, not held: (-0.000049, -341.5895), wanted (0.0, -340.6626)
+      a held gusting tunnel, its direction kept: (204.7211, -118.3305), wanted (204.3976, -118.009)
+      three steady: (79.48794, 0.0), wanted (79.48794, 0.0)
+      a tunnel and a fan: (79.48794, 0.0), wanted (79.48794, 0.0)
+      two down: (0.000006, 79.7041), wanted (0.0, 79.48794)
+      two updrafts: (-0.000086, -341.5895), wanted (0.0, -340.6626)
+      right and up: (79.61468, -216.3403), wanted (79.48794, -215.753)
+      right and a full updraft, 3000 long at most: (77.53354, -332.6544), wanted (77.40863, -331.7513)
+      steady and a gust: (204.9513, 0.0), wanted (204.3976, 0.0)
+      two steady against a gust: (-91.09208, 0.000031), wanted (-90.84336, 0.0)
+      a full tunnel aimed -45, swinging every 0.6 s: out after 1.02 s, at (122.2984, -73.86243)
+      a full tunnel aimed -45, swinging every 0.7 s: out after 2.80 s, at (122.9807, -47.76844)
+      a full tunnel aimed -45, swinging every 0.9 s: out after 0.47 s, at (-123.3577, -222.68)
+      a side tunnel over an up tunnel, standing: out after 0.82 s, at (121.3035, -205.9477)
+PASS  wind_strength_limit_1403
+PASS  stage_def_wind_1403
+      WindZone aimed -90: inside pushed (-0.000157, -284.6579), outside (0.0, 0.0)
+      WindZone aimed 0: inside pushed (79.70335, 0.0), outside (0.0, 0.0)
+      Fan aimed 30: inside pushed (79.59142, 46.01721), outside (0.0, 0.0)
+      Fan aimed 180: inside pushed (-79.70557, 0.000031), outside (0.0, 0.0)
+      StageGust aimed 180: inside pushed (-170.7976, -0.000015), outside (0.0, 0.0)
+      an upward tunnel as placed lifted a standing fighter to y -288
+PASS  wind_pushes_along_arrow_1403
 PASS  stage_editor_wind_parts_1403
-PASS  cjk_subsets_cover_every_translated_character_849
+WARNING: Camera2D overridden to physics process mode due to use of physics interpolation.
+     at: _update_process_callback (scene/2d/camera_2d.cpp:85)
+     GDScript backtrace (most recent call first):
+         [0] _build_world (res://scripts/RemoteClient.gd:1771)
+         [1] _ready (res://scripts/RemoteClient.gd:342)
+         [2] _rc_client_241 (res://tools/scenario_runner.gd:30889)
+         [3] _scenario_wind_parts_online_1403 (res://tools/scenario_runner.gd:73983)
+         [4] _run_scenario (res://tools/scenario_runner.gd:4970)
+         [5] _run_one (res://tools/scenario_runner.gd:1984)
+         [6] _run_all (res://tools/scenario_runner.gd:1943)
+         [7] _run_one (res://tools/scenario_runner.gd:1994)
+         [8] _run_scenario (res://tools/scenario_runner.gd:4968)
+         [9] _scenario_stage_editor_wind_parts_1403 (res://tools/scenario_runner.gd:73972)
+WARNING: RemoteClient: the host's custom stage was rejected: part 1 (WindZone) param 'strength' must be from 400.0 to 3000.0
+     at: push_warning (core/variant/variant_utility.cpp:1034)
+     GDScript backtrace (most recent call first):
+         [0] _on_stage_def (res://scripts/RemoteClient.gd:1211)
+         [1] _on_host_text (res://scripts/RemoteClient.gd:766)
+         [2] _scenario_wind_parts_online_1403 (res://tools/scenario_runner.gd:74027)
+         [3] _await_ticks (res://tools/scenario_runner.gd:5557)
+WARNING: RemoteClient: the host's custom stage was rejected: more than one stage gust
+     at: push_warning (core/variant/variant_utility.cpp:1034)
+     GDScript backtrace (most recent call first):
+         [0] _on_stage_def (res://scripts/RemoteClient.gd:1211)
+         [1] _on_host_text (res://scripts/RemoteClient.gd:766)
+         [2] _scenario_wind_parts_online_1403 (res://tools/scenario_runner.gd:74027)
+         [3] _await_ticks (res://tools/scenario_runner.gd:5557)
+WARNING: RemoteClient: the host's custom stage was rejected: too many wind tunnels and fans (the cap is 8)
+     at: push_warning (core/variant/variant_utility.cpp:1034)
+     GDScript backtrace (most recent call first):
+         [0] _on_stage_def (res://scripts/RemoteClient.gd:1211)
+         [1] _on_host_text (res://scripts/RemoteClient.gd:766)
+         [2] _scenario_wind_parts_online_1403 (res://tools/scenario_runner.gd:74027)
+         [3] _await_ticks (res://tools/scenario_runner.gd:5557)
+WARNING: RemoteClient: the host's custom stage was rejected: part 1 (WindZone) param 'warning_sec' must be from 1.0 to 5.0
+     at: push_warning (core/variant/variant_utility.cpp:1034)
+     GDScript backtrace (most recent call first):
+         [0] _on_stage_def (res://scripts/RemoteClient.gd:1211)
+         [1] _on_host_text (res://scripts/RemoteClient.gd:766)
+         [2] _scenario_wind_parts_online_1403 (res://tools/scenario_runner.gd:74027)
+         [3] _await_ticks (res://tools/scenario_runner.gd:5557)
+PASS  wind_parts_online_1403
+PASS  stage_def_movers_1404
+PASS  stage_editor_movers_1404
+PASS  stage_editor_path_draw_edit_1404
+PASS  stage_editor_mover_preview_1404
+      33 see-saws, 30 platforms: opened in 24 ms, a drag and its release 24 ms
+PASS  stage_editor_crush_warnings_1404
+PASS  stage_def_surface_patches_1405
+PASS  stage_editor_surface_patches_1405
+PASS  stage_editor_patches_follow_platform_1405
+PASS  stage_def_hazards_1406
+PASS  stage_editor_hazards_1406
+PASS  stage_editor_hazard_warnings_1406
+PASS  stage_editor_rock_landings_1406
+PASS  stage_def_teleporter_pair_1407
+PASS  stage_editor_teleporter_pairs_1407
+PASS  stage_editor_multiselect_1408
+PASS  stage_editor_clipboard_1408
+PASS  stage_editor_mirror_half_stage_1408
+PASS  stage_editor_mirror_once_1408
+PASS  stage_editor_mirror_edges_1408
 ---
-47 passed, 0 failed, 47 total
+74 passed, 0 failed, 74 total
 ERROR: 4 RID allocations of type 'P11GodotBody2D' were leaked at exit.
 ERROR: 2 RID allocations of type 'P11GodotArea2D' were leaked at exit.
 ERROR: 3 RID allocations of type 'P12GodotShape2D' were leaked at exit.
-WARNING: 30 RIDs of type "CanvasItem" were leaked.
+WARNING: 70 RIDs of type "CanvasItem" were leaked.
      at: _free_rids (servers/rendering/renderer_canvas_cull.cpp:2692)
+ERROR: 9 RID allocations of type 'PN13RendererDummy14TextureStorage12DummyTextureE' were leaked at exit.
 ERROR: 2 RID allocations of type 'N13RendererDummy9DummyMeshE' were leaked at exit.
+ERROR: 2 RID allocations of type 'PN18TextServerAdvanced12FontAdvancedE' were leaked at exit.
 WARNING: ObjectDB instances leaked at exit (run with --verbose for details).
      at: cleanup (core/object/object.cpp:2641)
-ERROR: 5 resources still in use at exit (run with --verbose for details).
+ERROR: 7 resources still in use at exit (run with --verbose for details).
    at: clear (core/io/resource.cpp:810)
