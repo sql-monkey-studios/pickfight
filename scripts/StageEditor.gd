@@ -4121,8 +4121,8 @@ func frame_stage() -> void:
 			points.append_array(StageDefScript.world_outline(part))
 	for s: Variant in _spawns() + _weapon_spawns():
 		points.append(_vec(s))
-	if _def.has("size"): # a Large screen outline, all of it
-		points.append_array([-stage_view_size() * 0.5, stage_view_size() * 0.5])
+	if _def.has("size"): # a Large screen outline, and its label clear of the toolbars
+		points.append_array([-stage_view_size() * 0.5 - Vector2(0, 260), stage_view_size() * 0.5])
 	for p: Vector2 in points:
 		if first:
 			box = Rect2(p, Vector2.ZERO)
@@ -4826,7 +4826,20 @@ func _build_panel() -> void:
 	column.add_theme_constant_override("separation", 10)
 	panel.add_child(column)
 	column.add_child(ScreenKitScript.themed_label(tr("STAGE_EDITOR_TITLE"), 34, UiThemeScript.INK_HEADING_LABEL, HORIZONTAL_ALIGNMENT_LEFT, "Title"))
-	column.add_child(ScreenKitScript.themed_label(tr("STAGE_EDITOR_NAME"), TEXT_PX, UiThemeScript.INK_BOLD_LABEL))
+	# Stage setup (#1409) shares the name's heading row: in a long language the
+	# panel has no width to spare beside its other buttons, nor height for a row.
+	var named := HBoxContainer.new()
+	column.add_child(named)
+	var name_label: Label = ScreenKitScript.themed_label(tr("STAGE_EDITOR_NAME"), TEXT_PX, UiThemeScript.INK_BOLD_LABEL)
+	name_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	named.add_child(name_label)
+	var setup: Button = ScreenKitScript.themed_button(tr("STAGE_EDITOR_SETUP"), UiThemeScript.ACTION_BUTTON, "Setup")
+	setup.add_theme_font_size_override("font_size", 16)
+	setup.pressed.connect(func() -> void:
+		_apply_pending_angle()
+		get_viewport().gui_release_focus()
+		show_setup())
+	named.add_child(setup)
 	_name_edit = LineEdit.new()
 	_name_edit.name = "Name"
 	_name_edit.max_length = StageDefScript.MAX_NAME_LENGTH
@@ -4857,7 +4870,6 @@ func _build_panel() -> void:
 		["Test", "STAGE_EDITOR_TEST", UiThemeScript.YELLOW_BUTTON, test_play],
 		["Import", "STAGE_EDITOR_IMPORT", UiThemeScript.ACTION_BUTTON, func() -> void: _guard_unsaved(_show_file_dialog.bind(true))],
 		["Export", "STAGE_EDITOR_EXPORT", UiThemeScript.ACTION_BUTTON, _show_file_dialog.bind(false)],
-		["Setup", "STAGE_EDITOR_SETUP", UiThemeScript.ACTION_BUTTON, show_setup],
 	]
 	for action: Array in actions:
 		var button: Button = ScreenKitScript.themed_button(tr(action[1]), action[2], action[0])
@@ -4869,8 +4881,7 @@ func _build_panel() -> void:
 		grid.add_child(button)
 	var back: Button = ScreenKitScript.themed_button(tr("STAGE_EDITOR_BACK"), UiThemeScript.PINK_BUTTON, "Back")
 	back.pressed.connect(request_back)
-	back.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	grid.add_child(back) # beside Stage setup (#1409): the panel has no row to spare
+	column.add_child(back)
 	var spacer := Control.new()
 	spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE

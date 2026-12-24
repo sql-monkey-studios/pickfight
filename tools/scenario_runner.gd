@@ -1549,6 +1549,7 @@ const SCENARIO_NAMES: PackedStringArray = [
 	"stage_editor_background_1409",
 	"stage_editor_modes_1409",
 	"stage_editor_setup_test_play_1409",
+	"stage_editor_setup_fits_1409",
 	"online_remote_custom_stage_setup_1409",
 	"large_custom_stage_player_minimum_1409",
 ]
@@ -5073,6 +5074,8 @@ func _run_scenario(name: String) -> Array[String]:
 			return await _scenario_stage_editor_background_1409()
 		"stage_editor_modes_1409":
 			return await _scenario_stage_editor_modes_1409()
+		"stage_editor_setup_fits_1409":
+			return await _scenario_stage_editor_setup_fits_1409()
 		"stage_editor_setup_test_play_1409":
 			return await _scenario_stage_editor_setup_test_play_1409()
 		"online_remote_custom_stage_setup_1409":
@@ -78437,6 +78440,30 @@ func _scenario_stage_editor_modes_1409() -> Array[String]:
 	_scenario_completed = true
 	return failures
 
+## In every language the side panel keeps its width with the Stage setup button
+## in it, and the popup fits the screen.
+func _scenario_stage_editor_setup_fits_1409() -> Array[String]:
+	var failures: Array[String] = []
+	_stage_editor_reset_1047()
+	var was: String = TranslationServer.get_locale()
+	for locale: String in ["en", "de", "fr", "es", "pt_BR", "zh_CN", "ja", "ko", "ru"]:
+		TranslationServer.set_locale(locale)
+		var editor: Node = await _stage_editor_1047()
+		await process_frame
+		var panel: Control = editor.find_child("Panel", true, false) as Control
+		if panel.get_combined_minimum_size().x > 360.0:
+			failures.append("%s: the side panel needs %s px" % [locale, panel.get_combined_minimum_size().x])
+		(panel.find_child("Setup", true, false) as Button).pressed.emit()
+		await process_frame
+		var card: Control = editor.popup().find_child("Card", true, false) as Control if editor.popup() != null else null
+		if card == null or card.get_combined_minimum_size().x > 1600.0 or card.size.y > 900.0:
+			failures.append("%s: the setup popup is %s" % [locale, card.size if card != null else "not open"])
+		editor.queue_free()
+		await process_frame
+	TranslationServer.set_locale(was)
+	_scenario_completed = true
+	return failures
+
 func _scenario_stage_editor_setup_test_play_1409() -> Array[String]:
 	var failures: Array[String] = []
 	_stage_editor_reset_1047()
@@ -78462,6 +78489,9 @@ func _scenario_stage_editor_setup_test_play_1409() -> Array[String]:
 	var played: Node = rm.stage_scenes[0].instantiate()
 	if rm.stage_scenes.size() != 1 or not rm._stage_rotation.stage_allowed(0) or played.get("view_size") != Vector2(2240, 1260):
 		failures.append("a test play of a Large stage does not allow it alone")
+	if played.get("sky_preset") != "forest" or played.get("background_dressing") != false \
+			or played.get("mode_weights") != {"_other": 0.3, "stock": 4.0}:
+		failures.append("the packed rotation scene lost a setting")
 	played.free()
 	await _teardown(rig["stage"], false)
 	StageTestPlayEd1047.return_to_editor(null)
