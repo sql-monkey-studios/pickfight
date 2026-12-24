@@ -1539,6 +1539,7 @@ const SCENARIO_NAMES: PackedStringArray = [
 	"teleporter_pairs_online_1407",
 	"stage_editor_multiselect_1408",
 	"stage_editor_clipboard_1408",
+	"stage_editor_history_selection_1408",
 	"stage_editor_mirror_half_stage_1408",
 	"stage_editor_mirror_once_1408",
 	"stage_editor_mirror_edges_1408",
@@ -5048,6 +5049,8 @@ func _run_scenario(name: String) -> Array[String]:
 			return await _scenario_stage_editor_multiselect_1408()
 		"stage_editor_clipboard_1408":
 			return await _scenario_stage_editor_clipboard_1408()
+		"stage_editor_history_selection_1408":
+			return await _scenario_stage_editor_history_selection_1408()
 		"stage_editor_mirror_half_stage_1408":
 			return await _scenario_stage_editor_mirror_half_stage_1408()
 		"stage_editor_mirror_once_1408":
@@ -77063,6 +77066,112 @@ func _scenario_stage_editor_multiselect_1408() -> Array[String]:
 	_step_1408(editor, failures, "copy of a patch alone", editor.duplicate_selected, func(was: Dictionary, now: Dictionary) -> bool:
 		return _counts_1408(now)[0] == 4 and _at_1401(now["parts"][3]).y == _at_1401(was["parts"][2]).y \
 				and _at_1401(now["parts"][3]).x > _at_1401(was["parts"][2]).x)
+	editor.queue_free()
+	await process_frame
+	CustomStages1047.dir_override = ""
+	_scenario_completed = true
+	return failures
+
+## Undo and redo keep the selection on the same items, never moving it onto others.
+func _scenario_stage_editor_history_selection_1408() -> Array[String]:
+	var failures: Array[String] = []
+	var editor: Node = await _shape_editor_1401()
+	_stages_dir_1047()
+	var place := func(xs: Array) -> void:
+		editor.new_stage()
+		editor.set_tool("select")
+		for x: float in xs:
+			editor.add_weapon_spawn(Vector2(x, -304))
+	var pick := func(indices: Array) -> void:
+		editor.select_items(indices.map(func(i: int) -> Dictionary: return _item_1408("weapon_spawn", i)))
+	var picked := func() -> Array:
+		return editor.selected_items().map(func(item: Dictionary) -> int: return item["index"])
+	var left := func() -> Array:
+		return editor.working_def()["weapon_spawns"].map(func(at: Array) -> float: return float(at[0]))
+
+	# A move by the spacing between like items, then by one arrow step.
+	for case: Array in [[[0.0, 64.0, 128.0, 400.0], [0, 1, 2], 64.0, [400.0]], [[0.0, 400.0, 8.0], [0, 2], -8.0, [400.0]]]:
+		place.call(case[0])
+		pick.call(case[1])
+		if not editor.move_selection(Vector2(case[2], 0)) or not editor.undo():
+			failures.append("%s: not moved and undone: %s" % [case[0], editor.message_text()])
+			continue
+		if picked.call() != case[1]:
+			failures.append("%s: undo of a move selects %s" % [case[0], picked.call()])
+		editor.delete_selected()
+		if left.call() != case[3]:
+			failures.append("%s: Delete after the undo left %s" % [case[0], left.call()])
+
+	# A redone delete shifts the items after it: the selection goes with them,
+	# and an item it takes out is dropped.
+	for case: Array in [[[2], [1]], [[0, 2], [0, 1]]]:
+		place.call([0.0, 64.0, 128.0])
+		pick.call([1])
+		editor.delete_selected()
+		editor.undo()
+		pick.call(case[0])
+		editor.redo()
+		if picked.call() != case[1]:
+			failures.append("redo of a delete with %s selected selects %s" % [case[0], picked.call()])
+	place.call([0.0, 64.0, 128.0])
+	pick.call([1])
+	editor.delete_selected()
+	editor.undo()
+	pick.call([1])
+	editor.redo()
+	if not editor.selected_items().is_empty():
+		failures.append("redo of the selected item's delete selects %s" % [editor.selected_items()])
+
+	# Copy left half rewrites the list: nothing stays selected across it.
+	place.call([200.0, -100.0])
+	if not editor.copy_left_to_right() or not editor.undo():
+		failures.append("not copied across and undone: %s" % editor.message_text())
+	pick.call([1])
+	editor.redo()
+	if not editor.selected_items().is_empty():
+		failures.append("redo of Copy left half selects %s of %s" % [picked.call(), left.call()])
+
+	# Mirror mode: an edit that adds a twin keeps the selection across both
+	# steps; one that merges two items cannot be followed, so nothing stays.
+	place.call([400.0, -104.0])
+	editor.set_mirror(true)
+	pick.call([1])
+	editor.move_selection(Vector2(0, -40))
+	for step: Callable in [editor.undo, editor.redo]:
+		step.call()
+		if picked.call() != [1]:
+			failures.append("across a new twin, %s is selected of %s" % [picked.call(), left.call()])
+	editor.set_mirror(false)
+	place.call([-64.0, 64.0, 400.0])
+	editor.set_mirror(true)
+	pick.call([1])
+	if not editor.move_selection(Vector2(-64, 0)) or left.call().size() != 2 or not editor.undo():
+		failures.append("twins not merged and undone: %s %s" % [left.call(), editor.message_text()])
+	if not editor.selected_items().is_empty():
+		failures.append("undo of a merge selects %s of %s" % [picked.call(), left.call()])
+	editor.set_mirror(false)
+
+	# The order and mirror buttons end a preview before they edit.
+	for act: Callable in [editor.send_to_back, editor.bring_to_front, editor.flip_selection, editor.copy_left_to_right]:
+		place.call([200.0])
+		editor.set_preview(true)
+		act.call()
+		if editor.is_previewing():
+			failures.append("%s left the preview running" % act.get_method())
+
+	# A change of order is still followed.
+	place.call([0.0])
+	editor.pick_part("Platform")
+	_editor_click_1398(editor, Vector2(0, -504))
+	editor.set_tool("select")
+	editor.select_items([_item_1408("part", 2)])
+	editor.send_to_back()
+	editor.undo()
+	if editor.selected_items() != [_item_1408("part", 2)]:
+		failures.append("undo of To back selects %s" % [editor.selected_items()])
+	editor.redo()
+	if editor.selected_items() != [_item_1408("part", 0)]:
+		failures.append("redo of To back selects %s" % [editor.selected_items()])
 	editor.queue_free()
 	await process_frame
 	CustomStages1047.dir_override = ""

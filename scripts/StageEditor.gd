@@ -234,6 +234,9 @@ var _mirror_button: Button
 var _align_sec: float = 0.0
 var _undo: Array[Dictionary] = []
 var _redo: Array[Dictionary] = []
+## [before, after] of each step that wrote a list afresh (Copy left half, or items
+## taken out while others changed): no item can be followed across one.
+var _rewrites: Array = []
 ## "name" while the last undo step is a run of name typing, "param:<part>:<key>"
 ## while it is a run of one setting's slider (one step for either).
 var _last_action: String = ""
@@ -877,6 +880,7 @@ func _load_def(data: Dictionary, key: String) -> void:
 	_dirty = false
 	_undo.clear()
 	_redo.clear()
+	_rewrites.clear()
 	_last_action = ""
 	_drag = {}
 	_draft.clear()
@@ -929,6 +933,8 @@ func _record(before: Dictionary) -> void:
 	_last_action = ""
 	if before == _def:
 		return
+	if _lost_in_edit(before, _def):
+		_rewrites.append([before, working_def()])
 	_undo.append(before)
 	while _undo.size() > UNDO_CAP:
 		_undo.pop_front()
@@ -1014,21 +1020,91 @@ func redo_depth() -> int:
 	return _redo.size()
 
 ## After a step back or forth from `old`, keeps the selection on the same items
-## where they changed places (a change of order).
+## where `_moved_to()` can tell where each went, and drops the others.
 func _follow_selection(old: Dictionary) -> void:
-	var found: Array[Dictionary] = []
-	for item: Dictionary in selected_items():
-		var list: String = _list_of(item["kind"])
-		var was: Variant = old[list][item["index"]]
-		var now: Array = _def.get(list, [])
-		var k: int = item["index"]
-		if (k >= now.size() or now[k] != was) and now.find(was) >= 0:
-			k = now.find(was)
-		found.append({"kind": item["kind"], "index": k})
-	if found == selected_items():
+	var items: Array[Dictionary] = selected_items()
+	var kept: Array[Dictionary] = []
+	if not _rewrites.has([old, _def]) and not _rewrites.has([_def, old]):
+		var moved: Dictionary = {}
+		for item: Dictionary in items:
+			var list: String = _list_of(item["kind"])
+			if not moved.has(list):
+				moved[list] = _moved_to(old.get(list, []), _def.get(list, []))
+			var k: int = moved[list][item["index"]]
+			if k >= 0:
+				kept.append({"kind": item["kind"], "index": k})
+	if kept == items:
 		return
-	_sel_index = found[0]["index"]
-	_extra = found.slice(1)
+	if kept.is_empty():
+		_clear_selection()
+		return
+	_path_for = -1
+	_sel_kind = kept[0]["kind"]
+	_sel_index = kept[0]["index"]
+	_extra = kept.slice(1)
+
+## Whether a list got shorter from `before` to `after` with what is left changed
+## too (mirror mode merging two items), so places no longer match.
+static func _lost_in_edit(before: Dictionary, after: Dictionary) -> bool:
+	for list: String in LISTS:
+		var had: Array = before.get(list, [])
+		var has: Array = after.get(list, [])
+		if has.size() < had.size() and not _in_order(has, had):
+			return true
+	return false
+
+## Whether all of `few` is in `many`, in the same order.
+static func _in_order(few: Array, many: Array) -> bool:
+	var j: int = 0
+	for what: Variant in few:
+		while j < many.size() and many[j] != what:
+			j += 1
+		if j == many.size():
+			return false
+		j += 1
+	return true
+
+## Where each item of `old` is in `now`, no two in one place, -1 for one that is
+## gone. The same items in another order are found by what they are; when items
+## were only added or taken out, by what stayed in order. After an edit, by place
+## (additions go on the end): an edited item may now look like another one.
+static func _moved_to(old: Array, now: Array) -> Array[int]:
+	var at: Array[int] = []
+	at.resize(old.size())
+	at.fill(-1)
+	if old.size() == now.size():
+		var free: Array = range(now.size())
+		for i in old.size():
+			if now[i] == old[i]:
+				at[i] = i
+				free.erase(i)
+		for i in old.size():
+			if at[i] < 0:
+				for k: int in free:
+					if now[k] == old[i]:
+						at[i] = k
+						free.erase(k)
+						break
+		if not free.is_empty(): # an edit in place
+			at.assign(range(old.size()))
+		return at
+	var taken: bool = old.size() > now.size()
+	var few: Array = now if taken else old
+	var many: Array = old if taken else now
+	if not _in_order(few, many): # edited too
+		for i in mini(old.size(), now.size()):
+			at[i] = i
+		return at
+	var j: int = 0
+	for i in few.size():
+		while many[j] != few[i]:
+			j += 1
+		if taken:
+			at[j] = i
+		else:
+			at[i] = j
+		j += 1
+	return at
 
 func _after_history() -> void:
 	_dirty = true
@@ -3325,6 +3401,8 @@ func send_to_back() -> bool:
 	return _reorder(false)
 
 func _reorder(front: bool) -> bool:
+	if _preview: # the edit would not show on a running mover
+		set_preview(false)
 	_apply_pending_angle()
 	_end_drag()
 	var moved: Array[int] = []
@@ -3486,6 +3564,8 @@ func _mirror_refused(before: Dictionary) -> bool:
 ## Mirrors the selection in place, about the upright line through its middle.
 ## One undo step; false when nothing changes or a limit refuses it.
 func flip_selection() -> bool:
+	if _preview: # the edit would not show on a running mover
+		set_preview(false)
 	_apply_pending_angle()
 	_end_drag()
 	_path_for = -1
@@ -3530,6 +3610,8 @@ func flip_selection() -> bool:
 ## is centred on the line, the kill floor and a stage-wide part stay. One undo step; false when
 ## the halves match already or a limit refuses it.
 func copy_left_to_right() -> bool:
+	if _preview: # the edit would not show on a running mover
+		set_preview(false)
 	_apply_pending_angle()
 	_end_drag()
 	_path_for = -1
@@ -3565,6 +3647,7 @@ func copy_left_to_right() -> bool:
 	_clear_refusal()
 	_clear_selection()
 	_record(before)
+	_rewrites.append([before, working_def()])
 	_refresh()
 	return true
 
