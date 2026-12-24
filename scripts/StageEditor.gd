@@ -69,6 +69,7 @@ const RemoteClientScript := preload("res://scripts/RemoteClient.gd")
 const HostSettingsScript := preload("res://scripts/HostSettings.gd")
 const StagePreviewsScript := preload("res://scripts/StagePreviews.gd")
 const PatchSnapScript := preload("res://scripts/PatchSnap.gd")
+const StageMirrorScript := preload("res://scripts/StageMirror.gd")
 const ConveyorScript := preload("res://scripts/Conveyor.gd")
 const SpikesScript := preload("res://scripts/Spikes.gd")
 const SawScript := preload("res://scripts/Saw.gd")
@@ -174,6 +175,9 @@ const COPY_OFFSET: Vector2 = Vector2(32, 32)
 const ALIGN_SLACK_PX: float = 0.5
 const ALIGN_SHOW_SEC: float = 1.0
 const ALIGN_COLOR: Color = Color("ff5fd2")
+const MIRROR_COLOR: Color = Color(1.0, 0.85, 0.3, 0.8)
+## How near x = 0 (px) a middle counts as on the centre line.
+const LINE_SLACK: float = 0.5
 const TOOLBAR_UNDER_Y: float = 80.0
 const PANEL_WIDTH_PX: float = 380.0
 const TEXT_PX: int = 18
@@ -212,6 +216,12 @@ var _sel_index: int = -1:
 var _extra: Array[Dictionary] = []
 ## What Ctrl+C took (`_clipping()`), {} before that.
 var _clipboard: Dictionary = {}
+## Mirror mode (#1408): the editor's own setting, never in the stage.
+var _mirroring: bool = false
+## Indices, per list of the definition, of copies being added whose other side
+## is among them already, so they get no mirrored copy.
+var _whole: Dictionary = {}
+var _mirror_button: Button
 ## Seconds the alignment lines still show after a nudge.
 var _align_sec: float = 0.0
 var _undo: Array[Dictionary] = []
@@ -864,6 +874,7 @@ func _load_def(data: Dictionary, key: String) -> void:
 	_redo.clear()
 	_last_action = ""
 	_drag = {}
+	_whole = {}
 	_draft.clear()
 	_pair_first.clear()
 	_stroke.clear()
@@ -893,14 +904,24 @@ static func _as_floats(v: Variant) -> Variant:
 # --- Undo -----------------------------------------------------------------------
 
 ## Records `before` as an undo step when the definition has changed since. The
-## patches stuck to a platform that changed go with it, in the same step.
-func _push_undo(before: Dictionary) -> void:
+## patches stuck to a platform that changed go with it, in the same step, and in
+## mirror mode so does the other side. False when that side may not be: the
+## whole edit is then taken back, with why shown.
+func _push_undo(before: Dictionary) -> bool:
 	_last_action = ""
 	for i in _parts().size():
 		_carry_patches(before, i)
-	_record(before)
+	return _record_mirrored(before)
 
 ## `_push_undo()` without the patches following.
+func _record_mirrored(before: Dictionary) -> bool:
+	var refused: bool = _mirror_refused(before)
+	_whole = {}
+	if not refused:
+		_record(before)
+	return not refused
+
+## Records `before` as an undo step, and no more.
 func _record(before: Dictionary) -> void:
 	_last_action = ""
 	if before == _def:
@@ -961,10 +982,12 @@ func undo() -> bool:
 		return true
 	if _undo.is_empty():
 		return false
-	_redo.append(working_def())
+	var old: Dictionary = working_def()
+	_redo.append(old)
 	_def = _undo.pop_back()
 	if _undo.size() < _path_depth: # a step from before the drawing
 		_path_for = -1
+	_follow_selection(old)
 	_after_history()
 	return true
 
@@ -974,8 +997,10 @@ func redo() -> bool:
 		return false
 	if _redo.size() <= _path_redo_floor: # likewise
 		_path_for = -1
-	_undo.append(working_def())
+	var old: Dictionary = working_def()
+	_undo.append(old)
 	_def = _redo.pop_back()
+	_follow_selection(old)
 	_after_history()
 	return true
 
@@ -984,6 +1009,23 @@ func undo_depth() -> int:
 
 func redo_depth() -> int:
 	return _redo.size()
+
+## After a step back or forth from `old`, keeps the selection on the same items
+## where they changed places (a change of order).
+func _follow_selection(old: Dictionary) -> void:
+	var found: Array[Dictionary] = []
+	for item: Dictionary in selected_items():
+		var list: String = "parts" if item["kind"] == "part" else String(item["kind"]) + "s"
+		var was: Variant = old[list][item["index"]]
+		var now: Array = _def.get(list, [])
+		var k: int = item["index"]
+		if (k >= now.size() or now[k] != was) and now.find(was) >= 0:
+			k = now.find(was)
+		found.append({"kind": item["kind"], "index": k})
+	if found == selected_items():
+		return
+	_sel_index = found[0]["index"]
+	_extra = found.slice(1)
 
 func _after_history() -> void:
 	_dirty = true
@@ -1243,9 +1285,7 @@ func set_angle(degrees: float) -> bool:
 		now = StageDefScript.level_aim(now)
 	if is_equal_approx(degrees, now):
 		return true
-	var done: bool = _turn_part(_sel_index, _parts()[_sel_index], degrees)
-	if done:
-		_push_undo(before)
+	var done: bool = _turn_part(_sel_index, _parts()[_sel_index], degrees) and _push_undo(before)
 	_refresh()
 	return done
 
@@ -1346,7 +1386,9 @@ func _add_polygon(points: PackedVector2Array) -> bool:
 		return false
 	var before: Dictionary = working_def()
 	_parts().append(part)
-	_push_undo(before)
+	if not _push_undo(before):
+		_refresh()
+		return false
 	_message = ""
 	_sel_kind = "part"
 	_sel_index = _parts().size() - 1
@@ -1650,7 +1692,9 @@ func delete_corner(k: int) -> bool:
 		return false
 	var before: Dictionary = working_def()
 	_parts()[i] = candidate
-	_push_undo(before)
+	if not _push_undo(before):
+		_refresh()
+		return false
 	_clear_refusal()
 	_refresh()
 	return true
@@ -1785,7 +1829,9 @@ func delete_path_point(k: int) -> bool:
 	var before: Dictionary = working_def()
 	points.remove_at(k)
 	_set_points(i, points)
-	_push_undo(before)
+	if not _push_undo(before):
+		_refresh()
+		return false
 	_clear_refusal()
 	_refresh()
 	return true
@@ -1827,11 +1873,14 @@ func _click_path(p: Vector2, shift: bool) -> void:
 	var before: Dictionary = working_def()
 	points.append(offset)
 	_set_points(i, points)
-	if _path_fresh:
+	var fresh: bool = _path_fresh
+	if fresh:
 		_path_kept = before == _def
 		_path_first = _undo.size()
 	_path_fresh = false
-	_push_undo(before)
+	if not _push_undo(before):
+		_path_fresh = fresh
+		return
 	_clear_refusal()
 	if points.size() >= StageDefScript.MAX_POINTS:
 		_path_for = -1
@@ -1915,16 +1964,18 @@ func _click_pair(p: Vector2, shift: bool) -> void:
 		_add_pair(part, 1)
 
 ## Appends the pair `part` as one undo step, its end `end` selected.
-func _add_pair(part: Dictionary, end: int) -> void:
+func _add_pair(part: Dictionary, end: int) -> bool:
 	var before: Dictionary = working_def()
 	_parts().append(part)
-	_push_undo(before)
+	if not _push_undo(before):
+		return false
 	_clear_refusal()
 	_message = ""
 	_sel_kind = "part"
 	_sel_index = _parts().size() - 1
 	_sel_end = end
 	_path_for = -1
+	return true
 
 ## The picked end of a pair follows the pointer, the other staying; a place it
 ## may not be leaves it where it last could, with why shown.
@@ -1961,9 +2012,14 @@ func _duplicate_pair() -> bool:
 					and StageDefScript.end_fault(_parts(), moved[1], others + PackedVector2Array([moved[0]])) == "":
 				var part: Dictionary = (_parts()[i] as Dictionary).duplicate(true)
 				_set_ends(part, moved)
-				_add_pair(part, _sel_end)
-				_refresh()
-				return true
+				var before: Dictionary = working_def()
+				_parts().append(part)
+				var mirrored: String = _mirror_trial(before)
+				_parts().pop_back()
+				if mirrored == "":
+					var added: bool = _add_pair(part, _sel_end)
+					_refresh()
+					return added
 		reach += GRID * 8.0
 	_refuse(why if why != "" else tr("STAGE_EDITOR_PAIR_NO_ROOM"))
 	_refresh()
@@ -2037,6 +2093,7 @@ func _end_drag() -> void:
 	_drag = {}
 	_stroke.clear()
 	if drag.has("before"):
+		_def = drag.get("plain", _def)
 		_push_undo(drag["before"])
 	_refresh()
 
@@ -2181,6 +2238,12 @@ func world_drag(p: Vector2, shift: bool = false) -> void:
 		if _drag.is_empty():
 			return
 		_drag["moved"] = true
+	# A drag works on the stage without the other side's copies, which are then
+	# made afresh; a step they refuse leaves the stage as it last was.
+	var good: Dictionary = working_def()
+	var picked: Array[Dictionary] = selected_items()
+	if _drag.has("plain"):
+		_def = (_drag["plain"] as Dictionary).duplicate(true)
 	match String(_drag["mode"]):
 		"box":
 			_drag["to"] = p
@@ -2209,6 +2272,16 @@ func world_drag(p: Vector2, shift: bool = false) -> void:
 			return # nothing in the stage changes until it is let go
 	if _drag.has("before") and _drag.get("kind", "part") == "part":
 		_carry_patches(_drag["before"], _drag["index"])
+	if _mirroring and _drag.has("before"):
+		var plain: Dictionary = working_def()
+		var why: String = _mirror(_drag["before"])
+		if why == "":
+			_drag["plain"] = plain
+		else:
+			_def = good
+			if _drag["mode"] == "copy":
+				select_items(picked)
+			_refuse(why)
 	_refresh()
 
 func _drag_move(p: Vector2, shift: bool) -> void:
@@ -2412,7 +2485,9 @@ func world_release(p: Vector2, shift: bool = false) -> void:
 			if StageDefScript.outline_box(stroke).size.length() * _zoom >= CLICK_PX: # a plain click draws nothing
 				_add_polygon(freehand_outline(stroke, STROKE_TOLERANCE_PX / _zoom))
 		_:
-			_push_undo(drag["before"])
+			_def = drag.get("plain", _def)
+			if not _push_undo(drag["before"]):
+				_fix_selection()
 	_refresh()
 
 ## The box the picked part would take with the mouse at `p`: its default size
@@ -2505,7 +2580,9 @@ func _add_part(type: String, rect: Rect2, laid: Dictionary = {}) -> bool:
 			_refuse(_wind_fault_text(fault) if fault != "" else tr("STAGE_EDITOR_PATH_OUT"))
 			_refresh()
 			return false
-		_push_undo(before)
+		if not _push_undo(before):
+			_refresh()
+			return false
 		_message = ""
 		_sel_kind = "part"
 		_sel_index = i
@@ -2524,7 +2601,9 @@ func add_spawn(p: Vector2, shift: bool = false) -> bool:
 		return false
 	var before: Dictionary = working_def()
 	_spawns().append(_arr(_clamp_point(snap(p, shift))))
-	_push_undo(before)
+	if not _push_undo(before):
+		_refresh()
+		return false
 	_sel_kind = "spawn"
 	_sel_index = _spawns().size() - 1
 	_path_for = -1
@@ -2540,7 +2619,9 @@ func add_weapon_spawn(p: Vector2, shift: bool = false) -> bool:
 		return false
 	var before: Dictionary = working_def()
 	_weapon_spawns().append(_arr(_clamp_point(snap(p, shift))))
-	_push_undo(before)
+	if not _push_undo(before):
+		_refresh()
+		return false
 	_message = ""
 	_sel_kind = "weapon_spawn"
 	_sel_index = _weapon_spawns().size() - 1
@@ -2554,22 +2635,11 @@ func delete_selected() -> bool:
 	_end_drag()
 	if _sel_kind == "":
 		return false
-	if not _extra.is_empty():
-		return _delete_group()
-	if _sel_kind == "part" and not _is_box(_sel_index):
+	if _extra.is_empty() and _sel_kind == "part" and not _is_box(_sel_index):
 		_message = tr("STAGE_EDITOR_KILL_FLOOR_STAYS")
 		_refresh()
 		return false
-	var before: Dictionary = working_def()
-	_path_for = -1
-	if _is_marker(_sel_kind):
-		_markers(_sel_kind).remove_at(_sel_index)
-	else:
-		_parts().remove_at(_sel_index)
-	_push_undo(before)
-	_clear_selection()
-	_refresh()
-	return true
+	return _delete_group()
 
 ## Deletes the item at world point `p` (right-click). True when deleted.
 func delete_at(p: Vector2) -> bool:
@@ -2622,9 +2692,14 @@ func set_param(key: String, value: Variant, run: bool = false) -> bool:
 	_clear_refusal()
 	var run_key: String = "param:%d:%s" % [_sel_index, key]
 	if run and _last_action == run_key and not _undo.is_empty():
+		if _mirror_refused(before):
+			_refresh()
+			return false
 		_dirty = true
 	else:
-		_push_undo(before)
+		if not _push_undo(before):
+			_refresh()
+			return false
 		if run:
 			_last_action = run_key
 	_refresh()
@@ -2941,9 +3016,7 @@ func move_selection(delta: Vector2) -> bool:
 	_apply_pending_angle()
 	_end_drag()
 	var before: Dictionary = working_def()
-	var done: bool = _try_group(before, selected_items(), delta, 0.0)
-	if done:
-		_push_undo(before)
+	var done: bool = _try_group(before, selected_items(), delta, 0.0) and _push_undo(before)
 	_refresh()
 	return done
 
@@ -2955,7 +3028,8 @@ func nudge(way: Vector2, fine: bool = false, repeat: bool = false) -> bool:
 	var delta: Vector2 = way * (1.0 if fine else GRID)
 	var done: bool
 	if repeat and _last_action == "nudge" and _drag.is_empty() and not _undo.is_empty():
-		done = _try_group(working_def(), selected_items(), delta, 0.0)
+		var prior: Dictionary = working_def()
+		done = _try_group(prior, selected_items(), delta, 0.0) and not _mirror_refused(prior)
 		if done:
 			_dirty = true
 		_refresh()
@@ -2972,22 +3046,28 @@ func _rotate_group(degrees: float) -> bool:
 		return false
 	_end_drag()
 	var before: Dictionary = working_def()
-	var done: bool = _try_group(before, selected_items(), Vector2.ZERO, degrees)
-	if done:
-		_push_undo(before)
+	var done: bool = _try_group(before, selected_items(), Vector2.ZERO, degrees) and _push_undo(before)
 	_refresh()
 	return done
 
 func _delete_group() -> bool:
 	var before: Dictionary = working_def()
 	var items: Array[Dictionary] = selected_items()
+	if _mirroring: # and each one's other side
+		for item: Dictionary in selected_items():
+			var list: String = "parts" if item["kind"] == "part" else String(item["kind"]) + "s"
+			var taken: Array = items.filter(func(o: Dictionary) -> bool: return o["kind"] == item["kind"]).map(func(o: Dictionary) -> int: return o["index"])
+			var other: int = StageMirrorScript.twin(before[list], item["index"], taken)
+			if other >= 0 and _can_group(item["kind"], other):
+				items.append({"kind": item["kind"], "index": other})
+	_path_for = -1
 	items.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a["index"] > b["index"]) # last first
 	for item: Dictionary in items:
 		if item["kind"] == "part":
 			_parts().remove_at(item["index"])
 		else:
 			_markers(item["kind"]).remove_at(item["index"])
-	_push_undo(before)
+	_record(before)
 	_clear_selection()
 	_refresh()
 	return true
@@ -2995,6 +3075,19 @@ func _delete_group() -> bool:
 ## The selection as {"parts", "spawns", "weapon_spawns"}, in stage order, or {}
 ## when there is nothing to copy. A platform brings the patches stuck to it.
 func _clipping() -> Dictionary:
+	var indices: Array[int] = _picked_parts()
+	var out: Dictionary = {"parts": [], "spawns": [], "weapon_spawns": []}
+	for i in indices:
+		out["parts"].append((_parts()[i] as Dictionary).duplicate(true))
+	for kind: String in ["spawn", TOOL_WEAPON_SPAWN]:
+		for i in _markers(kind).size():
+			if _is_selected(kind, i):
+				out[kind + "s"].append((_markers(kind)[i] as Array).duplicate())
+	return {} if (out["parts"] + out["spawns"] + out["weapon_spawns"]).is_empty() else out
+
+## The selected parts, with the patches stuck to the platforms among them, in
+## stage order.
+func _picked_parts() -> Array[int]:
 	var indices: Array[int] = []
 	for item: Dictionary in selected_items():
 		if item["kind"] == "part" and _is_box(item["index"]):
@@ -3006,14 +3099,7 @@ func _clipping() -> Dictionary:
 			if not indices.has(k) and StageDefScript.is_patch(_parts()[k]["type"]) and _platform_under(_parts(), k) == i:
 				indices.append(k)
 	indices.sort()
-	var out: Dictionary = {"parts": [], "spawns": [], "weapon_spawns": []}
-	for i in indices:
-		out["parts"].append((_parts()[i] as Dictionary).duplicate(true))
-	for kind: String in ["spawn", TOOL_WEAPON_SPAWN]:
-		for i in _markers(kind).size():
-			if _is_selected(kind, i):
-				out[kind + "s"].append((_markers(kind)[i] as Array).duplicate())
-	return {} if (out["parts"] + out["spawns"] + out["weapon_spawns"]).is_empty() else out
+	return indices
 
 static func _clipping_centre(clip: Dictionary) -> Vector2:
 	var boxes: Array[Rect2] = []
@@ -3052,8 +3138,18 @@ func _add_clipping(clip: Dictionary, delta: Vector2) -> bool:
 			if not laid.is_empty():
 				_lay(i, laid)
 	var why: String = _group_fault(was, changed)
+	var whole: Dictionary = {}
+	for list: String in clip:
+		whole[list] = []
+		for k in (clip[list] as Array).size():
+			if StageMirrorScript.twin(clip[list], k, []) >= 0:
+				whole[list].append((was[list] as Array).size() + k)
+	_whole = whole
+	if why == "":
+		why = _mirror_trial(was)
 	if why != "":
 		_def = was
+		_whole = {}
 		_refuse(why)
 		return false
 	_clear_refusal()
@@ -3099,7 +3195,7 @@ func paste(at: Variant = null) -> bool:
 			else _add_clipping(_clipboard, snap((at as Vector2) - _clipping_centre(_clipboard)))
 	if done:
 		_message = ""
-		_push_undo(before)
+		done = _push_undo(before)
 	_refresh()
 	return done
 
@@ -3125,7 +3221,7 @@ func duplicate_selected() -> bool:
 	var done: bool = _add_beside(clip)
 	if done:
 		_message = ""
-		_push_undo(before)
+		done = _push_undo(before)
 	_refresh()
 	return done
 
@@ -3178,6 +3274,211 @@ func _reorder(front: bool) -> bool:
 	_def["parts"] = parts
 	_record(before) # no patch follows a change of order
 	select_items(items)
+	return true
+
+# --- Mirroring (#1408) ------------------------------------------------------------
+
+func is_mirroring() -> bool:
+	return _mirroring
+
+## Switches mirror mode. The stage does not change.
+func set_mirror(on: bool) -> void:
+	_apply_pending_angle()
+	_end_drag()
+	_mirroring = on
+	_refresh()
+
+## In mirror mode, copies what was edited or added since `before` to the other
+## side of x = 0. Returns why that side may not be, "" when it may; the stage
+## is then part changed, for the caller to put back.
+##
+## Nothing here has a name, so an edited item's twin is found by where it was:
+## the item of `before` that is its mirror. With none, that side is left alone.
+func _mirror(before: Dictionary) -> String:
+	if not _mirroring or before == _def:
+		return ""
+	var made: bool = false
+	var twinned: Array[int] = []
+	for list: String in ["parts", "spawns", "weapon_spawns"]:
+		var was: Array = before.get(list, [])
+		var now: Array = _def.get(list, [])
+		var edited: Array[int] = []
+		for i in mini(was.size(), now.size()):
+			if now[i] != was[i] and not (list == "parts" and was[i]["type"] == StageDefScript.KILL_FLOOR):
+				edited.append(i)
+		var claimed: Array[int] = edited.duplicate() # both sides edited: left as they are
+		for i in edited:
+			var j: int = StageMirrorScript.twin(was, i, claimed)
+			if j < 0:
+				continue
+			claimed.append(j)
+			now[j] = StageMirrorScript.item(now[i])
+			made = true
+			if list == "parts":
+				twinned.append(j)
+		var skip: Array = (_whole.get(list, []) as Array).duplicate()
+		var end: int = now.size()
+		for i in range(was.size(), end):
+			if skip.has(i):
+				continue
+			var image: Variant = StageMirrorScript.item(now[i])
+			if StageMirrorScript.same(now[i], image):
+				continue
+			var other: int = -1
+			for k in range(i + 1, end):
+				if other < 0 and not skip.has(k) and StageMirrorScript.same(now[k], image):
+					other = k
+			if other >= 0:
+				skip.append(other)
+				continue
+			now.append(image)
+			made = true
+	if not made:
+		return ""
+	# Patches on a moved twin platform go with it; those just mirrored stay so.
+	var mirrored: Array = _parts().duplicate(true)
+	for j in twinned:
+		_carry_patches(before, j)
+	for j in twinned:
+		_parts()[j] = mirrored[j]
+	var changed: Array[int] = []
+	var old: Array = before["parts"]
+	for i in _parts().size():
+		if i >= old.size() or _parts()[i] != old[i]:
+			changed.append(i)
+	return _fault_of(before, changed)
+
+## `_group_fault()`, and the corner cap when no part was added.
+func _fault_of(before: Dictionary, changed: Array[int]) -> String:
+	var why: String = _group_fault(before, changed)
+	if why != "":
+		return why
+	var used: int = 0
+	var had: int = 0
+	for part: Dictionary in _parts():
+		used += StageDefScript.corner_count(part)
+	for part: Dictionary in before["parts"]:
+		had += StageDefScript.corner_count(part)
+	if used > StageDefScript.MAX_STAGE_CORNERS and used > had:
+		return _trf("STAGE_EDITOR_SHAPE_STAGE_CORNERS", StageDefScript.MAX_STAGE_CORNERS)
+	return ""
+
+## Whether `_mirror()` would be refused, the stage left as it is.
+func _mirror_trial(before: Dictionary) -> String:
+	var plain: Dictionary = working_def()
+	var why: String = _mirror(before)
+	_def = plain
+	return why
+
+## `_mirror()`, taking the whole edit back to `before` when it is refused.
+func _mirror_refused(before: Dictionary) -> bool:
+	var why: String = _mirror(before)
+	if why == "":
+		return false
+	_def = before.duplicate(true)
+	_fix_selection()
+	_refuse(why)
+	return true
+
+## Mirrors the selection in place, about the upright line through its middle.
+## One undo step; false when nothing changes or a limit refuses it.
+func flip_selection() -> bool:
+	_apply_pending_angle()
+	_end_drag()
+	_path_for = -1
+	if _sel_kind == "":
+		return false
+	var parts: Array[int] = _picked_parts()
+	var markers: Array[Dictionary] = selected_items().filter(func(item: Dictionary) -> bool: return item["kind"] != "part")
+	var boxes: Array[Rect2] = []
+	for i in parts:
+		boxes.append(_part_box(_parts()[i]))
+	for item: Dictionary in markers:
+		boxes.append(_item_box(item["kind"], item["index"]))
+	if boxes.is_empty():
+		return false
+	var box: Rect2 = boxes[0]
+	for other: Rect2 in boxes:
+		box = box.merge(other)
+	var axis: float = snappedf(box.position.x + box.end.x, 0.001) * 0.5
+	var before: Dictionary = working_def()
+	var same: bool = true
+	for i in parts:
+		_parts()[i] = StageMirrorScript.part(_parts()[i], axis)
+		same = same and StageMirrorScript.same(_parts()[i], before["parts"][i])
+	for item: Dictionary in markers:
+		var list: Array = _markers(item["kind"])
+		var at: Array = list[item["index"]]
+		list[item["index"]] = StageMirrorScript.item(at, axis)
+		same = same and StageMirrorScript.same(list[item["index"]], at)
+	if same:
+		_def = before
+		return false
+	var why: String = _fault_of(before, parts)
+	if why != "":
+		_def = before
+		_refuse(why)
+		_refresh()
+		return false
+	_clear_refusal()
+	var done: bool = _record_mirrored(before)
+	_refresh()
+	return done
+
+## Replaces what is right of x = 0 with the mirror of what is left of it; what
+## is centred on the line, and the kill floor, stay. One undo step; false when
+## the halves match already or a limit refuses it.
+func copy_left_to_right() -> bool:
+	_apply_pending_angle()
+	_end_drag()
+	_path_for = -1
+	var before: Dictionary = working_def()
+	var matched: bool = true
+	var changed: Array[int] = []
+	for list: String in ["parts", "spawns", "weapon_spawns"]:
+		var kept: Array = []
+		var copies: Array = []
+		for what: Variant in _def[list]:
+			var floor_line: bool = list == "parts" and what["type"] == StageDefScript.KILL_FLOOR
+			var x: float = 0.0 if floor_line else (_part_box(what).get_center().x if list == "parts" else float(what[0]))
+			if x > LINE_SLACK:
+				continue
+			kept.append(what)
+			if x < -LINE_SLACK:
+				copies.append(StageMirrorScript.item(what))
+		if list == "parts":
+			changed.assign(range(kept.size(), kept.size() + copies.size()))
+		kept.append_array(copies)
+		matched = matched and _same_items(kept, _def[list])
+		_def[list] = kept
+	if matched:
+		_def = before
+		return false
+	var why: String = _fault_of(before, changed)
+	if why != "":
+		_def = before
+		_refuse(why)
+		_refresh()
+		return false
+	_clear_refusal()
+	_clear_selection()
+	_record(before)
+	_refresh()
+	return true
+
+## Whether two lists hold the same things, in whatever order.
+static func _same_items(a: Array, b: Array) -> bool:
+	if a.size() != b.size():
+		return false
+	var left: Array = b.duplicate()
+	for what: Variant in a:
+		var found: int = -1
+		for k in left.size():
+			if found < 0 and StageMirrorScript.same(what, left[k]):
+				found = k
+		if found < 0:
+			return false
+		left.remove_at(found)
 	return true
 
 ## Every shortcut, one a line.
@@ -3298,7 +3599,7 @@ func editor_state() -> Dictionary:
 	return {"def": working_def(), "key": _key, "dirty": _dirty, "tool": _tool, "part": _picked,
 		"view_center": _view_center, "zoom": _zoom, "selection": selection(),
 		"undo": _undo.duplicate(true), "redo": _redo.duplicate(true), "draft": _draft.duplicate(),
-		"pair_first": _pair_first.duplicate(), "clipboard": _clipboard.duplicate(true)}
+		"pair_first": _pair_first.duplicate(), "clipboard": _clipboard.duplicate(true), "mirror": _mirroring}
 
 ## Takes back what `editor_state()` gave.
 func restore(state: Dictionary) -> void:
@@ -3310,6 +3611,7 @@ func restore(state: Dictionary) -> void:
 	else:
 		set_tool(tool_name)
 	_clipboard = state.get("clipboard", {})
+	_mirroring = bool(state.get("mirror", false))
 	_draft = state.get("draft", PackedVector2Array())
 	_pair_first = state.get("pair_first", PackedVector2Array())
 	if not _pair_first.is_empty():
@@ -3552,6 +3854,8 @@ func _key_pressed(key: InputEventKey) -> bool:
 			toggle_one_way()
 		KEY_HOME:
 			frame_stage()
+		KEY_X:
+			set_mirror(not _mirroring)
 		KEY_DELETE, KEY_BACKSPACE:
 			# The hovered item only while the mouse is over the canvas, not the side panel.
 			var over_canvas: bool = get_viewport().gui_get_hovered_control() == null
@@ -3584,6 +3888,8 @@ func _draw_world() -> void:
 	var screen := Rect2(-SCREEN_SIZE * 0.5, SCREEN_SIZE)
 	_world.draw_rect(screen, Color(UiThemeScript.SKY, 0.8), false, 2.0 / _zoom)
 	_draw_text(screen.position + Vector2(6, -8) / _zoom, tr("STAGE_EDITOR_SCREEN_LABEL"), 16, UiThemeScript.SKY)
+	if _mirroring: # the centre line
+		_world.draw_dashed_line(Vector2(0, -StageDefScript.BOUNDS_Y), Vector2(0, StageDefScript.BOUNDS_Y), MIRROR_COLOR, 2.0 / _zoom, 14.0 / _zoom)
 	var hovered: Dictionary = item_at(_hover) if _hover_valid and _drag.is_empty() and _draft.is_empty() \
 			and _pair_first.is_empty() and not _preview else {}
 	var parts: Array = _parts()
@@ -4034,6 +4340,8 @@ func _build_toolbar() -> void:
 	second.add_theme_constant_override("separation", 6)
 	under.add_child(second)
 	for action: Array in [["BringFront", "STAGE_EDITOR_FRONT", bring_to_front], ["SendBack", "STAGE_EDITOR_TO_BACK", send_to_back],
+			["Mirror", "STAGE_EDITOR_MIRROR", func() -> void: set_mirror(not _mirroring)],
+			["FlipSelection", "STAGE_EDITOR_FLIP", flip_selection], ["CopyLeft", "STAGE_EDITOR_COPY_LEFT", copy_left_to_right],
 			["Keys", "STAGE_EDITOR_KEYS", show_keys]]:
 		var button: Button = ScreenKitScript.themed_button(tr(action[1]), UiThemeScript.SEG_BUTTON, action[0])
 		button.add_theme_font_size_override("font_size", 20)
@@ -4042,6 +4350,8 @@ func _build_toolbar() -> void:
 			get_viewport().gui_release_focus()
 			call.call())
 		second.add_child(button)
+		if action[0] == "Mirror":
+			_mirror_button = button
 
 func _build_panel() -> void:
 	var panel := PanelContainer.new()
@@ -4122,6 +4432,8 @@ func _refresh() -> void:
 	_crush = _crush_warnings()
 	if _preview_button != null:
 		_preview_button.theme_type_variation = UiThemeScript.SEG_BUTTON_ON if _preview else UiThemeScript.SEG_BUTTON
+	if _mirror_button != null:
+		_mirror_button.theme_type_variation = UiThemeScript.SEG_BUTTON_ON if _mirroring else UiThemeScript.SEG_BUTTON
 	if _status_label != null:
 		_status_label.text = _status_line()
 		_counts_label.text = _counts_line()
