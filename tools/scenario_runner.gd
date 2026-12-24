@@ -1552,6 +1552,7 @@ const SCENARIO_NAMES: PackedStringArray = [
 	"stage_editor_setup_fits_1409",
 	"online_remote_custom_stage_setup_1409",
 	"large_custom_stage_player_minimum_1409",
+	"large_stage_alone_with_few_players_1409",
 ]
 const ANGLE_TOLERANCE: float = 0.01
 const ROTATION_TOLERANCE: float = 0.001
@@ -5078,6 +5079,8 @@ func _run_scenario(name: String) -> Array[String]:
 			return await _scenario_stage_editor_setup_fits_1409()
 		"stage_editor_setup_test_play_1409":
 			return await _scenario_stage_editor_setup_test_play_1409()
+		"large_stage_alone_with_few_players_1409":
+			return _scenario_large_stage_alone_with_few_players_1409()
 		"online_remote_custom_stage_setup_1409":
 			return await _scenario_online_remote_custom_stage_setup_1409()
 		"large_custom_stage_player_minimum_1409":
@@ -78180,7 +78183,7 @@ func _scenario_stage_editor_old_stage_unchanged_1409() -> Array[String]:
 		var stage: Node2D = await _round_stage_1409(def, index)
 		if stage.get("view_size") != Vector2(1600, 900) or stage.is_large():
 			failures.append("an old stage's view is %s" % stage.get("view_size"))
-		if stage.get("mode_weights") != {"_other": 0.3, "stock": 4.0}:
+		if stage.get("mode_weights") != {"_other": 0.3, "sudden_death": 4.0}:
 			failures.append("an old stage's weights are %s" % [stage.get("mode_weights")])
 		var background: Node = stage.get_background()
 		var mood: Dictionary = Palette1409.mood_for_stage(index)
@@ -78404,12 +78407,13 @@ func _scenario_stage_editor_modes_1409() -> Array[String]:
 	_stage_editor_reset_1047()
 	var editor: Node = await _stage_editor_1047()
 	var offered: Array = editor.offered_modes()
-	if offered != ["king_of_the_hill", "sudden_death", "stock"]:
+	# Not Stock: it draws its stage evenly, so a tag only made the stage rarer elsewhere.
+	if offered != ["king_of_the_hill", "sudden_death"]:
 		failures.append("offered modes are %s" % [offered])
-	_one_step_1409(editor, failures, "a mode on", func() -> void: editor.set_mode("stock", true))
+	_one_step_1409(editor, failures, "a mode on", func() -> void: editor.set_mode("sudden_death", true))
 	_one_step_1409(editor, failures, "a second mode", func() -> void: editor.set_mode("king_of_the_hill", true))
-	_one_step_1409(editor, failures, "a mode off", func() -> void: editor.set_mode("stock", false))
-	if editor.set_mode("soccer", true) or editor.set_mode("hot_potato", true):
+	_one_step_1409(editor, failures, "a mode off", func() -> void: editor.set_mode("sudden_death", false))
+	if editor.set_mode("soccer", true) or editor.set_mode("stock", true) or editor.set_mode("hot_potato", true):
 		failures.append("a mode that is not offered was taken")
 	editor.show_setup()
 	if editor.find_child("Mode_soccer", true, false) != null:
@@ -78430,8 +78434,8 @@ func _scenario_stage_editor_modes_1409() -> Array[String]:
 	def["modes"] = ["soccer"]
 	CustomStages1047.save(def, PackedStringArray())
 	editor.open_key("Tagged")
-	editor.set_mode("stock", true)
-	editor.set_mode("stock", false)
+	editor.set_mode("sudden_death", true)
+	editor.set_mode("sudden_death", false)
 	if editor.working_def().get("modes") != ["soccer"]:
 		failures.append("an unoffered tag became %s" % [editor.working_def().get("modes")])
 	editor.queue_free()
@@ -78472,7 +78476,7 @@ func _scenario_stage_editor_setup_test_play_1409() -> Array[String]:
 	var editor: Node = await _stage_editor_1047()
 	editor.set_stage_size(true)
 	editor.set_sky("forest")
-	editor.set_mode("stock", true)
+	editor.set_mode("sudden_death", true)
 	var def: Dictionary = editor.working_def()
 	var depth: int = editor.undo_depth()
 	if editor.test_play() != "":
@@ -78490,7 +78494,7 @@ func _scenario_stage_editor_setup_test_play_1409() -> Array[String]:
 	if rm.stage_scenes.size() != 1 or not rm._stage_rotation.stage_allowed(0) or played.get("view_size") != Vector2(2240, 1260):
 		failures.append("a test play of a Large stage does not allow it alone")
 	if played.get("sky_preset") != "forest" or played.get("background_dressing") != false \
-			or played.get("mode_weights") != {"_other": 0.3, "stock": 4.0}:
+			or played.get("mode_weights") != {"_other": 0.3, "sudden_death": 4.0}:
 		failures.append("the packed rotation scene lost a setting")
 	played.free()
 	await _teardown(rig["stage"], false)
@@ -78563,3 +78567,35 @@ func _scenario_large_custom_stage_player_minimum_1409() -> Array[String]:
 	CustomStages1047.dir_override = ""
 	_scenario_completed = true
 	return failures
+
+## With only a large stage switched on and too few players for it, the rotation
+## plays it, rather than a stage that is off or nothing at all.
+func _scenario_large_stage_alone_with_few_players_1409() -> Array[String]:
+	var failures: Array[String] = []
+	var settings: RefCounted = (load("res://scripts/HostSettings.gd") as GDScript).new()
+	settings.persist = false
+	var rotation: RefCounted = StageRotationScript361.new()
+	rotation.settings = settings
+	rotation.scenes = _real_stage_scenes_361()
+	rotation.round_player_count = 2
+	rotation.rng = RandomNumberGenerator.new()
+	rotation.rng.seed = 7
+	var large: int = -1
+	for i in rotation.scenes.size():
+		# A large stage Classic plays (some are Soccer's alone).
+		if large < 0 and i > 0 and rotation.stage_is_large(i) \
+				and settings.is_stage_enabled_for(rotation.mode_id, HostSettingsScriptDemo361.name_of(rotation.scenes[i].resource_path)):
+			large = i
+	for i in rotation.scenes.size():
+		if i != large:
+			settings.set_stage_enabled(HostSettingsScriptDemo361.name_of(rotation.scenes[i].resource_path), false)
+	var seen: Dictionary = {}
+	rotation.stage_index = -1
+	for _round in 6:
+		rotation.stage_index = rotation.next_stage_index()
+		seen[rotation.stage_index] = true
+	if large < 0 or seen.keys() != [large]:
+		failures.append("dealt %s with only stage %d on" % [seen.keys(), large])
+	_scenario_completed = true
+	return failures
+

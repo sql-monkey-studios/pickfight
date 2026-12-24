@@ -587,11 +587,13 @@ func _set_background(key: String, value: Variant) -> bool:
 
 ## The modes a custom stage can be tagged with: those the host can pick that
 ## need nothing a stage file cannot hold. Soccer and Capture the Flag play only
-## stages with goals or bases (`needs_own_stages()`), so they are left out.
+## stages with goals or bases (`needs_own_stages()`), so they are left out, and
+## Stock draws its stage evenly (`resolve_stock_pin()`), so a tag cannot favour one.
 static func offered_modes() -> Array[String]:
 	var out: Array[String] = []
 	for id: String in GameModesScript.IDS:
-		if GameModesScript.selectable(id) and not GameModesScript.needs_own_stages(id):
+		if GameModesScript.selectable(id) and not GameModesScript.needs_own_stages(id) \
+				and id != GameModesScript.STOCK:
 			out.append(id)
 	return out
 
