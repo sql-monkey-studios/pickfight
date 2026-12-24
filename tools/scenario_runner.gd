@@ -1528,6 +1528,7 @@ const SCENARIO_NAMES: PackedStringArray = [
 	"custom_hazards_reset_each_round_1406",
 	"stage_editor_hazards_1406",
 	"stage_editor_hazard_warnings_1406",
+	"hazards_online_1406",
 ]
 const ANGLE_TOLERANCE: float = 0.01
 const ROTATION_TOLERANCE: float = 0.001
@@ -5012,6 +5013,8 @@ func _run_scenario(name: String) -> Array[String]:
 			return await _scenario_stage_editor_hazards_1406()
 		"stage_editor_hazard_warnings_1406":
 			return await _scenario_stage_editor_hazard_warnings_1406()
+		"hazards_online_1406":
+			return await _scenario_hazards_online_1406()
 		_:
 			return ["unknown scenario '%s'" % name]
 ## AC-1: for a spread of input vectors, the weapon's world angle equals the
@@ -75974,5 +75977,112 @@ func _scenario_stage_editor_hazard_warnings_1406() -> Array[String]:
 	_stage_editor_reset_1047()
 	editor.queue_free()
 	CustomStages1047.dir_override = ""
+	_scenario_completed = true
+	return failures
+
+## Two part states as alike as the wire keeps them.
+func _same_1406(a: Array, b: Array) -> bool:
+	if a.size() != b.size():
+		return false
+	for i in a.size():
+		if a[i] is Vector2 and b[i] is Vector2:
+			if (a[i] as Vector2).distance_to(b[i]) > 1.0:
+				return false
+		elif a[i] is Color and b[i] is Color:
+			var d: Color = (a[i] as Color) - (b[i] as Color)
+			if absf(d.r) + absf(d.g) + absf(d.b) + absf(d.a) > 0.05:
+				return false
+		elif a[i] is float or a[i] is int:
+			if absf(float(a[i]) - float(b[i])) > 0.05:
+				return false
+		elif a[i] != b[i]:
+			return false
+	return true
+
+## An Online joiner builds the same hazards and floors from the host's
+## definition, and they break, fall and come back with the host's.
+func _scenario_hazards_online_1406() -> Array[String]:
+	var failures: Array[String] = []
+	var rig: Dictionary = {"nodes": [], "relay": null}
+	var custom_id: int = RemoteClientScript241.stage_paths().size()
+	var tipped: Dictionary = _part_1406("Spikes", [-400.0, 174.0], {}, [96.0, 28.0])
+	tipped["rotation"] = 15.0
+	var def: Dictionary = _shape_def_1401([tipped,
+		_part_1406("Saw", [0.0, -600.0], {"radius": 48.0, "travel": [300.0, 0.0]}),
+		_part_1406("FallingRock", [300.0, -700.0], {"interval_sec": 30.0, "warning_sec": 1.0}),
+		_part_1406("BreakableWall", [-500.0, 0.0], {"toughness": 40.0}, [32.0, 200.0]),
+		_part_1406("CollapsingFloor", [-200.0, -200.0], {"trigger": "timed", "collapse_after_sec": 5.0}, [160.0, 24.0]),
+		_part_1406("CrumblingLedge", [600.0, -200.0], {"warn_sec": 0.5, "away_sec": 1.0}, [160.0, 24.0])], "Online hazards")
+	var client: Node = await _rc_client_241(rig, "ws://127.0.0.1:1")
+	client._on_host_text(JSON.stringify({"t": "stage_def", "id": custom_id, "def": def}))
+	_pf_feed_976(client, _rc_world_241(custom_id, 1))
+	await process_frame
+	var holder := SubViewport.new()
+	holder.world_2d = World2D.new()
+	get_root().add_child(holder)
+	var host_stage: Node2D = StageBuilder1049.build(def)["stage"]
+	host_stage.set("stage_index", custom_id)
+	holder.add_child(host_stage)
+	await physics_frame
+	var pairs: Array = []
+	for i in range(1, 7):
+		var node: Node2D = host_stage.get_node("Part%d" % i)
+		var copy: Node2D = client.part_node(NetSyncScript976.part_id(host_stage, node)) as Node2D
+		if copy == null:
+			copy = client.find_child("Part%d" % i, true, false) as Node2D
+		if copy == null:
+			failures.append("the client has no Part%d" % i)
+			continue
+		if copy.get_script() != node.get_script() or copy.position.distance_to(node.position) > 2.0 \
+				or absf(angle_difference(copy.rotation, node.rotation)) > 0.001 or copy.get("size") != node.get("size") \
+				or copy.get("radius") != node.get("radius"):
+			failures.append("%s: the client's is at %s, the host's at %s" % [node.name, copy.position, node.position])
+		pairs.append([node, copy])
+	if pairs.size() != 6:
+		holder.queue_free()
+		await _rc_close_241(rig)
+		return failures
+	var feed_and_check := func(what: String) -> void:
+		var world: Dictionary = _rc_world_241(custom_id, 1)
+		var sent: Array = []
+		for k in range(1, 6): # the spikes send nothing
+			sent.append({"part_id": NetSyncScript976.part_id(host_stage, pairs[k][0]), "state": NetSyncScript976.part_state(pairs[k][0])})
+		world["parts"] = sent
+		_pf_feed_976(client, world)
+		for k in range(1, 6):
+			if not _same_1406(NetSyncScript976.part_state(pairs[k][1]), NetSyncScript976.part_state(pairs[k][0])):
+				failures.append("%s: %s is %s on the client, %s on the host" % [what, pairs[k][0].name,
+					NetSyncScript976.part_state(pairs[k][1]), NetSyncScript976.part_state(pairs[k][0])])
+	var seen := func(k: int, path: String) -> Variant: return NetSyncScript976.read(pairs[k][1], [path])[0]
+	var wall: Node2D = pairs[3][0]
+	var rock: Node2D = pairs[2][0]
+	var ledge: Node2D = pairs[5][0]
+	var player: RigidBody2D = _spawn_player(host_stage, Vector2(600, -240))
+	wall.take_projectile_hit(100.0)
+	rock.drop_now()
+	await _await_ticks(45)
+	feed_and_check.call("broken and warned")
+	if seen.call(3, "_visual:visible") != false or ledge.is_solid() or seen.call(2, "_marker:visible") != true \
+			or (seen.call(5, "_visual:color") as Color).a > 0.5:
+		failures.append("the client shows: wall %s, warning %s, ledge %s" % [seen.call(3, "_visual:visible"),
+			seen.call(2, "_marker:visible"), seen.call(5, "_visual:color")])
+	player.queue_free()
+	await _await_ticks(30)
+	feed_and_check.call("falling")
+	if rock.state_name() != "falling" or seen.call(2, "_rock:visible") != true:
+		failures.append("the rock is %s, the client's visible %s" % [rock.state_name(), seen.call(2, "_rock:visible")])
+	await _await_ticks(270)
+	feed_and_check.call("collapsed and returned")
+	if seen.call(4, "_visual:visible") != false or not ledge.is_solid() or (seen.call(5, "_visual:color") as Color).a < 0.9:
+		failures.append("the client shows: floor %s, ledge %s" % [seen.call(4, "_visual:visible"), seen.call(5, "_visual:color")])
+	var bad: Array = [_part_1406("Spikes", [0.0, 0.0], {"damage": 100.0}, [96.0, 28.0]), _part_1406("FallingRock", [0.0, 0.0], {"interval_sec": 0.1})]
+	for i in bad.size():
+		client._on_host_text(JSON.stringify({"t": "stage_def", "id": custom_id + 1 + i, "def": _shape_def_1401([bad[i]], "Bad")}))
+		if client._custom_stages.has(custom_id + 1 + i):
+			failures.append("the client kept hostile definition %d" % i)
+	if ControllerServerScript.PROTOCOL_VERSION < 11:
+		failures.append("protocol %d: a joiner from before hazards would be let in" % ControllerServerScript.PROTOCOL_VERSION)
+	holder.queue_free()
+	await _rc_close_241(rig)
 	_scenario_completed = true
 	return failures

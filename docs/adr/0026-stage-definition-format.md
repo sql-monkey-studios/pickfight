@@ -372,3 +372,26 @@ bump; a schema 1 file still loads).
   and loses it at 300. Built-in belts run at 140 and 150.
 - **At least 32 by 8 px**, all four; ice, mud and strip have no settings.
 - **Online protocol 10.** A protocol 9 joiner refuses the new types.
+
+## Amendment: hazards and breakable floors (#1406)
+
+`Spikes`, `Saw`, `FallingRock`, `BreakableWall`, `CollapsingFloor` and
+`CrumblingLedge` are schema 2 parts (no schema bump; a schema 1 file still
+loads). Each is the built-in stages' own scene and script.
+
+- **Only place, size, angle and timing are settings.** Damage, knockback, hit
+  cooldown and shove speed are not params, so a file naming one is refused as an
+  unknown param. A wall's `toughness` is its HP, what it takes to break it.
+- **Limits.** Rocks come at least 3 s apart after at least 1 s of warning; a saw
+  takes at least 1 s each way; a floor or ledge warns for at least 0.5 s; a timed
+  floor holds for at least 5 s.
+- **Stacked hazards.** Each hazard has its own per-player cooldown, so several on
+  one spot would all land at once. A custom stage's hazards are `capped` (as its
+  wind is): they also share one grace per player, `DamageHazard.take_turn()`.
+  Built-in stages do not set it.
+- **A saw's whole travel stays in bounds**, like a mover's reach.
+- **Where a rock lands is not in the file.** The game finds it at each warning;
+  `StageDef.rock_landing()` finds the same place for the editor.
+- **A hazard on a spawn warns, and does not block a save.**
+- **Online protocol 11.** A protocol 10 joiner refuses the new types. They follow
+  the host's state (`NET_VARS`, #976).
