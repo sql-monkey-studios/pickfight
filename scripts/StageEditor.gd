@@ -3593,16 +3593,13 @@ func flip_selection() -> bool:
 	var box: Rect2 = _union(boxes)
 	var axis: float = snappedf(box.position.x + box.end.x, 0.001) * 0.5
 	var before: Dictionary = working_def()
-	var same: bool = true
 	for i in parts:
 		_parts()[i] = StageMirrorScript.part(_parts()[i], axis)
-		same = same and StageMirrorScript.same(_parts()[i], before["parts"][i])
 	for item: Dictionary in markers:
 		var list: Array = _markers(item["kind"])
-		var at: Array = list[item["index"]]
-		list[item["index"]] = StageMirrorScript.item(at, axis)
-		same = same and StageMirrorScript.same(list[item["index"]], at)
-	if same:
+		list[item["index"]] = StageMirrorScript.item(list[item["index"]], axis)
+	# Items that only changed places leave the stage as it was.
+	if LISTS.all(func(list: String) -> bool: return _same_items(_def[list], before[list])):
 		_def = before
 		return false
 	var why: String = _group_fault(before, parts)
@@ -3792,7 +3789,7 @@ func _guard_unsaved(action: Callable) -> void:
 ## Everything needed to come back exactly as left after a test round.
 func editor_state() -> Dictionary:
 	return {"def": working_def(), "key": _key, "dirty": _dirty, "tool": _tool, "part": _picked,
-		"view_center": _view_center, "zoom": _zoom, "selection": selection(),
+		"view_center": _view_center, "zoom": _zoom, "selection": selection(), "extra": _extra.duplicate(true),
 		"undo": _undo.duplicate(true), "redo": _redo.duplicate(true), "draft": _draft.duplicate(),
 		# By place in the stack: the copies are not the entries `_marks` knows.
 		"undo_kinds": _undo.map(_kind_of), "redo_kinds": _redo.map(_kind_of),
@@ -3827,6 +3824,7 @@ func restore(state: Dictionary) -> void:
 	if not sel.is_empty():
 		_sel_kind = String(sel.get("kind", ""))
 		_sel_index = int(sel.get("index", -1))
+		_extra.assign(state.get("extra", []))
 		_fix_selection()
 	set_view(state.get("view_center", Vector2.ZERO), float(state.get("zoom", 0.5)))
 	_refresh()

@@ -77169,14 +77169,21 @@ func _scenario_stage_editor_history_selection_1408() -> Array[String]:
 		editor.set_mirror(false)
 
 	# Flip swaps places between items: each stays the item it was.
-	place.call([0.0, 64.0, 400.0])
-	pick.call([0, 1])
+	place.call([0.0, 32.0, 96.0, 400.0])
+	pick.call([0, 1, 2])
 	editor.flip_selection()
-	pick.call([0])
+	pick.call([2])
 	for step: Callable in [editor.undo, editor.redo]:
 		step.call()
-		if picked.call() != [0]:
+		if picked.call() != [2]:
 			failures.append("across Flip, %s is selected of %s" % [picked.call(), left.call()])
+
+	# A test play keeps the whole of a selection.
+	place.call([0.0, 64.0, 128.0])
+	pick.call([0, 2])
+	editor.restore(editor.editor_state())
+	if picked.call() != [0, 2]:
+		failures.append("after a test play %s is selected, not [0, 2]" % [picked.call()])
 
 	# A change of order undone leaves no trace on a later, different step.
 	place.call([0.0])
@@ -77766,6 +77773,17 @@ func _scenario_stage_editor_mirror_once_1408() -> Array[String]:
 	if tried < 22:
 		failures.append("only %d part types were tried" % tried)
 
+	# Flipping what is already its own mirror is no edit.
+	editor.new_stage()
+	editor.set_tool("select")
+	for x: float in [-304.0, -104.0]:
+		editor.add_weapon_spawn(Vector2(x, -304))
+	editor.select_items([_item_1408("weapon_spawn", 0), _item_1408("weapon_spawn", 1)])
+	var steps: int = editor.undo_depth()
+	var held: Dictionary = editor.working_def()
+	if editor.flip_selection() or editor.undo_depth() != steps or editor.working_def() != held:
+		failures.append("flipping a symmetric pair made a step: %s" % [editor.working_def()["weapon_spawns"]])
+
 	# Past the spawn cap the copy is refused whole.
 	editor.new_stage()
 	for i in 5:
@@ -78035,6 +78053,14 @@ func _scenario_stage_editor_mirror_edges_1408() -> Array[String]:
 	if swung.size() != 3 or swung[0].y < 0.2 or swung[1].distance_to(swung[0]) > 0.001 \
 			or swung[2].distance_to(Vector2(swung[0].x, -swung[0].y)) > 0.01:
 		failures.append("sweep_reverse unset, off and on points %s" % [swung])
+	# Only a reversed sweep is written, so an older build reads every other fan.
+	var written: Array = StageDef1049.to_json_data(StageDef1049.validate(old).get("def", {})).get("parts", [])
+	var keys: Array = written.filter(func(part: Dictionary) -> bool: return part["type"] == "Fan") \
+			.map(func(part: Dictionary) -> Variant: return (part["params"] as Dictionary).get("sweep_reverse"))
+	if keys != [null, null, true]:
+		failures.append("sweep_reverse is written as %s" % [keys])
+	if ControllerServerScript.PROTOCOL_VERSION < 13:
+		failures.append("protocol %d: a joiner from before reversed sweeps would be let in" % ControllerServerScript.PROTOCOL_VERSION)
 	editor.queue_free()
 	await process_frame
 	CustomStages1047.dir_override = ""
