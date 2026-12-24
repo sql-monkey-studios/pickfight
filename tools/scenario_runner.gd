@@ -69646,7 +69646,7 @@ func _scenario_stage_editor_palette_place_tune_undo_1398() -> Array[String]:
 	var failures: Array[String] = []
 	_stage_editor_reset_1047()
 	var editor: Node = await _stage_editor_1047()
-	if editor.palette_tabs() != ["Terrain", "Movers", "Launch", "Surfaces", "Hazards", "Markers"] or editor.palette_items("Markers") != ["Spawn", "WeaponSpawn"] or editor.palette_items("Terrain") != ["Platform", "Ramp", "Triangle", "Circle", "HalfCircle", "RoundedSlab", "PolygonTool", "FreehandTool"]:
+	if editor.palette_tabs() != ["Terrain", "Movers", "Launch", "Surfaces", "Hazards", "Markers"] or editor.palette_items("Markers") != ["Goal", "Base", "Flag", "BallSpawn", "HillSpot", "Spawn", "WeaponSpawn"] or editor.palette_items("Terrain") != ["Platform", "Ramp", "Triangle", "Circle", "HalfCircle", "RoundedSlab", "PolygonTool", "FreehandTool"]:
 		failures.append("tabs %s, terrain %s, markers %s" % [editor.palette_tabs(), editor.palette_items("Terrain"), editor.palette_items("Markers")])
 	(editor.find_child("Tab_Launch", true, false) as Button).pressed.emit()
 	var item: Button = editor.find_child("Item_BouncePad", true, false) as Button
@@ -69801,6 +69801,8 @@ func _scenario_stage_editor_every_placeable_part_1398() -> Array[String]:
 			editor.open_key(saved["key"])
 			if editor.working_def() != def:
 				failures.append("%s: reopened as %s, saved %s" % [type, editor.working_def(), def])
+		if bool(entry.get("mode_object", false)):
+			_more_of_1410(editor, type, failures)
 		editor.queue_free()
 		await process_frame
 	if tried < 2:
@@ -69808,6 +69810,30 @@ func _scenario_stage_editor_every_placeable_part_1398() -> Array[String]:
 	CustomStages1047.dir_override = ""
 	_scenario_completed = true
 	return failures
+
+## With one `type` mode object on stage (#1410): a goal, base or flag takes a
+## second, for the other team, and no third; a stage has one ball; it takes more
+## hill spots.
+func _more_of_1410(editor: Node, type: String, failures: Array[String]) -> void:
+	var click := func(at: Vector2) -> bool:
+		var had: int = (editor.working_def()["parts"] as Array).size()
+		_editor_click_1398(editor, at)
+		return (editor.working_def()["parts"] as Array).size() != had
+	editor.pick_part(type)
+	if type == "BallSpawn":
+		_refused_1408(editor, failures, "a second ball", click.bind(Vector2(256, -300)), "STAGE_EDITOR_ONE_BALL")
+		return
+	if not bool(click.call(Vector2(256, -300))):
+		failures.append("%s: a second was refused: %s" % [type, editor.message_text()])
+		return
+	if type == "HillSpot":
+		return
+	# The first is its side's (right of the middle is blue), the second the other.
+	var parts: Array = editor.working_def()["parts"]
+	var first: String = "blue" if parts[2]["pos"][0] > 0.5 else "red"
+	if parts[2]["params"]["team"] != first or parts[3]["params"]["team"] != ("red" if first == "blue" else "blue"):
+		failures.append("%s: the teams are %s and %s" % [type, parts[2]["params"]["team"], parts[3]["params"]["team"]])
+	_refused_1408(editor, failures, "a third " + type, click.bind(Vector2(-256, -300)), "STAGE_EDITOR_ONE_" + type.to_upper())
 
 ## The canvas draws each part with the size, place and angle the builder gives
 ## its node; a rotated part is picked along its angle, has its resize handles
@@ -72947,7 +72973,7 @@ func _scenario_stage_editor_weapon_spawns_1402() -> Array[String]:
 	# The palette's item: place one.
 	(editor.find_child("Tab_Markers", true, false) as Button).pressed.emit()
 	var item: Button = editor.find_child("Item_WeaponSpawn", true, false) as Button
-	if editor.palette_items("Markers") != ["Spawn", "WeaponSpawn"] or item == null or not item.visible or item.icon == null \
+	if editor.palette_items("Markers") != ["Goal", "Base", "Flag", "BallSpawn", "HillSpot", "Spawn", "WeaponSpawn"] or item == null or not item.visible or item.icon == null \
 			or item.icon == editor.item_icon("Spawn"):
 		failures.append("the Markers tab has %s" % [editor.palette_items("Markers")])
 		editor.queue_free()
@@ -76951,23 +76977,28 @@ func _scenario_stage_editor_multiselect_1408() -> Array[String]:
 			var part: Dictionary = now["parts"][2]
 			var spun: bool = not bool(StageDef1049.CATALOGUE[type]["rotatable"]) or is_equal_approx(float(part.get("rotation", 0.0)), float(was["parts"][2].get("rotation", 0.0)) + 15.0)
 			return absf(turned - 15.0) < 0.01 and spun)
-		var one_only: bool = type == "StageGust"
+		# A stage has one gust and one ball (#1410); a goal, base or flag is
+		# copied for the other team.
+		var one_only: String = {"StageGust": "STAGE_EDITOR_WIND_ONE_GUST", "BallSpawn": "STAGE_EDITOR_ONE_BALL"}.get(type, "")
+		var sided: bool = (StageDef1049.CATALOGUE[type]["params"] as Dictionary).has("team")
+		var other := func(now: Dictionary) -> bool:
+			return not sided or now["parts"][3]["params"]["team"] != now["parts"][2]["params"]["team"]
 		editor.select_items(group)
-		if one_only:
-			_refused_1408(editor, failures, type + " duplicate", editor.duplicate_selected, "STAGE_EDITOR_WIND_ONE_GUST")
+		if one_only != "":
+			_refused_1408(editor, failures, type + " duplicate", editor.duplicate_selected, one_only)
 		else:
 			_step_1408(editor, failures, type + " duplicate", editor.duplicate_selected, func(_was: Dictionary, now: Dictionary) -> bool:
-				return _counts_1408(now) == [4, 10, 2] and now["parts"][3]["type"] == type and editor.selected_items().size() == 3)
+				return _counts_1408(now) == [4, 10, 2] and now["parts"][3]["type"] == type and editor.selected_items().size() == 3 and other.call(now))
 		editor.select_items(group)
 		var at_depth: int = editor.undo_depth()
 		if not editor.copy_selected() or editor.undo_depth() != at_depth:
 			failures.append("%s: not copied" % type)
-		if one_only:
-			_refused_1408(editor, failures, type + " paste", editor.paste.bind(Vector2(0, -704)), "STAGE_EDITOR_WIND_ONE_GUST")
+		if one_only != "":
+			_refused_1408(editor, failures, type + " paste", editor.paste.bind(Vector2(0, -704)), one_only)
 		else:
 			_step_1408(editor, failures, type + " paste", editor.paste.bind(Vector2(0, -704)), func(was: Dictionary, now: Dictionary) -> bool:
 				var off: Vector2 = _places_1408(now)[3] - _places_1408(was)[2]
-				return _counts_1408(now) == [4, 10, 2] and off.y < -100.0 and off == editor.snap(off))
+				return _counts_1408(now) == [4, 10, 2] and off.y < -100.0 and off == editor.snap(off) and other.call(now))
 		editor.select_items(group)
 		_step_1408(editor, failures, type + " delete", editor.delete_selected, func(_was: Dictionary, now: Dictionary) -> bool:
 			return _counts_1408(now) == [2, 8, 0])
@@ -77526,8 +77557,8 @@ func _alike_1408(a: Dictionary, b: Dictionary) -> bool:
 
 ## What in `def` has no counterpart across x = 0, or "" when both halves match.
 func _lopsided_1408(def: Dictionary) -> String:
-	var left: Array = (def["parts"] as Array).filter(func(p: Dictionary) -> bool: return not p["type"] in ["KillFloor", "StageGust"])
-	var spare: Array = left.map(func(p: Dictionary) -> Dictionary: return _look_1408(p, -1.0))
+	var left: Array = (def["parts"] as Array).filter(func(p: Dictionary) -> bool: return not p["type"] in ["KillFloor", "StageGust", "BallSpawn"])
+	var spare: Array = left.map(func(p: Dictionary) -> Dictionary: return _look_1408(_other_side_1410(p), -1.0))
 	for part: Dictionary in left:
 		var look: Dictionary = _look_1408(part, 1.0)
 		var found: int = -1
@@ -77550,6 +77581,15 @@ func _lopsided_1408(def: Dictionary) -> String:
 				return "no mirror of the %s at %s" % [list, p]
 			points.remove_at(at)
 	return ""
+
+## `part` as its mirror image across x = 0 must be: a goal, base or flag off the
+## line belongs to the other team (#1410).
+func _other_side_1410(part: Dictionary) -> Dictionary:
+	if not (StageDef1049.CATALOGUE[part["type"]]["params"] as Dictionary).has("team") or absf(part["pos"][0]) <= 0.5:
+		return part
+	var out: Dictionary = part.duplicate(true)
+	out["params"]["team"] = "blue" if StageDef1049.setting(part, "team") == "red" else "red"
+	return out
 
 ## Runs `action`, which must be one undo step leaving a valid stage whose halves
 ## match; an undo takes it back and a redo brings it again.
@@ -77836,9 +77876,14 @@ func _scenario_stage_editor_mirror_once_1408() -> Array[String]:
 		while editor.working_def() != was:
 			editor.undo()
 		# A stage gust is stage-wide: it stays, and only the markers are copied.
-		var parts_after: int = 3 if type == "StageGust" else 4
-		_step_1408(editor, failures, type + " copied across", editor.copy_left_to_right, func(_old: Dictionary, now: Dictionary) -> bool:
-			return _lopsided_1408(now) == "" and _counts_1408(now)[0] == parts_after and _counts_1408(now).slice(1) == [10, 2])
+		# So does the ball, as a stage has one (#1410); a goal, base or flag is
+		# red on the left and blue on the right.
+		var parts_after: int = 3 if type in ["StageGust", "BallSpawn"] else 4
+		_step_1408(editor, failures, type + " copied across", editor.copy_left_to_right, func(old: Dictionary, now: Dictionary) -> bool:
+			var sides: bool = (now["parts"] as Array).all(func(p: Dictionary) -> bool:
+				return not (p.get("params", {}) as Dictionary).has("team") or p["params"]["team"] == ("red" if p["pos"][0] < 0.0 else "blue"))
+			var ball_stays: bool = type != "BallSpawn" or now["parts"][2] == old["parts"][2]
+			return _lopsided_1408(now) == "" and sides and ball_stays and _counts_1408(now)[0] == parts_after and _counts_1408(now).slice(1) == [10, 2])
 		editor.redo()
 		var depth: int = editor.undo_depth()
 		if editor.copy_left_to_right() or editor.undo_depth() != depth:
@@ -78451,16 +78496,26 @@ func _scenario_stage_editor_modes_1409() -> Array[String]:
 	var editor: Node = await _stage_editor_1047()
 	var offered: Array = editor.offered_modes()
 	# Not Stock: it draws its stage evenly, so a tag only made the stage rarer elsewhere.
-	if offered != ["king_of_the_hill", "sudden_death"]:
+	if offered != ["king_of_the_hill", "sudden_death", "soccer", "capture_the_flag"]:
 		failures.append("offered modes are %s" % [offered])
 	_one_step_1409(editor, failures, "a mode on", func() -> void: editor.set_mode("sudden_death", true))
+	# #1410: King of the Hill, Soccer and Capture the Flag need their objects.
+	for id: String in ["king_of_the_hill", "soccer", "capture_the_flag"]:
+		var held: Dictionary = editor.working_def()
+		if editor.set_mode(id, true) or editor.working_def() != held or editor.message_text() != editor.missing_text(id) or editor.message_text() == "":
+			failures.append("%s with nothing placed: %s, said '%s'" % [id, editor.working_def().get("modes"), editor.message_text()])
+	_place_1408(editor, "HillSpot", Vector2(0, -200))
 	_one_step_1409(editor, failures, "a second mode", func() -> void: editor.set_mode("king_of_the_hill", true))
 	_one_step_1409(editor, failures, "a mode off", func() -> void: editor.set_mode("sudden_death", false))
-	if editor.set_mode("soccer", true) or editor.set_mode("stock", true) or editor.set_mode("hot_potato", true):
+	if editor.set_mode("stock", true) or editor.set_mode("hot_potato", true):
 		failures.append("a mode that is not offered was taken")
 	editor.show_setup()
-	if editor.find_child("Mode_soccer", true, false) != null:
-		failures.append("the popup offers Soccer")
+	if editor.find_child("Mode_stock", true, false) != null or editor.find_child("Mode_hot_potato", true, false) != null:
+		failures.append("the popup offers Stock or Hot Potato")
+	for id: String in ["soccer", "capture_the_flag"]:
+		var button: BaseButton = editor.find_child("Mode_" + id, true, false) as BaseButton
+		if button == null or not button.disabled:
+			failures.append("the popup does not show %s as out of reach" % id)
 	var box: BaseButton = editor.find_child("Mode_sudden_death", true, false) as BaseButton
 	if box == null:
 		failures.append("no Sudden Death button")
@@ -78474,12 +78529,12 @@ func _scenario_stage_editor_modes_1409() -> Array[String]:
 		failures.append("the modes reopened as %s" % [editor.working_def().get("modes")])
 	# A tag the editor does not offer stays through its edits.
 	var def: Dictionary = _stage_1409("Tagged")
-	def["modes"] = ["soccer"]
+	def["modes"] = ["stock"]
 	CustomStages1047.save(def, PackedStringArray())
 	editor.open_key("Tagged")
 	editor.set_mode("sudden_death", true)
 	editor.set_mode("sudden_death", false)
-	if editor.working_def().get("modes") != ["soccer"]:
+	if editor.working_def().get("modes") != ["stock"]:
 		failures.append("an unoffered tag became %s" % [editor.working_def().get("modes")])
 	editor.queue_free()
 	await process_frame

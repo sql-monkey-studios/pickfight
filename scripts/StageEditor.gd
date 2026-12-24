@@ -699,6 +699,7 @@ func show_setup() -> void:
 	_end_drag()
 	var column: VBoxContainer = _open_popup("Setup", SETUP_WIDTH_PX)
 	_setup = column
+	column.add_theme_constant_override("separation", 10) # fits 900 px in every language
 	ScreenKitScript.popup_head(column, tr("STAGE_EDITOR_SETUP"), 34, close_popup)
 	var sizes: HFlowContainer = _setup_row(column, "STAGE_EDITOR_SIZE")
 	_setup_button(sizes, "Size_normal", tr("STAGE_EDITOR_SIZE_NORMAL"), set_stage_size.bind(false))
@@ -4364,8 +4365,8 @@ func frame_stage() -> void:
 		elif StageDefScript.mover_reach(part).has_area(): # all it covers (#1404, a saw #1406)
 			var reach: Rect2 = StageDefScript.mover_reach(part)
 			points.append_array([reach.position, reach.end])
-		else:
-			points.append_array(StageDefScript.world_outline(part))
+		else: # a flag, ball or hill spot has no outline (#1410): its box
+			points.append_array(_outline_of(part))
 	for s: Variant in _spawns() + _weapon_spawns():
 		points.append(_vec(s))
 	if _def.has("size"): # a Large screen outline, and its label clear of the toolbars
@@ -4695,6 +4696,8 @@ func _draw_ghost() -> void:
 	var ghosted: Dictionary = {"type": shown["type"], "pos": shown["pos"], "size": shown["size"], "rotation": rad_to_deg(shown["angle"])}
 	var corners: PackedVector2Array = StageDefScript.geometry_corners(StageDefScript.part_geometry(ghosted)) \
 			if StageDefScript.is_wind(shown["type"]) else StageDefScript.world_outline(ghosted)
+	if corners.is_empty(): # a flag, ball or hill spot (#1410)
+		corners = StageDefScript.geometry_corners(StageDefScript.part_geometry(ghosted))
 	_world.draw_colored_polygon(corners, Color(StageDefScript.CATALOGUE[shown["type"]]["color"], 0.4))
 	corners.append(corners[0])
 	_world.draw_polyline(corners, SELECT_COLOR, 2.0 / _zoom)
