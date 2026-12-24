@@ -78191,7 +78191,9 @@ func _scenario_stage_editor_old_stage_unchanged_1409() -> Array[String]:
 		await _teardown(stage, false)
 	# Opened and saved again in the editor, the file is as it was.
 	_stages_dir_1047()
-	CustomStages1047.save(def, PackedStringArray())
+	var full: Dictionary = def.duplicate(true) # every setting written, as the editor writes them
+	full["parts"][1]["params"] = {"one_way": false}
+	CustomStages1047.save(full, PackedStringArray())
 	var before: String = FileAccess.get_file_as_string(CustomStages1047.path_of("Ledges"))
 	var editor: Node = await _stage_editor_1047()
 	editor.open_key("Ledges")
@@ -78277,11 +78279,11 @@ func _scenario_stage_editor_size_1409() -> Array[String]:
 	_stages_dir_1047()
 	_stage_editor_reset_1047()
 	var editor: Node = await _stage_editor_1047()
-	var floor_y: Callable = func() -> float: return float(editor.working_def()["parts"][1]["pos"][1])
+	var floor_y: Callable = func(on: Node) -> float: return float(on.working_def()["parts"][1]["pos"][1])
 	_one_step_1409(editor, failures, "Large", func() -> void: editor.set_stage_size(true))
 	if editor.stage_view_size() != Vector2(2240, 1260) or editor.working_def().get("size") != "large" \
-			or floor_y.call() != 900.0 or editor.weapon_warning_text() != "":
-		failures.append("Large: view %s, floor %s" % [editor.stage_view_size(), floor_y.call()])
+			or floor_y.call(editor) != 900.0 or editor.weapon_warning_text() != "":
+		failures.append("Large: view %s, floor %s" % [editor.stage_view_size(), floor_y.call(editor)])
 	var depth: int = editor.undo_depth()
 	if editor.set_stage_size(true) or editor.undo_depth() != depth:
 		failures.append("Large twice made a step")
@@ -78306,15 +78308,15 @@ func _scenario_stage_editor_size_1409() -> Array[String]:
 	CustomStages1047.save(def, PackedStringArray())
 	editor.open_key("Low floor")
 	_one_step_1409(editor, failures, "Large over a low floor", func() -> void: editor.set_stage_size(true))
-	if floor_y.call() != 700.0:
-		failures.append("the kill floor is at %s in a Large view" % floor_y.call())
+	if floor_y.call(editor) != 700.0:
+		failures.append("the kill floor is at %s in a Large view" % floor_y.call(editor))
 	if editor.status_text().contains(tr("STAGE_EDITOR_KILL_ON_SCREEN")):
 		failures.append("warned of a kill floor that is off screen")
 	editor.world_press(Vector2(0, 700))
 	editor.world_drag(Vector2(0, 500))
 	editor.world_release(Vector2(0, 500))
 	if not editor.status_text().contains(tr("STAGE_EDITOR_KILL_ON_SCREEN")):
-		failures.append("no warning for a kill floor at %s on a Large screen" % floor_y.call())
+		failures.append("no warning for a kill floor at %s on a Large screen" % floor_y.call(editor))
 	# A spawn inside the Large view only is off a Normal screen.
 	editor.new_stage()
 	editor.set_stage_size(true)
@@ -78411,9 +78413,9 @@ func _scenario_stage_editor_modes_1409() -> Array[String]:
 		failures.append("the popup offers Soccer")
 	var box: BaseButton = editor.find_child("Mode_sudden_death", true, false) as BaseButton
 	if box == null:
-		failures.append("no Sudden Death box")
+		failures.append("no Sudden Death button")
 	else:
-		box.button_pressed = true
+		box.pressed.emit()
 	editor.close_popup()
 	if editor.working_def().get("modes") != ["king_of_the_hill", "sudden_death"]:
 		failures.append("the modes are %s" % [editor.working_def().get("modes")])

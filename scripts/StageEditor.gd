@@ -91,6 +91,7 @@ const StageScript := preload("res://scripts/Stage.gd")
 const StageBackgroundScript := preload("res://scripts/StageBackground.gd")
 const StageBuilderScript := preload("res://scripts/StageBuilder.gd")
 const PaletteScript := preload("res://scripts/Palette.gd")
+const GameModesScript := preload("res://scripts/GameModes.gd")
 
 const TOOL_SELECT: String = "select"
 const TOOL_PLATFORM: String = "platform"
@@ -584,6 +585,36 @@ func _set_background(key: String, value: Variant) -> bool:
 	_refresh()
 	return true
 
+## The modes a custom stage can be tagged with: those the host can pick that
+## need nothing a stage file cannot hold. Soccer and Capture the Flag play only
+## stages with goals or bases (`needs_own_stages()`), so they are left out.
+static func offered_modes() -> Array[String]:
+	var out: Array[String] = []
+	for id: String in GameModesScript.IDS:
+		if GameModesScript.selectable(id) and not GameModesScript.needs_own_stages(id):
+			out.append(id)
+	return out
+
+## Tags or untags the stage for mode `id`, one undo step. Tags the editor does
+## not offer stay as they are.
+func set_mode(id: String, on: bool) -> bool:
+	_end_drag()
+	var modes: Array = (_def.get("modes", []) as Array).duplicate()
+	if not offered_modes().has(id) or on == modes.has(id):
+		return false
+	var before: Dictionary = working_def()
+	if on:
+		modes.append(id)
+	else:
+		modes.erase(id)
+	if modes.is_empty():
+		_def.erase("modes")
+	else:
+		_def["modes"] = modes
+	_record(before)
+	_refresh()
+	return true
+
 ## The size, background and modes, in one popup.
 func show_setup() -> void:
 	_apply_pending_angle()
@@ -609,6 +640,12 @@ func show_setup() -> void:
 	column.add_child(skyline)
 	_setup_button(skyline, "Shuffle", tr("STAGE_EDITOR_SHUFFLE"), shuffle_skyline)
 	_setup_button(skyline, "SkylineReset", tr("STAGE_EDITOR_SKYLINE_RESET"), reset_skyline)
+	var modes: HFlowContainer = _setup_row(column, "STAGE_EDITOR_MODES")
+	for id: String in offered_modes():
+		_setup_button(modes, "Mode_" + id, GameModesScript.display_name(id),
+			func() -> void: set_mode(id, not (_def.get("modes", []) as Array).has(id)))
+	column.add_child(ScreenKitScript.themed_label(tr("STAGE_EDITOR_MODES_NOTE"), TEXT_PX,
+		UiThemeScript.HINT_LABEL, HORIZONTAL_ALIGNMENT_LEFT, "ModesNote", TextServer.AUTOWRAP_WORD_SMART))
 	_sync_setup()
 	(sizes.find_child("Size_normal", true, false) as Button).grab_focus()
 
@@ -640,6 +677,8 @@ func _sync_setup() -> void:
 	var sky: String = (_def.get("background", {}) as Dictionary).get("sky", "")
 	for id: String in [""] + PaletteScript.SKIES.keys():
 		_show_chosen("Sky_" + (id if id != "" else "default"), id == sky)
+	for id: String in offered_modes():
+		_show_chosen("Mode_" + id, (_def.get("modes", []) as Array).has(id))
 
 func _show_chosen(button_name: String, chosen: bool) -> void:
 	var button: Button = _setup.find_child(button_name, true, false) as Button
