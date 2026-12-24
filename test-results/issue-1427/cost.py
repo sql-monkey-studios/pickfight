@@ -76,6 +76,8 @@ def inputs(data=HERE):
         alone = load(data, "capacity-relay-no-room.json")
         fixed = alone["relay_no_room"]["cpu_sec_per_sec"] if alone else ASSUMED["relay_fixed_cores"]
         per_room = ASSUMED["cores_per_room"]
+        if not alone:
+            missing.append("relay with no room (capacity-relay-no-room.json)")
         missing.append("relay cost per room (relay-4room.json)")
     matches = ASSUMED["matches_per_core"]
     m = load(data, "matches-per-core.json")

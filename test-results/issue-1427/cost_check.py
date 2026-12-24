@@ -8,7 +8,7 @@ folder, with the runs themselves (Godot, Docker) replaced by made-up results.
 cost.py then reads that folder. Nothing is measured or written in the repository.
 Expected values are worked by hand.
 """
-import contextlib, importlib.util, io, json, os, sys, tempfile
+import contextlib, importlib.util, io, json, os, sys, tempfile, types
 
 sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -70,6 +70,7 @@ def quietly(fn, *args):
     return out.getvalue()
 
 
+REAL_CORES_RUN = tool.cores_run
 tool.sh = lambda *cmd: "stub"
 tool.meta = lambda: {"command": "cost_check"}
 tool.alone, tool.capacity_run = fake_alone, fake_capacity_run
@@ -96,22 +97,36 @@ with tempfile.TemporaryDirectory(prefix="pf1427-cost-") as tmp:
         check("%s relay run is not used" % label, cost.inputs(tmp)[0]["relay_cores_per_room"], 0.05)
 
 # --- a matches-per-core run that broke ----------------------------------------
+# The real cores_run for the second match, its container and docker stubbed.
 
-for label, error, want in (("a broken run records no capacity", "no such container", 2),
-                           ("running out of memory is a capacity", "exited: OOMKilled=true", 1)):
+
+class DeadRun:
+    dir = "dead"
+
+    def container(self, name, *args, **kwargs):
+        tool.CONTAINERS.append("dead-" + name)
+
+    def box(self, name):
+        return "dead"
+
+    def wait_file(self, name, path, secs):
+        raise RuntimeError("no room code")
+
+    def close(self):
+        tool.CONTAINERS.clear()
+
+
+real = (tool.cores_run, tool.Run, tool.subprocess)
+for label, oom, want in (("a broken run records no capacity", "false", (2, False)),
+                         ("running out of memory is a capacity", "true", (1, True))):
     with tempfile.TemporaryDirectory(prefix="pf1427-cost-") as tmp:
-        tool.OUT = tmp
-
-        def third_dies(count, secs, error=error):
-            if count == 2 and "OOMKilled" in error or count == 3:
-                raise RuntimeError(error)
-            return fake_cores_run(count, secs)
-
-        tool.cores_run = third_dies
+        tool.OUT, tool.Run = tmp, DeadRun
+        state = types.SimpleNamespace(stdout="OOMKilled=%s exit=137" % oom)
+        tool.subprocess = types.SimpleNamespace(run=lambda *a, state=state, **k: state)
+        tool.cores_run = lambda count, secs: REAL_CORES_RUN(count, secs) if count == 2 else fake_cores_run(count, secs)
         quietly(tool.limits, 120, "cores")
-        check(label, (cost.inputs(tmp)[0]["matches_per_core"], os.path.exists(os.path.join(tmp, "matches-per-core.json"))),
-              (want, "OOMKilled" in error))
-    tool.cores_run = fake_cores_run
+        check(label, (cost.inputs(tmp)[0]["matches_per_core"], os.path.exists(os.path.join(tmp, "matches-per-core.json"))), want)
+tool.cores_run, tool.Run, tool.subprocess = real
 
 # --- a failed unlimited control run -------------------------------------------
 

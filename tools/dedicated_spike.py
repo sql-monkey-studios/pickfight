@@ -604,6 +604,12 @@ def box_result(run, name):
     return r
 
 
+def container_states():
+    """Whether each container ran out of memory; read before they are removed."""
+    return [subprocess.run(["docker", "inspect", n, "--format", "OOMKilled={{.State.OOMKilled}} exit={{.State.ExitCode}}"],
+                           capture_output=True, text=True).stdout.strip() for n in CONTAINERS]
+
+
 def limit_run(quota_ms, mem_mb, secs):
     """Topology C in one limited container: 2 probe clients on 25 ms legs + 6 bots."""
     run = Run()
@@ -630,9 +636,7 @@ def limit_run(quota_ms, mem_mb, secs):
                 "server": server, "clients": clients, "errors": run.errors(), "felt_p50": pct(felts, 0.5), "felt_n": len(felts),
                 "gap_p95": max([c["gap_p95"] for c in clients if c] or [-1]), "load_after": os.getloadavg()}
     except RuntimeError as e:
-        state = [subprocess.run(["docker", "inspect", n, "--format", "OOMKilled={{.State.OOMKilled}} exit={{.State.ExitCode}}"],
-                                capture_output=True, text=True).stdout.strip() for n in CONTAINERS]
-        raise RuntimeError("%s\n%s" % (e, state))
+        raise RuntimeError("%s\n%s" % (e, container_states()))
     finally:
         run.close()
 
@@ -667,6 +671,8 @@ def cores_run(count, secs):
                         "gap_p95": max([c["gap_p95"] for c in cs if c] or [-1])})
         return {"meta": meta(), "matches_on_one_core": count, "containers": out, "errors": run.errors(),
                 "load_after": os.getloadavg()}
+    except RuntimeError as e:
+        raise RuntimeError("%s\n%s" % (e, container_states()))
     finally:
         run.close()
 
