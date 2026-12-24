@@ -24,13 +24,17 @@ extends StaticBody2D
 ##   AWAY     -- collision off, visual dimmed. Returns to SOLID on its own
 ##               after `away_sec`; a body touching it again mid-cycle does
 ##               not restart anything -- the cycle runs to completion once
-##               it starts.
+##               it starts. A custom stage's ledge (`waits_for_room`, #1406)
+##               also waits until no fighter's body is inside its box: it can
+##               be large enough to pin or fling one by turning solid.
 ##
 ## Exports, and only these: a stage author sets numbers and never edits the
 ## sub-resources `_ready()` builds from them.
 @export var size: Vector2 = Vector2(200, 24)
 @export var warn_sec: float = 0.8
 @export var away_sec: float = 3.0
+## #1406: set on a custom stage (StageBuilder); see AWAY above.
+@export var waits_for_room: bool = false
 
 enum _LedgeState { SOLID, WARNING, AWAY }
 
@@ -147,6 +151,23 @@ func _physics_process(delta: float) -> void:
 			# done unconditionally rather than only when strictly needed.
 			_collision_shape.set_deferred("disabled", true)
 		_LedgeState.AWAY:
+			if waits_for_room and _fighter_inside():
+				return
 			_state = _LedgeState.SOLID
 			_visual.color = _solid_color
 			_collision_shape.set_deferred("disabled", false)
+
+## Whether a fighter's body overlaps the ledge's box; one only touching it does not.
+func _fighter_inside() -> bool:
+	var box := RectangleShape2D.new()
+	box.size = size - Vector2.ONE
+	var query := PhysicsShapeQueryParameters2D.new()
+	query.shape = box
+	query.transform = global_transform
+	query.collision_mask = _detector.collision_mask
+	# Room for every part and fighter a stage can hold: terrain shares the layer.
+	for hit: Dictionary in get_world_2d().direct_space_state.intersect_shape(query, 128):
+		var body: Object = hit.get("collider")
+		if body is Node and (body as Node).is_in_group("players"):
+			return true
+	return false

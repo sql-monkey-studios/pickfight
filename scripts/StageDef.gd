@@ -48,6 +48,14 @@ extends RefCounted
 ## change how a fighter standing on them moves. Which platform one lies on is not
 ## in the file (PatchSnap.gd works it out for the editor).
 ##
+## Hazards (#1406) are the entries with a "hazard": "spikes", the "saw" (its
+## size is its "radius"; "travel" is where it goes and back) and the falling
+## "rock" (placed at the top of its column). None is solid ground. Damage and
+## knockback are the parts' own and never settings; a custom stage's hazards
+## share a grace (DamageHazard.take_turn), so stacked ones cannot hit at once.
+## `hazard_area()` is where each can hurt. The breakables (BreakableWall,
+## CollapsingFloor, CrumblingLedge) are ordinary solid parts.
+##
 ## Weapon spawns (#1402) are optional points where pickups appear; without any
 ## they drop above the stage's centre. A normalised definition always has the
 ## list; `to_json_data()` writes it only when it holds something, so a file
@@ -57,6 +65,7 @@ extends RefCounted
 const GameModesScript := preload("res://scripts/GameModes.gd")
 const WindLimitsScript := preload("res://scripts/WindLimits.gd")
 const MovingPlatformScript := preload("res://scripts/MovingPlatform.gd")
+const FallingRockScript := preload("res://scripts/FallingRock.gd")
 
 const SCHEMA_VERSION: int = 2
 ## Schema 1 files still load (and are upgraded to SCHEMA_VERSION when read). They
@@ -141,6 +150,7 @@ const SWEEP_STEP_DEG: float = 3.0
 ##   color         its colour in the editor and the drawn preview
 ##   wind          set for a wind part (#1403): "tunnel", "fan" or "gust"
 ##   mover         set for a mover (#1404): "path" or "turn"
+##   hazard        set for a hazard (#1406): "spikes", "saw" or "rock"
 ##   patch         set for a surface patch (#1405), which the editor lays on platforms
 ##   icon          its palette icon
 ##   params        name -> spec. A spec's "type" is one of:
@@ -270,8 +280,50 @@ const CATALOGUE: Dictionary = {
 			"direction": {"type": "choice", "options": ["right", "left"], "values": [false, true], "default": "right",
 				"option_labels": ["STAGE_OPTION_RIGHT", "STAGE_OPTION_LEFT"], "prop": "reversed", "label": "STAGE_PARAM_BELT_DIRECTION"},
 			"speed": {"type": "number", "min": 40.0, "max": 240.0, "step": 10.0, "default": 140.0, "prop": "belt_speed", "label": "STAGE_PARAM_SPEED"}}},
+	"Spikes": {"scene": "res://scenes/parts/Spikes.tscn", "hazard": "spikes", "label": "STAGE_PART_SPIKES", "category": "Hazards",
+		"placeable": true, "sized": true, "rotatable": true, "shows_direction": true, "cost": 2, "default_size": Vector2(96, 28),
+		"min_size": Vector2(24, 16), "color": Color(0.85, 0.15, 0.05), "icon": "res://art/stage_parts/spikes.svg",
+		"params": {}},
+	"Saw": {"scene": "res://scenes/parts/Saw.tscn", "hazard": "saw", "label": "STAGE_PART_SAW", "category": "Hazards",
+		"placeable": true, "sized": false, "rotatable": false, "shows_direction": false, "cost": 3, "default_size": Vector2(56, 56),
+		"color": Color(0.85, 0.15, 0.05), "icon": "res://art/stage_parts/saw.svg",
+		"params": {
+			"radius": {"type": "number", "min": 16.0, "max": 96.0, "step": 4.0, "default": 28.0, "label": "STAGE_PARAM_RADIUS"},
+			"travel": {"type": "point", "min": Vector2(-800, -600), "max": Vector2(800, 600), "step": 8.0, "default": Vector2.ZERO,
+				"label": "STAGE_PARAM_TRAVEL_X", "label_y": "STAGE_PARAM_TRAVEL_Y"},
+			"travel_sec": {"type": "number", "min": 1.0, "max": 20.0, "step": 0.5, "default": 2.0, "prop": "one_way_sec", "label": "STAGE_PARAM_TRAVEL_SEC"}}},
+	"FallingRock": {"scene": "res://scenes/parts/FallingRock.tscn", "hazard": "rock", "label": "STAGE_PART_FALLING_ROCK", "category": "Hazards",
+		"placeable": true, "sized": false, "rotatable": false, "shows_direction": false, "cost": 3, "default_size": Vector2(56, 56),
+		"color": Color(0.5, 0.42, 0.34), "icon": "res://art/stage_parts/falling_rock.svg",
+		"params": {
+			"interval_sec": {"type": "number", "min": 3.0, "max": 30.0, "step": 0.5, "default": 6.0, "label": "STAGE_PARAM_ROCK_EVERY"},
+			"warning_sec": {"type": "number", "min": 1.0, "max": 5.0, "step": 0.5, "default": 1.5, "label": "STAGE_PARAM_WARNING"}}},
+	"BreakableWall": {"scene": "res://scenes/parts/BreakableWall.tscn", "label": "STAGE_PART_BREAKABLE_WALL", "category": "Hazards",
+		"placeable": true, "sized": true, "rotatable": false, "shows_direction": false, "cost": 2, "default_size": Vector2(32, 200),
+		"min_size": Vector2(16, 16), "color": Color(0.62, 0.52, 0.42), "icon": "res://art/stage_parts/breakable_wall.svg",
+		"params": {
+			"toughness": {"type": "number", "min": 30.0, "max": 600.0, "step": 10.0, "default": 100.0, "prop": "hp", "label": "STAGE_PARAM_TOUGHNESS"}}},
+	"CollapsingFloor": {"scene": "res://scenes/parts/CollapsingFloor.tscn", "label": "STAGE_PART_COLLAPSING_FLOOR", "category": "Hazards",
+		"placeable": true, "sized": true, "rotatable": false, "shows_direction": false, "cost": 2, "default_size": Vector2(240, 24),
+		"min_size": Vector2(64, 16), "color": Color(0.35, 0.35, 0.4), "icon": "res://art/stage_parts/collapsing_floor.svg",
+		"params": {
+			"trigger": {"type": "choice", "options": ["stood_on", "timed"], "default": "stood_on",
+				"option_labels": ["STAGE_OPTION_STOOD_ON", "STAGE_OPTION_TIMED"], "label": "STAGE_PARAM_COLLAPSES"},
+			"stand_sec": {"type": "number", "min": 0.2, "max": 10.0, "step": 0.1, "default": 1.0, "only": ["trigger", "stood_on"], "label": "STAGE_PARAM_STAND_SEC"},
+			"collapse_after_sec": {"type": "number", "min": 5.0, "max": 120.0, "step": 1.0, "default": 30.0, "only": ["trigger", "timed"], "label": "STAGE_PARAM_COLLAPSE_AFTER"},
+			"warn_sec": {"type": "number", "min": 0.5, "max": 5.0, "step": 0.1, "default": 1.0, "label": "STAGE_PARAM_WARNING"}}},
+	"CrumblingLedge": {"scene": "res://scenes/parts/CrumblingLedge.tscn", "label": "STAGE_PART_CRUMBLING_LEDGE", "category": "Hazards",
+		"placeable": true, "sized": true, "rotatable": false, "shows_direction": false, "cost": 2, "default_size": Vector2(200, 24),
+		"min_size": Vector2(64, 16), "color": Color(0.35, 0.35, 0.4), "icon": "res://art/stage_parts/crumbling_ledge.svg",
+		"params": {
+			"warn_sec": {"type": "number", "min": 0.5, "max": 5.0, "step": 0.1, "default": 0.8, "label": "STAGE_PARAM_WARNING"},
+			"away_sec": {"type": "number", "min": 1.0, "max": 30.0, "step": 0.5, "default": 3.0, "label": "STAGE_PARAM_RETURNS_AFTER"}}},
 }
 const PATCH_MIN_SIZE: Vector2 = Vector2(32, 8)
+## How near a rock's edge and ground count as touching, as physics does.
+const TOUCH_PX: float = 0.01
+## Past either end of anything the editor or a falling rock reaches.
+const _FAR_PX: float = 100000.0
 const SHAPE_SCENE: String = "res://scenes/parts/ShapePart.tscn"
 ## The palette's tabs, in order; one with nothing in it is not shown.
 const CATEGORIES: Array[String] = ["Terrain", "Movers", "Launch", "Surfaces", "Hazards", "Markers"]
@@ -284,6 +336,8 @@ const KILL_FLOOR: String = "KillFloor"
 static func part_geometry(part: Dictionary) -> Dictionary:
 	var entry: Dictionary = CATALOGUE.get(part.get("type"), {})
 	var size: Variant = part.get("size", entry.get("default_size", Vector2.ZERO))
+	if entry.get("hazard", "") == "saw": # its "radius" is its size
+		size = Vector2.ONE * float(setting(part, "radius")) * 2.0
 	return {"pos": _point(part["pos"]), "size": _point(size), "angle": deg_to_rad(float(part.get("rotation", 0.0)))}
 
 ## The four corners of a `part_geometry()` box, clockwise from its top left.
@@ -317,6 +371,112 @@ static func wind_kind(type: Variant) -> String:
 static func level_aim(degrees: float) -> float:
 	return 180.0 if absf(wrapf(degrees, -180.0, 180.0)) > 90.0 else 0.0
 
+## "spikes", "saw" or "rock" for a hazard part's `type` (#1406), else "".
+static func hazard_kind(type: Variant) -> String:
+	return String((CATALOGUE.get(type, {}) as Dictionary).get("hazard", ""))
+
+## A part's solid outline as a round starts (a mover where it starts), empty for
+## one that is no ground.
+static func _solid_outline(part: Dictionary) -> PackedVector2Array:
+	var type: Variant = part.get("type")
+	if type == KILL_FLOOR or hazard_kind(type) != "" or wind_kind(type) in ["tunnel", "gust"]:
+		return PackedVector2Array()
+	# A fan's housing is solid.
+	return geometry_corners(part_geometry(part)) if wind_kind(type) == "fan" else world_outline(part)
+
+## The y from which and to which a circle moving down the line `x` touches the
+## edge `a`-`b`: (from, to), from > to when it never does.
+static func _touch_span(x: float, radius: float, a: Vector2, b: Vector2) -> Vector2:
+	var span := Vector2(INF, -INF)
+	for corner: Vector2 in [a, b]:
+		var dx: float = absf(corner.x - x)
+		if dx <= radius + TOUCH_PX:
+			var half: float = sqrt(maxf(radius * radius - dx * dx, 0.0))
+			span = Vector2(minf(span.x, corner.y - half), maxf(span.y, corner.y + half))
+	var side: Vector2 = (b - a).orthogonal().normalized() * radius
+	for way: float in [-1.0, 1.0]:
+		var at: Variant = Geometry2D.segment_intersects_segment(Vector2(x, -_FAR_PX), Vector2(x, _FAR_PX), a + side * way, b + side * way)
+		if at != null:
+			span = Vector2(minf(span.x, (at as Vector2).y), maxf(span.y, (at as Vector2).y))
+	return span
+
+## Where the rock of `parts[i]` lands, as a custom stage's FallingRock finds it:
+## the y of its lowest point where its width first meets solid ground, or NAN
+## with none. One that starts in ground (`rock_blocked()`) ends where it is.
+static func rock_landing(parts: Array, i: int) -> float:
+	var from: Vector2 = _point(parts[i]["pos"])
+	var radius: float = (part_geometry(parts[i])["size"] as Vector2).x * 0.5
+	var depths: PackedFloat32Array = FallingRockScript.fall_depths(1.0 / Engine.physics_ticks_per_second)
+	var start: float = from.y + depths[0] # where the round first looks
+	var best: float = INF
+	for part: Dictionary in parts:
+		var outline: PackedVector2Array = _solid_outline(part)
+		if outline.size() < 3:
+			continue
+		if Geometry2D.is_point_in_polygon(Vector2(from.x, start), outline):
+			return from.y + radius
+		for k in outline.size():
+			var span: Vector2 = _touch_span(from.x, radius, outline[k], outline[(k + 1) % outline.size()])
+			if span.y < start or span.x >= best:
+				continue
+			if span.x <= start:
+				return from.y + radius
+			# A clip shorter than a tick's fall can be stepped over.
+			var tick: int = depths.bsearch(span.x - from.y - TOUCH_PX)
+			if tick < depths.size() and from.y + depths[tick] <= span.y + TOUCH_PX:
+				best = span.x
+	return best + radius if best - from.y <= FallingRockScript.MAX_FALL_DISTANCE else NAN
+
+## Whether a rock landing at `landing` (`rock_landing()`) starts in solid ground,
+## so it breaks the moment it falls.
+static func rock_blocked(part: Dictionary, landing: float) -> bool:
+	return landing <= _point(part["pos"]).y + (part_geometry(part)["size"] as Vector2).x * 0.5 + 1.0
+
+## Whether a fighter of body `radius` spawned at `spawn` falls on to the spikes
+## `parts[i]`: its body reaches them before ground under its middle catches it.
+static func drops_onto(parts: Array, i: int, spawn: Vector2, radius: float) -> bool:
+	var spikes: PackedVector2Array = geometry_corners(part_geometry(parts[i]))
+	var reached: float = INF
+	for k in spikes.size():
+		var span: Vector2 = _touch_span(spawn.x, radius, spikes[k], spikes[(k + 1) % spikes.size()])
+		if span.x <= span.y and span.y >= spawn.y:
+			reached = minf(reached, maxf(span.x, spawn.y))
+	if reached == INF:
+		return false
+	var feet := Vector2(spawn.x, reached + radius)
+	for part: Dictionary in parts:
+		var outline: PackedVector2Array = _solid_outline(part)
+		for k in outline.size():
+			if Geometry2D.segment_intersects_segment(spawn, feet, outline[k], outline[(k + 1) % outline.size()]) != null:
+				return false
+	return true
+
+## Where hazard `parts[i]` can hurt, `grow` px wider all round: the spikes' box,
+## all a saw passes over, a rock's column down to where it lands (`landing`, if
+## `rock_landing()` is already known). Empty for any other part.
+static func hazard_area(parts: Array, i: int, grow: float, landing: Variant = null) -> PackedVector2Array:
+	var part: Dictionary = parts[i]
+	var pos: Vector2 = _point(part["pos"])
+	var geometry: Dictionary = part_geometry(part)
+	match hazard_kind(part.get("type")):
+		"spikes":
+			geometry["size"] = (geometry["size"] as Vector2) + Vector2.ONE * grow * 2.0
+			return geometry_corners(geometry)
+		"saw":
+			var disc := PackedVector2Array()
+			for k in CIRCLE_SIDES:
+				disc.append(pos + Vector2.from_angle(TAU * k / CIRCLE_SIDES) * ((geometry["size"] as Vector2).x * 0.5 + grow))
+			return _hull(disc, Transform2D(0.0, _point(setting(part, "travel"))) * disc)
+		"rock":
+			var half: float = (geometry["size"] as Vector2).x * 0.5 + grow
+			var floor_y: float = rock_landing(parts, i) if landing == null else float(landing)
+			if is_nan(floor_y):
+				floor_y = pos.y + FallingRockScript.MAX_FALL_DISTANCE
+			elif rock_blocked(part, floor_y):
+				floor_y = pos.y + half
+			return PackedVector2Array([pos + Vector2(-half, -half), pos + Vector2(half, -half), Vector2(pos.x + half, floor_y), Vector2(pos.x - half, floor_y)])
+	return PackedVector2Array()
+
 ## A part's setting, or its catalogue default when the part leaves it out.
 static func setting(part: Dictionary, key: String) -> Variant:
 	var params: Variant = part.get("params", {})
@@ -349,8 +509,13 @@ static func start_offset(part: Dictionary) -> Vector2:
 	return MovingPlatformScript.path_offset(points, loop, along)
 
 ## The box round all a mover ever covers, in the world: its own box at every
-## point of its path, or the circle it turns in. Empty for any other part.
+## point of its path, or the circle it turns in; a saw's blade at both ends of
+## its travel (#1406). Empty for any other part.
 static func mover_reach(part: Dictionary) -> Rect2:
+	if hazard_kind(part.get("type")) == "saw":
+		var blade: Vector2 = part_geometry(part)["size"]
+		var near := Rect2(_point(part["pos"]) - blade * 0.5, blade)
+		return near.merge(Rect2(near.position + _point(setting(part, "travel")), blade))
 	var kind: String = mover_kind(part.get("type"))
 	if kind == "":
 		return Rect2()
@@ -586,6 +751,11 @@ static func local_outline(part: Dictionary) -> PackedVector2Array:
 	var shape: String = String(entry.get("shape", ""))
 	var params: Dictionary = part.get("params", {})
 	var out := PackedVector2Array()
+	if entry.get("hazard", "") in ["saw", "rock"]: # a circle about "pos" (#1406)
+		var radius: float = (part_geometry({"type": part["type"], "pos": Vector2.ZERO, "params": params})["size"] as Vector2).x * 0.5
+		for i in CIRCLE_SIDES:
+			out.append(Vector2.from_angle(TAU * i / CIRCLE_SIDES - PI * 0.5) * radius)
+		return out
 	if shape == "polygon":
 		var corners: Variant = params.get("corners")
 		if corners is Array or corners is PackedVector2Array:
@@ -1099,8 +1269,8 @@ static func _check_part(raw: Variant, i: int, schema: int = SCHEMA_VERSION) -> D
 		if bool((allowed[k] as Dictionary).get("required", false)) and not clean_params.has(k):
 			return {"reason": "part %d (%s) needs '%s'" % [i, type, k]}
 	if mover_out_of_bounds(clean):
-		return {"reason": "part %d (%s) %s" % [i, type,
-			"path reaches out of bounds" if mover_kind(type) == "path" else "turns out of bounds"]}
+		var leaves: String = {"path": "path reaches out of bounds", "turn": "turns out of bounds"}.get(mover_kind(type), "travels out of bounds")
+		return {"reason": "part %d (%s) %s" % [i, type, leaves]}
 	if spec.has("shape"):
 		var outline: PackedVector2Array = local_outline(clean)
 		var problem: String = outline_problem(outline, deg_to_rad(float(clean.get("rotation", 0.0))), pos)

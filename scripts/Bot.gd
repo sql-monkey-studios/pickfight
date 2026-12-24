@@ -2899,8 +2899,9 @@ func _read_stage() -> void:
 			_walls.append(node as Node2D)
 		elif avoid_damage_hazards and script == SpikesScript:
 			var spikes := node as Node2D
-			var size: Vector2 = (spikes.get("size") as Vector2) * spikes.global_scale.abs()
-			_soft_rects.append(Rect2(spikes.global_position - size * 0.5, size).grow(HAZARD_MARGIN + BODY_RADIUS))
+			var size: Vector2 = spikes.get("size") as Vector2
+			# The box round its corners, turned as it stands (#1406).
+			_soft_rects.append((spikes.global_transform * Rect2(-size * 0.5, size)).grow(HAZARD_MARGIN + BODY_RADIUS))
 		elif avoid_damage_hazards and script == SawScript:
 			_saws.append(node as Node2D)
 		elif node is Node2D and node.has_method("is_warning") and node.has_method("gust_direction"):

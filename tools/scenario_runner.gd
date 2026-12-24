@@ -1522,6 +1522,17 @@ const SCENARIO_NAMES: PackedStringArray = [
 	"online_off_or_left_during_retry_stays_offline_1428",
 	"online_says_connecting_while_retrying_and_new_try_is_at_once_1428",
 	"relay_tcp_timeout_leaves_time_for_a_second_address_1428",
+	"stage_def_hazards_1406",
+	"custom_hazards_act_on_fighter_1406",
+	"custom_breakables_break_and_return_1406",
+	"custom_hazards_reset_each_round_1406",
+	"stage_editor_hazards_1406",
+	"stage_editor_hazard_warnings_1406",
+	"hazards_online_1406",
+	"turned_hazards_avoided_1406",
+	"custom_ledge_waits_for_room_1406",
+	"custom_rock_width_landing_1406",
+	"stage_editor_rock_landings_1406",
 ]
 const ANGLE_TOLERANCE: float = 0.01
 const ROTATION_TOLERANCE: float = 0.001
@@ -4994,6 +5005,28 @@ func _run_scenario(name: String) -> Array[String]:
 			return await _scenario_online_says_connecting_while_retrying_and_new_try_is_at_once_1428()
 		"relay_tcp_timeout_leaves_time_for_a_second_address_1428":
 			return _scenario_relay_tcp_timeout_leaves_time_for_a_second_address_1428()
+		"stage_def_hazards_1406":
+			return await _scenario_stage_def_hazards_1406()
+		"custom_hazards_act_on_fighter_1406":
+			return await _scenario_custom_hazards_act_on_fighter_1406()
+		"custom_breakables_break_and_return_1406":
+			return await _scenario_custom_breakables_break_and_return_1406()
+		"custom_hazards_reset_each_round_1406":
+			return await _scenario_custom_hazards_reset_each_round_1406()
+		"stage_editor_hazards_1406":
+			return await _scenario_stage_editor_hazards_1406()
+		"stage_editor_hazard_warnings_1406":
+			return await _scenario_stage_editor_hazard_warnings_1406()
+		"hazards_online_1406":
+			return await _scenario_hazards_online_1406()
+		"turned_hazards_avoided_1406":
+			return await _scenario_turned_hazards_avoided_1406()
+		"custom_ledge_waits_for_room_1406":
+			return await _scenario_custom_ledge_waits_for_room_1406()
+		"custom_rock_width_landing_1406":
+			return await _scenario_custom_rock_width_landing_1406()
+		"stage_editor_rock_landings_1406":
+			return await _scenario_stage_editor_rock_landings_1406()
 		_:
 			return ["unknown scenario '%s'" % name]
 ## AC-1: for a spread of input vectors, the weapon's world angle equals the
@@ -69511,7 +69544,7 @@ func _scenario_stage_editor_palette_place_tune_undo_1398() -> Array[String]:
 	var failures: Array[String] = []
 	_stage_editor_reset_1047()
 	var editor: Node = await _stage_editor_1047()
-	if editor.palette_tabs() != ["Terrain", "Movers", "Launch", "Surfaces", "Markers"] or editor.palette_items("Markers") != ["Spawn", "WeaponSpawn"] or editor.palette_items("Terrain") != ["Platform", "Ramp", "Triangle", "Circle", "HalfCircle", "RoundedSlab", "PolygonTool", "FreehandTool"]:
+	if editor.palette_tabs() != ["Terrain", "Movers", "Launch", "Surfaces", "Hazards", "Markers"] or editor.palette_items("Markers") != ["Spawn", "WeaponSpawn"] or editor.palette_items("Terrain") != ["Platform", "Ramp", "Triangle", "Circle", "HalfCircle", "RoundedSlab", "PolygonTool", "FreehandTool"]:
 		failures.append("tabs %s, terrain %s, markers %s" % [editor.palette_tabs(), editor.palette_items("Terrain"), editor.palette_items("Markers")])
 	(editor.find_child("Tab_Launch", true, false) as Button).pressed.emit()
 	var item: Button = editor.find_child("Item_BouncePad", true, false) as Button
@@ -75493,5 +75526,794 @@ func _scenario_conveyor_walk_limit_1405() -> Array[String]:
 		print("      against %.0f, swinging every 34, 40 and 46 ticks: %.0f, %.0f, %.0f px" % [speed, went[0], went[1], went[2]])
 		if speed == fastest and went.max() < 100.0:
 			failures.append("no rhythm gained ground against the fastest belt (%.0f): %s" % [speed, went])
+	_scenario_completed = true
+	return failures
+
+# --- Issue #1406: custom stage hazards and breakable floors --------------------
+
+const HAZARDS_1406: Array = ["Spikes", "Saw", "FallingRock", "BreakableWall", "CollapsingFloor", "CrumblingLedge"]
+
+func _part_1406(type: String, pos: Array, params: Dictionary = {}, size: Array = []) -> Dictionary:
+	var out: Dictionary = {"type": type, "pos": pos, "params": params}
+	if not size.is_empty():
+		out["size"] = size
+	return out
+
+## A built stage in the tree: a floor (Part0, its top at y 188) and `parts`
+## (Part1 on).
+func _built_1406(parts: Array) -> Node2D:
+	var built: Dictionary = StageBuilder1049.build(_shape_def_1401(parts, "Hazards"))
+	if not bool(built["ok"]):
+		push_error("hazard fixture: %s" % built["reason"])
+		return null
+	var stage: Node2D = built["stage"]
+	get_root().add_child(stage)
+	return stage
+
+## The limits of each new part's size, angle and settings; damage and knockback
+## are not settings, and a schema 1 file has none of these parts.
+func _scenario_stage_def_hazards_1406() -> Array[String]:
+	var failures: Array[String] = []
+	var wall := func(params: Dictionary) -> Dictionary: return _part_1406("BreakableWall", [0.0, -200.0], params, [32.0, 200.0])
+	var floor_part := func(params: Dictionary) -> Dictionary: return _part_1406("CollapsingFloor", [0.0, -200.0], params, [240.0, 24.0])
+	var ledge := func(params: Dictionary) -> Dictionary: return _part_1406("CrumblingLedge", [0.0, -200.0], params, [200.0, 24.0])
+	var saw := func(params: Dictionary, at: Array = [0.0, -200.0]) -> Dictionary: return _part_1406("Saw", at, params)
+	var rock := func(params: Dictionary) -> Dictionary: return _part_1406("FallingRock", [0.0, -400.0], params)
+	var spikes := func(params: Dictionary, size: Array = [96.0, 28.0]) -> Dictionary: return _part_1406("Spikes", [0.0, -200.0], params, size)
+	var tipped: Dictionary = spikes.call({})
+	tipped["rotation"] = -90.0
+	var turned_wall: Dictionary = wall.call({})
+	turned_wall["rotation"] = 30.0
+	var sized_saw: Dictionary = _part_1406("Saw", [0.0, -200.0], {}, [56.0, 56.0])
+	var cases: Array = [
+		["spikes", spikes.call({}), ""], ["turned spikes", tipped, ""], ["small spikes", spikes.call({}, [24.0, 16.0]), ""],
+		["tiny spikes", spikes.call({}, [23.0, 16.0]), "smaller than 24x16"],
+		["a saw", saw.call({}), ""], ["a travelling saw", saw.call({"radius": 96.0, "travel": [800.0, -600.0], "travel_sec": 1.0}), ""],
+		["a small saw", saw.call({"radius": 16.0}), ""], ["too small", saw.call({"radius": 15.0}), "param 'radius' must be"],
+		["too big", saw.call({"radius": 97.0}), "param 'radius' must be"], ["NaN radius", saw.call({"radius": NAN}), "param 'radius' must be a number"],
+		["too fast", saw.call({"travel_sec": 0.5}), "param 'travel_sec' must be"], ["too far", saw.call({"travel": [801.0, 0.0]}), "param 'travel' must be"],
+		["NaN travel", saw.call({"travel": [NAN, 0.0]}), "param 'travel'"],
+		["a saw at the edge", saw.call({}, [3972.0, 0.0]), ""], ["a saw past it", saw.call({}, [3973.0, 0.0]), "travels out of bounds"],
+		["travel past the edge", saw.call({"travel": [200.0, 0.0]}, [3800.0, 0.0]), "travels out of bounds"],
+		["a sized saw", sized_saw, "takes no size"],
+		["a rock", rock.call({}), ""], ["quick rocks", rock.call({"interval_sec": 3.0, "warning_sec": 1.0}), ""],
+		["rocks too often", rock.call({"interval_sec": 2.5}), "param 'interval_sec' must be"],
+		["no warning", rock.call({"warning_sec": 0.5}), "param 'warning_sec' must be"],
+		["NaN rocks", rock.call({"interval_sec": NAN}), "param 'interval_sec' must be a number"],
+		["a wall", wall.call({}), ""], ["a weak wall", wall.call({"toughness": 30.0}), ""], ["a tough wall", wall.call({"toughness": 600.0}), ""],
+		["too weak", wall.call({"toughness": 29.0}), "param 'toughness' must be"], ["too tough", wall.call({"toughness": 601.0}), "param 'toughness' must be"],
+		["a turned wall", turned_wall, "takes no rotation"],
+		["a floor", floor_part.call({}), ""], ["a timed floor", floor_part.call({"trigger": "timed", "collapse_after_sec": 5.0, "warn_sec": 5.0}), ""],
+		["a bad trigger", floor_part.call({"trigger": "sometimes"}), "param 'trigger' must be one of"],
+		["collapses at once", floor_part.call({"collapse_after_sec": 4.0}), "param 'collapse_after_sec' must be"],
+		["no standing", floor_part.call({"stand_sec": 0.1}), "param 'stand_sec' must be"],
+		["floor no warning", floor_part.call({"warn_sec": 0.4}), "param 'warn_sec' must be"],
+		["a ledge", ledge.call({}), ""], ["ledge no warning", ledge.call({"warn_sec": 0.4}), "param 'warn_sec' must be"],
+		["back at once", ledge.call({"away_sec": 0.5}), "param 'away_sec' must be"],
+		["spike damage", spikes.call({"damage": 100.0}), "unknown param"], ["spike knockback", spikes.call({"knockback_speed": 9000.0}), "unknown param"],
+		["saw cooldown", saw.call({"hit_cooldown_sec": 0.0}), "unknown param"], ["rock damage", rock.call({"damage": 100.0}), "unknown param"],
+		["rock shove", rock.call({"shove_speed": 9000.0}), "unknown param"], ["uncapped", spikes.call({"capped": false}), "unknown param"]]
+	for case: Array in cases:
+		var res: Dictionary = StageDef1049.validate(_shape_def_1401([case[1]]))
+		if bool(res["ok"]) != (case[2] == "") or (case[2] != "" and not String(res["reason"]).contains(case[2])):
+			failures.append("%s: accepted %s (%s)" % [case[0], res["ok"], res["reason"]])
+		elif bool(res["ok"]):
+			var again: Dictionary = StageDef1049.validate_text(JSON.stringify(StageDef1049.to_json_data(res["def"])))
+			if not bool(again["ok"]) or again["def"] != res["def"]:
+				failures.append("%s: did not round-trip: %s" % [case[0], again["reason"]])
+	var old: Dictionary = _stage_def_1049("Old")
+	if not bool(StageDef1049.validate(old)["ok"]):
+		failures.append("a schema 1 stage no longer opens")
+	for type: String in HAZARDS_1406:
+		var with_new: Dictionary = old.duplicate(true)
+		(with_new["parts"] as Array).append({"type": type, "pos": [0.0, -300.0], "size": [96.0, 28.0]})
+		var res: Dictionary = StageDef1049.validate(with_new)
+		if bool(res["ok"]) or not String(res["reason"]).contains("unknown type"):
+			failures.append("schema 1 took %s: %s" % [type, res["reason"]])
+	_scenario_completed = true
+	return failures
+
+## Spikes, a travelling saw and falling rocks on a custom stage hurt at the
+## game's own damage, and stacked ones only once at a time.
+func _scenario_custom_hazards_act_on_fighter_1406() -> Array[String]:
+	var failures: Array[String] = []
+	var spikes: Dictionary = _part_1406("Spikes", [-300.0, 174.0], {}, [96.0, 28.0])
+	for count: int in [1, 3]:
+		var parts: Array = []
+		for i in count:
+			parts.append(spikes)
+		var stage: Node2D = _built_1406(parts)
+		var player: RigidBody2D = _spawn_player(stage, Vector2(-300, 120))
+		await _await_ticks(30)
+		if player.damage != 40.0:
+			failures.append("%d spikes stacked: took %s, wanted 40" % [count, player.damage])
+		await _teardown(stage, false)
+	var stage: Node2D = _built_1406([_part_1406("Saw", [-150.0, 160.0], {"radius": 28.0, "travel": [300.0, 0.0], "travel_sec": 1.0})])
+	var saw: Node2D = stage.get_node("Part1")
+	var player: RigidBody2D = _spawn_player(stage, Vector2(150, 160))
+	await _await_ticks(20)
+	if player.damage != 0.0 or saw.position.x > -40.0 or saw.position.x < -100.0:
+		failures.append("saw at %s after 20 ticks, player took %s" % [saw.position, player.damage])
+	await _await_ticks(50)
+	if player.damage != 40.0:
+		failures.append("the travelling saw dealt %s, wanted 40" % player.damage)
+	await _teardown(stage, false)
+	stage = _built_1406([_part_1406("FallingRock", [400.0, -200.0], {"interval_sec": 3.0, "warning_sec": 1.0})])
+	var rock: Node2D = stage.get_node("Part1")
+	player = _spawn_player(stage, Vector2(400, 160))
+	await _await_ticks(170)
+	if rock.state_name() != "idle" or player.damage != 0.0:
+		failures.append("before 3 s the rock is %s, player took %s" % [rock.state_name(), player.damage])
+	await _await_ticks(30)
+	if rock.state_name() != "warning" or player.damage != 0.0:
+		failures.append("at 3.3 s the rock is %s" % rock.state_name())
+	await _await_ticks(100)
+	if player.damage != 25.0:
+		failures.append("the rock dealt %s, wanted 25" % player.damage)
+	await _teardown(stage, false)
+	# A rock landing just after a spike hit is inside the shared grace.
+	stage = _built_1406([_part_1406("Spikes", [-300.0, 174.0], {}, [96.0, 28.0]),
+		_part_1406("FallingRock", [-300.0, 60.0], {"interval_sec": 30.0, "warning_sec": 1.0})])
+	rock = stage.get_node("Part2")
+	await _await_ticks(2)
+	rock.drop_now()
+	await _await_ticks(55)
+	player = _spawn_player(stage, Vector2(-300, 150))
+	player.freeze_mode = RigidBody2D.FREEZE_MODE_KINEMATIC # the spikes' knock would
+	player.freeze = true # carry it out of the column
+	await _await_ticks(40)
+	if player.damage != 40.0 or rock.state_name() == "warning" or rock.drop_count() != 1 or rock.rock_position().y > 150.0:
+		failures.append("spikes then a rock: took %s, wanted 40 (rock %s at %s)" % [player.damage, rock.state_name(), rock.rock_position()])
+	await _teardown(stage, false)
+	_scenario_completed = true
+	return failures
+
+## A wall of its set toughness breaks, a floor gives way on its timer or under a
+## fighter, and a ledge falls away and returns, each at its set times.
+func _scenario_custom_breakables_break_and_return_1406() -> Array[String]:
+	var failures: Array[String] = []
+	var stage: Node2D = _built_1406([
+		_part_1406("BreakableWall", [-500.0, 0.0], {"toughness": 30.0}, [32.0, 200.0]),
+		_part_1406("CollapsingFloor", [-200.0, -200.0], {"trigger": "timed", "collapse_after_sec": 5.0, "warn_sec": 1.0}, [160.0, 24.0]),
+		_part_1406("CollapsingFloor", [200.0, -200.0], {"stand_sec": 0.2, "warn_sec": 0.5}, [160.0, 24.0]),
+		_part_1406("CrumblingLedge", [500.0, -200.0], {"warn_sec": 0.5, "away_sec": 1.0}, [160.0, 24.0])])
+	var wall: Node2D = stage.get_node("Part1")
+	var timed: Node2D = stage.get_node("Part2")
+	var stood: Node2D = stage.get_node("Part3")
+	var ledge: Node2D = stage.get_node("Part4")
+	await _await_ticks(2)
+	wall.take_projectile_hit(29.0)
+	await _await_ticks(15)
+	if wall.state_name() != "standing" or not wall.is_solid():
+		failures.append("a 30 wall after 29 damage is %s" % wall.state_name())
+	wall.take_projectile_hit(1.0)
+	await _await_ticks(15)
+	if wall.state_name() != "broken" or wall.is_solid():
+		failures.append("a 30 wall after 30 damage is %s" % wall.state_name())
+	var on_stood: RigidBody2D = _spawn_player(stage, Vector2(200, -240))
+	var on_ledge: RigidBody2D = _spawn_player(stage, Vector2(500, -240))
+	await _await_ticks(20)
+	if ledge.is_solid() or stood.state_name() == "gone":
+		failures.append("stood on: the floor is %s, the ledge solid %s" % [stood.state_name(), ledge.is_solid()])
+	await _await_ticks(50) # 1.45 s: the floor gone, the ledge away
+	if stood.state_name() != "gone" or stood.is_solid() or ledge.visual_color().a > 0.5:
+		failures.append("after standing: the floor is %s, the ledge %s" % [stood.state_name(), ledge.visual_color()])
+	on_stood.queue_free()
+	on_ledge.queue_free()
+	await _await_ticks(80)
+	if not ledge.is_solid() or ledge.visual_color().a < 0.9:
+		failures.append("the ledge did not come back")
+	if stood.state_name() != "gone":
+		failures.append("the collapsed floor came back")
+	await _await_ticks(20) # 3.1 s
+	if timed.state_name() != "solid":
+		failures.append("the timed floor is %s at 3 s" % timed.state_name())
+	await _await_ticks(80) # 4.4 s
+	if timed.state_name() != "warning" or not timed.is_solid():
+		failures.append("the timed floor is %s at 4.4 s" % timed.state_name())
+	await _await_ticks(50) # 5.3 s
+	if timed.state_name() != "gone" or timed.is_solid():
+		failures.append("the timed floor is %s at 5.3 s" % timed.state_name())
+	await _teardown(stage, false)
+	_scenario_completed = true
+	return failures
+
+## A round dealt onto the same custom stage starts whole again: walls up, floors
+## back, timers from zero, the saw at its start and no rock left in the air.
+func _scenario_custom_hazards_reset_each_round_1406() -> Array[String]:
+	var failures: Array[String] = []
+	var rig: Dictionary = _koth_stage_rig(STAGE_PATHS[0])
+	var rm: Node = rig["rm"]
+	await _await_ticks(2)
+	rm.process_mode = Node.PROCESS_MODE_DISABLED # rounds are dealt by hand
+	var built: Dictionary = StageBuilder1049.build(_shape_def_1401([
+		_part_1406("BreakableWall", [-500.0, 0.0], {"toughness": 40.0}, [32.0, 200.0]),
+		_part_1406("CollapsingFloor", [-200.0, -200.0], {"trigger": "timed", "collapse_after_sec": 5.0}, [160.0, 24.0]),
+		_part_1406("CrumblingLedge", [500.0, -200.0], {"away_sec": 30.0}, [160.0, 24.0]),
+		_part_1406("FallingRock", [300.0, -2500.0], {"interval_sec": 3.0, "warning_sec": 1.0}),
+		_part_1406("Saw", [0.0, -600.0], {"travel": [300.0, 0.0], "travel_sec": 2.0}),
+		_part_1406("Spikes", [-400.0, 174.0], {}, [96.0, 28.0])], "Reset"))
+	if not bool(built["ok"]):
+		failures.append("fixture: %s" % built["reason"])
+		return failures
+	var customs: Array[PackedScene] = [StageBuilder1049.pack(built["stage"])]
+	built["stage"].free()
+	rm.stage_scenes = customs
+	rm._swap_stage()
+	var stage: Node2D = rm.get("_current_stage")
+	await _await_ticks(2)
+	stage.get_node("Part1").take_projectile_hit(100.0)
+	var player: RigidBody2D = _spawn_player(rig["stage"], Vector2(500, -240))
+	await _await_ticks(330)
+	var rock: Node2D = stage.get_node("Part4")
+	if not stage.get_node("Part1").is_broken() or stage.get_node("Part2").state_name() != "gone" \
+			or stage.get_node("Part3").is_solid() or rock.state_name() != "falling" or stage.get_node("Part5").position == Vector2(0, -600):
+		failures.append("the first round did not break: wall %s, floor %s, rock %s" % [stage.get_node("Part1").state_name(),
+			stage.get_node("Part2").state_name(), rock.state_name()])
+	player.queue_free()
+	await physics_frame
+	rm._swap_stage()
+	var next: Node2D = rm.get("_current_stage")
+	await _await_ticks(2)
+	if next == stage:
+		failures.append("the same stage instance was kept")
+	var wall: Node2D = next.get_node("Part1")
+	var fresh: Node2D = next.get_node("Part4")
+	if wall.state_name() != "standing" or wall.hp_left() != 40.0 or not wall.is_solid():
+		failures.append("next round the wall is %s with %s" % [wall.state_name(), wall.hp_left()])
+	if next.get_node("Part2").state_name() != "solid" or not next.get_node("Part2").is_solid() or not next.get_node("Part3").is_solid():
+		failures.append("next round the floors are not back")
+	if fresh.state_name() != "idle" or fresh.drop_count() != 0 or (fresh.get_node("Rock") as Node2D).visible \
+			or get_nodes_in_group(&"falling_rocks").size() != 1:
+		failures.append("next round the rock is %s, %d rocks" % [fresh.state_name(), get_nodes_in_group(&"falling_rocks").size()])
+	if (next.get_node("Part5") as Node2D).position.distance_to(Vector2(0, -600)) > 10.0:
+		failures.append("next round the saw is at %s" % next.get_node("Part5").position)
+	for i in [4, 5, 6]:
+		if next.get_node("Part%d" % i).get("capped") != true:
+			failures.append("Part%d lost its cap when packed" % i)
+	if (load("res://scenes/parts/Spikes.tscn") as PackedScene).instantiate().get("capped") != false:
+		failures.append("a built-in stage's spikes are capped")
+	await _teardown(rig["stage"], false)
+	_scenario_completed = true
+	return failures
+
+## The world points of the polygon `path` under `node`.
+func _art_1406(node: Node, path: String) -> PackedVector2Array:
+	var shape: Polygon2D = node.get_node(path)
+	return shape.global_transform * shape.polygon
+
+## Every hazard and breakable of `editor`'s stage is drawn where the round
+## builds it, at its size and angle, and a rock lands where the column ends.
+func _check_drawn_hazards_1406(editor: Node, what: String, failures: Array[String]) -> void:
+	var built: Dictionary = StageBuilder1049.build(editor.working_def())
+	if not bool(built["ok"]):
+		failures.append("%s: not buildable: %s" % [what, built["reason"]])
+		return
+	var stage: Node2D = built["stage"]
+	get_root().add_child(stage)
+	var parts: Array = editor.working_def()["parts"]
+	var paths: Dictionary = {"Spikes": "SpikesVisual", "Saw": "SawVisual", "FallingRock": "Rock/RockVisual",
+		"BreakableWall": "Visual", "CollapsingFloor": "Visual", "CrumblingLedge": "Visual"}
+	var rocks: Array[int] = []
+	for i in parts.size():
+		var type: String = parts[i]["type"]
+		if not paths.has(type):
+			continue
+		var node: Node2D = stage.get_node("Part%d" % i)
+		var drawn: Dictionary = editor.drawn_part(i)
+		var want: PackedVector2Array = _art_1406(node, paths[type])
+		if type == "FallingRock": # the rock hangs at its column's top only from its first warning
+			want = Transform2D(0.0, node.position) * (node.get_node(paths[type]) as Polygon2D).polygon
+		var got: PackedVector2Array = drawn.get("art", drawn["corners"])
+		var off: bool = got.size() != want.size() or (drawn["pos"] as Vector2).distance_to(node.position) > 0.1 \
+				or absf(angle_difference(float(drawn["angle"]), node.rotation)) > 0.001
+		if not off:
+			for k in got.size():
+				off = off or got[k].distance_to(want[k]) > 0.1
+		if off:
+			failures.append("%s: %s drawn %s at %s, built %s at %s" % [what, type, got, drawn["pos"], want, node.position])
+		if type == "Saw" and (node.get("radius") * 2.0 != drawn["size"].x or node.get("travel") != Vector2(parts[i]["params"]["travel"][0], parts[i]["params"]["travel"][1])):
+			failures.append("%s: saw built %s travelling %s" % [what, node.get("radius"), node.get("travel")])
+		if type == "FallingRock":
+			rocks.append(i)
+			var lines: Array = node.get_node("LandingMarker").find_children("*", "Line2D", false, false)
+			var cross: Array = node.get_script().cross_segments(node.get("rock_radius"))
+			if lines.size() != 2 or lines[0].points != cross[0] or lines[1].points != cross[1] or lines[0].width != node.get_script().CROSS_WIDTH:
+				failures.append("%s: the round's landing cross is not the shared one" % what)
+		if type == "CollapsingFloor":
+			var seam: Line2D = node.get_node("Visual/Seam1")
+			if seam.width != node.get_script().SEAM_WIDTH or seam.default_color != node.get_script().SEAM_COLOR:
+				failures.append("%s: the round's seams are not the shared ones" % what)
+	await _await_ticks(2)
+	for i: int in rocks:
+		var rock: Node2D = stage.get_node("Part%d" % i)
+		rock.drop_now()
+		var landed: float = editor.drawn_part(i)["landing"]
+		if absf(rock.landing_point().y - landed) > 0.5 and not (is_nan(landed) and is_nan(rock.landing_point().y)):
+			failures.append("%s: the column ends at %s, the rock lands at %s" % [what, landed, rock.landing_point().y])
+	stage.free()
+
+## The Hazards tab: each part placed, tuned in its card or with the handles, one
+## undo step each, kept in bounds, saved, reopened and test-played.
+func _scenario_stage_editor_hazards_1406() -> Array[String]:
+	var failures: Array[String] = []
+	var editor: Node = await _shape_editor_1401()
+	_stages_dir_1047()
+	editor.set_stage_name("Hazards")
+	if not editor.palette_tabs().has("Hazards") or editor.palette_items("Hazards") != HAZARDS_1406:
+		failures.append("the Hazards tab holds %s" % [editor.palette_items("Hazards")])
+	for row: Array in [["zh_CN", "STAGE_PART_SAW", "圆锯"], ["zh_CN", "STAGE_TAB_HAZARDS", "陷阱"], ["ja", "STAGE_TAB_HAZARDS", "ワナ"]]:
+		var said: String = (load("res://translations/strings.%s.translation" % row[0]) as Translation).get_message(row[1])
+		if said != row[2]:
+			failures.append("%s %s is '%s', wanted '%s'" % [row[0], row[1], said, row[2]])
+	var at: Dictionary = {"Spikes": Vector2(-400, -100), "Saw": Vector2(-200, -200), "FallingRock": Vector2(0, -400),
+		"BreakableWall": Vector2(200, -200), "CollapsingFloor": Vector2(450, -200), "CrumblingLedge": Vector2(0, -96)}
+	var index: Dictionary = {}
+	for type: String in HAZARDS_1406:
+		editor.pick_part(type)
+		var depth: int = editor.undo_depth()
+		_editor_click_1398(editor, at[type])
+		index[type] = int(editor.selection().get("index", -1))
+		var part: Dictionary = _part_1401(editor, index[type])
+		if part["type"] != type or editor.undo_depth() != depth + 1 or not bool(StageDef1049.validate(editor.working_def())["ok"]):
+			failures.append("%s: placed %s in %d steps" % [type, part, editor.undo_depth() - depth])
+	editor.set_tool("select")
+	await _check_drawn_hazards_1406(editor, "placed", failures)
+	var part := func(type: String) -> Dictionary: return _part_1401(editor, index[type])
+	var select := func(type: String) -> void:
+		editor.select_at(_at_1401(part.call(type)))
+		await process_frame
+	var step := func(what: String, depth: int) -> void:
+		if editor.undo_depth() != depth + 1:
+			failures.append("%s was %d steps" % [what, editor.undo_depth() - depth])
+	# Spikes: turned and resized.
+	await select.call("Spikes")
+	var depth: int = editor.undo_depth()
+	editor.set_angle(90.0)
+	step.call("turning spikes", depth)
+	depth = editor.undo_depth()
+	_drag_1401(editor, editor.handle_point(3), editor.handle_point(3) + Vector2(0, 64))
+	step.call("resizing spikes", depth)
+	if part.call("Spikes")["rotation"] != 90.0 or _size_1401(part.call("Spikes")) != Vector2(160, 28):
+		failures.append("spikes are %s" % part.call("Spikes"))
+	# Saw: radius, travel and its time.
+	await select.call("Saw")
+	var radius: HSlider = editor.find_child("Param_radius", true, false) as HSlider
+	var across: HSlider = editor.find_child("Param_travel_x", true, false) as HSlider
+	var leg: HSlider = editor.find_child("Param_travel_sec", true, false) as HSlider
+	if radius == null or across == null or leg == null:
+		failures.append("the saw's card is missing a slider")
+	else:
+		depth = editor.undo_depth()
+		radius.value = 40.0
+		radius.value = 48.0
+		radius.drag_ended.emit(true)
+		step.call("one radius drag", depth)
+		depth = editor.undo_depth()
+		across.value = 200.0
+		across.drag_ended.emit(true)
+		step.call("setting travel", depth)
+		leg.value = 4.0
+	if part.call("Saw")["params"] != {"radius": 48.0, "travel": [200.0, 0.0], "travel_sec": 4.0}:
+		failures.append("the saw is set to %s" % part.call("Saw")["params"])
+	# Rock: how often and the warning.
+	await select.call("FallingRock")
+	for pair: Array in [["interval_sec", 10.0], ["warning_sec", 2.5]]:
+		var slider: HSlider = editor.find_child("Param_" + pair[0], true, false) as HSlider
+		if slider == null:
+			failures.append("no %s slider" % pair[0])
+			continue
+		slider.value = pair[1]
+		slider.drag_ended.emit(true)
+	if part.call("FallingRock")["params"] != {"interval_sec": 10.0, "warning_sec": 2.5}:
+		failures.append("the rock is set to %s" % part.call("FallingRock")["params"])
+	await select.call("BreakableWall")
+	var tough: HSlider = editor.find_child("Param_toughness", true, false) as HSlider
+	if tough == null:
+		failures.append("no toughness slider")
+	else:
+		tough.value = 250.0
+		tough.drag_ended.emit(true)
+	if part.call("BreakableWall")["params"] != {"toughness": 250.0}:
+		failures.append("the wall is set to %s" % part.call("BreakableWall")["params"])
+	await select.call("CollapsingFloor")
+	var trigger: OptionButton = editor.find_child("Param_trigger", true, false) as OptionButton
+	var stand: HSlider = editor.find_child("Param_stand_sec", true, false) as HSlider
+	var after: HSlider = editor.find_child("Param_collapse_after_sec", true, false) as HSlider
+	if trigger == null or stand == null or after == null or trigger.item_count != 2 or trigger.get_item_text(1).begins_with("STAGE_"):
+		failures.append("the floor's card is wrong")
+	else:
+		if not stand.editable or after.editable:
+			failures.append("stood on: the timer is not the greyed one")
+		depth = editor.undo_depth()
+		trigger.item_selected.emit(1)
+		step.call("choosing the timer", depth)
+		if stand.editable or not after.editable:
+			failures.append("timed: the standing time is not greyed")
+		after.value = 12.0
+		after.drag_ended.emit(true)
+	if part.call("CollapsingFloor")["params"] != {"trigger": "timed", "stand_sec": 1.0, "collapse_after_sec": 12.0, "warn_sec": 1.0}:
+		failures.append("the floor is set to %s" % part.call("CollapsingFloor")["params"])
+	await select.call("CrumblingLedge")
+	depth = editor.undo_depth()
+	editor.set_param("away_sec", 8.0)
+	step.call("the return time", depth)
+	var set_up: Dictionary = editor.working_def()
+	editor.undo()
+	if part.call("CrumblingLedge")["params"] != {"warn_sec": 0.8, "away_sec": 3.0}:
+		failures.append("undo left %s" % part.call("CrumblingLedge")["params"])
+	editor.redo()
+	if editor.working_def() != set_up:
+		failures.append("redo did not bring it back")
+	await _check_drawn_hazards_1406(editor, "tuned", failures)
+	# A saw stays wholly inside the bounds: held when moved, refused when set.
+	await select.call("Saw")
+	depth = editor.undo_depth()
+	_drag_1401(editor, _at_1401(part.call("Saw")), Vector2(3990, -200))
+	step.call("moving the saw", depth)
+	if part.call("Saw")["pos"] != [3752.0, -200.0]:
+		failures.append("dragged to the edge, the saw is at %s" % part.call("Saw")["pos"])
+	depth = editor.undo_depth()
+	if editor.set_param("travel", [400.0, 0.0]) or editor.undo_depth() != depth or editor.message_text() == "" \
+			or editor.message_text().begins_with("STAGE_"):
+		failures.append("a travel out of bounds was taken: '%s'" % editor.message_text())
+	if StagePreviews1047.draw_preview(editor.working_def()) == null:
+		failures.append("no preview")
+	var def: Dictionary = editor.working_def()
+	var saved: Dictionary = editor.save_stage()
+	if not bool(saved["ok"]):
+		failures.append("not saved: %s" % saved["reason"])
+	else:
+		editor.new_stage()
+		editor.open_key(saved["key"])
+		if editor.working_def() != def:
+			failures.append("reopened as %s, saved %s" % [editor.working_def(), def])
+	var went: Array = []
+	StageTestPlayEd1047.change_scene = func(path: String) -> void: went.append(path)
+	var problem: String = editor.test_play()
+	if problem != "" or went.is_empty():
+		failures.append("test play: '%s' %s" % [problem, went])
+	_stage_editor_reset_1047()
+	editor.queue_free()
+	CustomStages1047.dir_override = ""
+	_scenario_completed = true
+	return failures
+
+## A hazard over a player spawn, or passing or falling through one, is warned of
+## with a "!" and a line in the panel, and still saves.
+func _scenario_stage_editor_hazard_warnings_1406() -> Array[String]:
+	var failures: Array[String] = []
+	var editor: Node = await _shape_editor_1401()
+	_stages_dir_1047()
+	var line: String = TranslationServer.translate("STAGE_EDITOR_CRUSH_HAZARD")
+	if line.begins_with("STAGE_"):
+		failures.append("the warning is not translated")
+	# Spawns 150 px apart from x -525, at y 160, over a floor whose top is 188.
+	var ledge: Dictionary = {"type": "Platform", "pos": [-375.0, -100.0], "size": [96.0, 24.0]}
+	var cases: Array = [
+		["spikes on a spawn", [_part_1406("Spikes", [-525.0, 174.0], {}, [96.0, 28.0])], true],
+		["spikes overhead", [_part_1406("Spikes", [-525.0, -600.0], {}, [96.0, 28.0])], false],
+		["spikes between spawns", [_part_1406("Spikes", [-450.0, 174.0], {}, [24.0, 28.0])], false],
+		["a still saw clear", [_part_1406("Saw", [-375.0, -200.0])], false],
+		["a saw on a spawn", [_part_1406("Saw", [-375.0, 150.0])], true],
+		["a saw travelling through one", [_part_1406("Saw", [-375.0, -200.0], {"travel": [0.0, 360.0]})], true],
+		["a rock over a spawn", [_part_1406("FallingRock", [-375.0, -400.0])], true],
+		["a rock between spawns", [_part_1406("FallingRock", [-450.0, -400.0])], false],
+		["a rock caught above", [ledge, _part_1406("FallingRock", [-375.0, -400.0])], false],
+		["a wall on a spawn", [_part_1406("BreakableWall", [-525.0, 100.0], {}, [32.0, 200.0])], false],
+		["a floor on a spawn", [_part_1406("CollapsingFloor", [-525.0, 160.0], {}, [96.0, 24.0])], false]]
+	for case: Array in cases:
+		editor.restore({"def": _shape_def_1401(case[1], "Warned")})
+		await process_frame
+		var label: Label = editor.find_child("Warning", true, false) as Label
+		var hazard: int = (case[1] as Array).size() # the floor is part 0
+		var warned: bool = editor.crush_warning(hazard) != ""
+		if warned != case[2] or editor.crush_warning_text().contains(line) != case[2] or label.visible != case[2]:
+			failures.append("%s: warned %s '%s'" % [case[0], warned, editor.crush_warning_text()])
+		if case[2] and not bool(editor.save_stage(true)["ok"]):
+			failures.append("%s: would not save" % case[0])
+	# The first spawn high up, so a fighter falls from it.
+	var spikes: Dictionary = _part_1406("Spikes", [-525.0, 174.0], {}, [96.0, 28.0])
+	var on_end: Dictionary = _part_1406("Spikes", [-525.0, 140.0], {}, [96.0, 28.0])
+	on_end["rotation"] = 90.0
+	var between := func(x: float) -> Dictionary: return {"type": "Platform", "pos": [x, -100.0], "size": [96.0, 24.0]}
+	var drops: Array = [
+		["spikes under a high spawn", [spikes], true],
+		["spikes on end under a high spawn", [on_end], true],
+		["spikes off to the side of the fall", [_part_1406("Spikes", [-450.0, 174.0], {}, [24.0, 28.0])], false],
+		["ground between", [between.call(-525.0), spikes], false],
+		["ground beside the fall", [between.call(-464.0), spikes], true],
+		["spikes under the floor", [_part_1406("Spikes", [-525.0, 400.0], {}, [96.0, 28.0])], false]]
+	for case: Array in drops:
+		var def: Dictionary = _shape_def_1401(case[1], "Dropped")
+		def["spawns"][0] = [-525.0, -400.0]
+		editor.restore({"def": def})
+		await process_frame
+		var warned: bool = editor.crush_warning((case[1] as Array).size()).contains("hazard")
+		if warned != case[2] or editor.crush_warning_text().contains(line) != case[2]:
+			failures.append("%s: warned %s" % [case[0], warned])
+	var blocked_line: String = TranslationServer.translate("STAGE_EDITOR_CRUSH_BLOCKED")
+	if blocked_line.begins_with("STAGE_"):
+		failures.append("the blocked rock line is not translated")
+	for case: Array in [["a rock starting in ground", [-450.0, -400.0], true], ["a rock starting clear", [-450.0, -300.0], false]]:
+		editor.restore({"def": _shape_def_1401([{"type": "Platform", "pos": [-450.0, -400.0], "size": [48.0, 24.0]},
+			_part_1406("FallingRock", case[1])], "Blocked")})
+		await process_frame
+		var label: Label = editor.find_child("Warning", true, false) as Label
+		if editor.crush_warning(2).contains("blocked") != case[2] or label.text.contains(blocked_line) != case[2]:
+			failures.append("%s: warned '%s' '%s'" % [case[0], editor.crush_warning(2), label.text])
+		if not bool(editor.save_stage(true)["ok"]):
+			failures.append("%s: would not save" % case[0])
+	_stage_editor_reset_1047()
+	editor.queue_free()
+	CustomStages1047.dir_override = ""
+	_scenario_completed = true
+	return failures
+
+## Two part states as alike as the wire keeps them.
+func _same_1406(a: Array, b: Array) -> bool:
+	if a.size() != b.size():
+		return false
+	for i in a.size():
+		if a[i] is Vector2 and b[i] is Vector2:
+			if (a[i] as Vector2).distance_to(b[i]) > 1.0:
+				return false
+		elif a[i] is Color and b[i] is Color:
+			var d: Color = (a[i] as Color) - (b[i] as Color)
+			if absf(d.r) + absf(d.g) + absf(d.b) + absf(d.a) > 0.05:
+				return false
+		elif a[i] is float or a[i] is int:
+			if absf(float(a[i]) - float(b[i])) > 0.05:
+				return false
+		elif a[i] != b[i]:
+			return false
+	return true
+
+## An Online joiner builds the same hazards and floors from the host's
+## definition, and they break, fall and come back with the host's.
+func _scenario_hazards_online_1406() -> Array[String]:
+	var failures: Array[String] = []
+	var rig: Dictionary = {"nodes": [], "relay": null}
+	var custom_id: int = RemoteClientScript241.stage_paths().size()
+	var tipped: Dictionary = _part_1406("Spikes", [-400.0, 174.0], {}, [96.0, 28.0])
+	tipped["rotation"] = 15.0
+	var def: Dictionary = _shape_def_1401([tipped,
+		_part_1406("Saw", [0.0, -600.0], {"radius": 48.0, "travel": [300.0, 0.0]}),
+		_part_1406("FallingRock", [300.0, -700.0], {"interval_sec": 30.0, "warning_sec": 1.0}),
+		_part_1406("BreakableWall", [-500.0, 0.0], {"toughness": 40.0}, [32.0, 200.0]),
+		_part_1406("CollapsingFloor", [-200.0, -200.0], {"trigger": "timed", "collapse_after_sec": 5.0}, [160.0, 24.0]),
+		_part_1406("CrumblingLedge", [600.0, -200.0], {"warn_sec": 0.5, "away_sec": 1.0}, [160.0, 24.0])], "Online hazards")
+	var client: Node = await _rc_client_241(rig, "ws://127.0.0.1:1")
+	client._on_host_text(JSON.stringify({"t": "stage_def", "id": custom_id, "def": def}))
+	_pf_feed_976(client, _rc_world_241(custom_id, 1))
+	await process_frame
+	var holder := SubViewport.new()
+	holder.world_2d = World2D.new()
+	get_root().add_child(holder)
+	var host_stage: Node2D = StageBuilder1049.build(def)["stage"]
+	host_stage.set("stage_index", custom_id)
+	holder.add_child(host_stage)
+	await physics_frame
+	var pairs: Array = []
+	for i in range(1, 7):
+		var node: Node2D = host_stage.get_node("Part%d" % i)
+		var copy: Node2D = client.part_node(NetSyncScript976.part_id(host_stage, node)) as Node2D
+		if copy == null:
+			copy = client.find_child("Part%d" % i, true, false) as Node2D
+		if copy == null:
+			failures.append("the client has no Part%d" % i)
+			continue
+		if copy.get_script() != node.get_script() or copy.position.distance_to(node.position) > 2.0 \
+				or absf(angle_difference(copy.rotation, node.rotation)) > 0.001 or copy.get("size") != node.get("size") \
+				or copy.get("radius") != node.get("radius"):
+			failures.append("%s: the client's is at %s, the host's at %s" % [node.name, copy.position, node.position])
+		pairs.append([node, copy])
+	if pairs.size() != 6:
+		holder.queue_free()
+		await _rc_close_241(rig)
+		return failures
+	var feed_and_check := func(what: String) -> void:
+		var world: Dictionary = _rc_world_241(custom_id, 1)
+		var sent: Array = []
+		for k in range(1, 6): # the spikes send nothing
+			sent.append({"part_id": NetSyncScript976.part_id(host_stage, pairs[k][0]), "state": NetSyncScript976.part_state(pairs[k][0])})
+		world["parts"] = sent
+		_pf_feed_976(client, world)
+		for k in range(1, 6):
+			if not _same_1406(NetSyncScript976.part_state(pairs[k][1]), NetSyncScript976.part_state(pairs[k][0])):
+				failures.append("%s: %s is %s on the client, %s on the host" % [what, pairs[k][0].name,
+					NetSyncScript976.part_state(pairs[k][1]), NetSyncScript976.part_state(pairs[k][0])])
+	var seen := func(k: int, path: String) -> Variant: return NetSyncScript976.read(pairs[k][1], [path])[0]
+	var wall: Node2D = pairs[3][0]
+	var rock: Node2D = pairs[2][0]
+	var ledge: Node2D = pairs[5][0]
+	var player: RigidBody2D = _spawn_player(host_stage, Vector2(600, -240))
+	wall.take_projectile_hit(100.0)
+	rock.drop_now()
+	await _await_ticks(45)
+	feed_and_check.call("broken and warned")
+	if seen.call(3, "_visual:visible") != false or ledge.is_solid() or seen.call(2, "_marker:visible") != true \
+			or (seen.call(5, "_visual:color") as Color).a > 0.5:
+		failures.append("the client shows: wall %s, warning %s, ledge %s" % [seen.call(3, "_visual:visible"),
+			seen.call(2, "_marker:visible"), seen.call(5, "_visual:color")])
+	player.queue_free()
+	await _await_ticks(30)
+	feed_and_check.call("falling")
+	if rock.state_name() != "falling" or seen.call(2, "_rock:visible") != true:
+		failures.append("the rock is %s, the client's visible %s" % [rock.state_name(), seen.call(2, "_rock:visible")])
+	await _await_ticks(270)
+	feed_and_check.call("collapsed and returned")
+	if seen.call(4, "_visual:visible") != false or not ledge.is_solid() or (seen.call(5, "_visual:color") as Color).a < 0.9:
+		failures.append("the client shows: floor %s, ledge %s" % [seen.call(4, "_visual:visible"), seen.call(5, "_visual:color")])
+	ledge.set("away_sec", 1.0)
+	var trip: RigidBody2D = _spawn_player(host_stage, Vector2(600, -240))
+	await _await_ticks(45)
+	trip.queue_free()
+	var inside: RigidBody2D = _spawn_player(host_stage, Vector2(600, -200))
+	inside.freeze = true
+	await _await_ticks(90)
+	feed_and_check.call("held away")
+	if ledge.is_solid() or (seen.call(5, "_visual:color") as Color).a > 0.5:
+		failures.append("with a fighter in it, the ledge is solid %s, the client's %s" % [ledge.is_solid(), seen.call(5, "_visual:color")])
+	inside.queue_free()
+	await _await_ticks(10)
+	feed_and_check.call("clear again")
+	if not ledge.is_solid() or (seen.call(5, "_visual:color") as Color).a < 0.9:
+		failures.append("once clear, the ledge is solid %s, the client's %s" % [ledge.is_solid(), seen.call(5, "_visual:color")])
+	var bad: Array = [_part_1406("Spikes", [0.0, 0.0], {"damage": 100.0}, [96.0, 28.0]), _part_1406("FallingRock", [0.0, 0.0], {"interval_sec": 0.1})]
+	for i in bad.size():
+		client._on_host_text(JSON.stringify({"t": "stage_def", "id": custom_id + 1 + i, "def": _shape_def_1401([bad[i]], "Bad")}))
+		if client._custom_stages.has(custom_id + 1 + i):
+			failures.append("the client kept hostile definition %d" % i)
+	if ControllerServerScript.PROTOCOL_VERSION < 11:
+		failures.append("protocol %d: a joiner from before hazards would be let in" % ControllerServerScript.PROTOCOL_VERSION)
+	holder.queue_free()
+	await _rc_close_241(rig)
+	_scenario_completed = true
+	return failures
+
+## Spikes turned on end are kept clear of where they stand, by respawns and
+## bots alike, and a big saw by its blade, not only its centre.
+func _scenario_turned_hazards_avoided_1406() -> Array[String]:
+	var failures: Array[String] = []
+	var near := Vector2(-600, 440)
+	var far := Vector2(600, 440)
+	var rig: Dictionary = await _respawn_rig_605([near, far], [-600.0, 600.0])
+	if rig.is_empty():
+		return ["the round never started"]
+	var other: RigidBody2D = rig["players"][1]
+	other.freeze = true
+	other.global_position = Vector2(350, 300)
+	# [what, part, position, settings, where the fighter comes back]
+	var cases: Array = [
+		["spikes on end above the spawn", "Spikes", Vector2(-600, 140), {"size": Vector2(400, 28), "rotation": PI * 0.5}, far],
+		["level spikes above the spawn", "Spikes", Vector2(-600, 140), {"size": Vector2(400, 28)}, near],
+		["a big saw near the spawn", "Saw", Vector2(-600, 270), {"radius": 96.0}, far],
+		["a built-in saw there", "Saw", Vector2(-600, 270), {}, near]]
+	for case: Array in cases:
+		var hazard: Node2D = (load("res://scenes/parts/%s.tscn" % case[1]) as PackedScene).instantiate()
+		hazard.position = case[2]
+		for key: String in case[3]:
+			hazard.set(key, case[3][key])
+		rig["stage"].add_child(hazard)
+		var spot: Vector2 = rig["respawn"].farthest_spawn(0)
+		if spot != case[4]:
+			failures.append("%s: came back at %s, wanted %s" % [case[0], spot, case[4]])
+		hazard.free()
+	await _teardown(rig["stage"])
+	# A bot whose rival is past a long row, turned to lie along the floor, stops
+	# short of it.
+	var made: Array = _bot313(true, -400.0, 400.0)
+	var spikes: Area2D = SpikesScene.instantiate() as Area2D
+	spikes.set("size", Vector2(28, 400))
+	spikes.rotation = PI * 0.5
+	spikes.position = Vector2(0, 286)
+	made[0].get_child(0).add_child(spikes) # beside the lava, where stages put parts
+	var player: RigidBody2D = made[1]
+	var max_x: float = -INF
+	for tick in 600:
+		await physics_frame
+		max_x = maxf(max_x, player.global_position.x)
+	if spikes.hit_count() > 0 or max_x > -200.0:
+		failures.append("the bot reached x=%.0f and was spiked %d times" % [max_x, spikes.hit_count()])
+	await _teardown(made[0])
+	_scenario_completed = true
+	return failures
+
+## A ledge due back with a fighter inside its box stays away until it is clear.
+func _scenario_custom_ledge_waits_for_room_1406() -> Array[String]:
+	var failures: Array[String] = []
+	var stage: Node2D = _built_1406([_part_1406("CrumblingLedge", [500.0, -300.0], {"warn_sec": 0.5, "away_sec": 1.0}, [400.0, 200.0])])
+	var ledge: Node2D = stage.get_node("Part1")
+	var shape: CollisionShape2D = ledge.get_node("CollisionShape2D")
+	var trip: RigidBody2D = _spawn_player(stage, Vector2(500, -430))
+	await _await_ticks(60)
+	trip.queue_free()
+	if ledge.is_solid() or not shape.disabled:
+		failures.append("setup: the ledge did not fall away")
+	# Just inside its right end, not at its centre.
+	var inside: RigidBody2D = _spawn_player(stage, Vector2(715, -250))
+	inside.freeze = true
+	await _await_ticks(150)
+	if ledge.is_solid() or not shape.disabled or ledge.visual_color().a > 0.5:
+		failures.append("the ledge came back round a fighter (%s)" % ledge.visual_color())
+	inside.global_position = Vector2(500, -175) # just under it, not in it
+	await _await_ticks(10)
+	if not ledge.is_solid() or shape.disabled or ledge.visual_color().a < 0.9:
+		failures.append("the ledge did not come back once clear")
+	await _teardown(stage, false)
+	_scenario_completed = true
+	return failures
+
+## A custom rock lands on whatever its width meets, as the editor's column says:
+## the edge of a ledge, or nothing below its top when it starts in ground. A
+## built-in rock still marks the ground under its centre.
+func _scenario_custom_rock_width_landing_1406() -> Array[String]:
+	var failures: Array[String] = []
+	var rock_at := func(x: float) -> Dictionary: return _part_1406("FallingRock", [x, -400.0], {"interval_sec": 30.0, "warning_sec": 1.0})
+	var slab := func(at: Array, size: Array) -> Dictionary: return {"type": "Platform", "pos": at, "size": size}
+	var parts: Array = [
+		slab.call([468.0, -100.0], [96.0, 24.0]), rock_at.call(400.0), # an edge 20 px off the column's middle
+		slab.call([-332.0, -400.0], [96.0, 24.0]), rock_at.call(-400.0), # ground across the top of the rock
+		slab.call([844.0, -300.0], [32.0, 400.0]), rock_at.call(800.0), # a wall just touching its side
+		slab.call([0.0, -440.0], [96.0, 24.0]), rock_at.call(0.0)] # a ceiling just touching its top
+	# Part index: [where the column ends, how high the rock can be when it breaks]
+	var want: Dictionary = {2: [-103.6, -131.6], 4: [-372.0, -400.0], 6: [-372.0, -400.0], 8: [188.0, 160.0]}
+	var def: Dictionary = StageDef1049.validate(_shape_def_1401(parts, "Widths"))["def"]
+	var stage: Node2D = _built_1406(parts)
+	await _await_ticks(2)
+	var broke: Dictionary = {}
+	for i: int in want:
+		var landing: float = StageDef1049.rock_landing(def["parts"], i)
+		if absf(landing - want[i][0]) > 0.5:
+			failures.append("rock %d: the column ends at %s, wanted %s" % [i, landing, want[i][0]])
+		stage.get_node("Part%d" % i).drop_now()
+		var marked: float = stage.get_node("Part%d" % i).landing_point().y
+		if absf(marked - want[i][0]) > 1.0:
+			failures.append("rock %d: the round marks %s, wanted %s" % [i, marked, want[i][0]])
+	for tick in 180:
+		await physics_frame
+		for i: int in want:
+			if not broke.has(i) and stage.get_node("Part%d" % i).state_name() == "shattered":
+				broke[i] = stage.get_node("Part%d" % i).rock_position().y
+	for i: int in want:
+		var y: float = broke.get(i, INF)
+		if y < want[i][1] - 0.5 or y > want[i][1] + 26.0:
+			failures.append("rock %d broke at %s, wanted about %s" % [i, y, want[i][1]])
+	var built_in: Node2D = (load("res://scenes/parts/FallingRock.tscn") as PackedScene).instantiate()
+	built_in.position = Vector2(400, -400)
+	stage.add_child(built_in)
+	await _await_ticks(2)
+	built_in.drop_now()
+	if absf(built_in.landing_point().y - 188.0) > 0.5:
+		failures.append("a built-in rock marks %s, not the ground under its centre" % built_in.landing_point().y)
+	await _teardown(stage, false)
+	_scenario_completed = true
+	return failures
+
+## The editor works each rock's landing out once a change, drags included.
+func _scenario_stage_editor_rock_landings_1406() -> Array[String]:
+	var failures: Array[String] = []
+	var editor: Node = await _shape_editor_1401()
+	editor.restore({"def": _shape_def_1401([{"type": "Platform", "pos": [468.0, -100.0], "size": [96.0, 24.0]},
+		_part_1406("FallingRock", [400.0, -400.0]), _part_1406("FallingRock", [-450.0, -400.0])], "Landings")})
+	editor.set_tool("select")
+	await process_frame
+	if absf(float(editor.drawn_part(2)["landing"]) + 103.6) > 0.5:
+		failures.append("the column over the ledge's edge ends at %s" % editor.drawn_part(2)["landing"])
+	editor.world_press(Vector2(400, -400))
+	var before: int = editor.landings_built()
+	editor.world_drag(Vector2(304, -400))
+	for frame in 3:
+		await process_frame
+		for i: int in [2, 3]:
+			editor.drawn_part(i)
+	if absf(float(editor.drawn_part(2)["landing"]) - 188.0) > 0.5:
+		failures.append("dragged clear of the ledge, the column ends at %s" % editor.drawn_part(2)["landing"])
+	if editor.landings_built() - before != 2:
+		failures.append("one drag step worked out %d landings for 2 rocks" % (editor.landings_built() - before))
+	editor.world_release(Vector2(304, -400))
+	_stage_editor_reset_1047()
+	editor.queue_free()
 	_scenario_completed = true
 	return failures

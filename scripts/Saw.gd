@@ -31,21 +31,25 @@ func _ready() -> void:
 	_visual = Polygon2D.new()
 	_visual.name = "SawVisual"
 	_visual.color = DEFAULT_COLOR
-	var points := PackedVector2Array()
-	# Hooked teeth (#687): each rises slowly and drops sharply, so the blade
-	# reads as cutting in its spin direction.
-	var teeth: int = 12
-	for i in teeth:
-		var a: float = TAU * float(i) / float(teeth)
-		var step: float = TAU / float(teeth)
-		points.append(Vector2(cos(a), sin(a)) * radius * 0.72)
-		points.append(Vector2(cos(a + step * 0.75), sin(a + step * 0.75)) * radius)
-	_visual.polygon = points
+	_visual.polygon = blade_points(radius)
 	add_child(_visual)
 	# Spins with the blade: a lit disc, a dark hub and a bright axle.
 	_visual.add_child(_disc("SawFace", radius * 0.6, Color(1, 1, 1, 0.16)))
 	_visual.add_child(_disc("SawHub", radius * 0.3, Color(0, 0, 0, 0.55)))
 	_visual.add_child(_disc("SawAxle", radius * 0.1, Color(1, 1, 1, 0.6)))
+
+## The blade's outline about its centre. Hooked teeth (#687): each rises slowly
+## and drops sharply, so the blade reads as cutting in its spin direction.
+## Static: the stage editor draws the same blade (#1406).
+static func blade_points(of_radius: float) -> PackedVector2Array:
+	var points := PackedVector2Array()
+	var teeth: int = 12
+	for i in teeth:
+		var a: float = TAU * float(i) / float(teeth)
+		var step: float = TAU / float(teeth)
+		points.append(Vector2(cos(a), sin(a)) * of_radius * 0.72)
+		points.append(Vector2(cos(a + step * 0.75), sin(a + step * 0.75)) * of_radius)
+	return points
 
 func _disc(node_name: String, r: float, colour: Color) -> Polygon2D:
 	var disc := Polygon2D.new()

@@ -81,9 +81,11 @@ var _collision_shape: CollisionShape2D
 var _visual: Polygon2D
 var _detector: Area2D
 
-func _ready() -> void:
-	var half: Vector2 = size / 2.0
+## The seams' colour (SOLID_COLOR darkened by 0.45) and width.
+const SEAM_COLOR: Color = Color(0.1925, 0.1925, 0.22, 1)
+const SEAM_WIDTH: float = 2.0
 
+func _ready() -> void:
 	_collision_shape = PartKitScript.add_rect_shape(self, size)
 
 	_visual = Polygon2D.new()
@@ -93,18 +95,28 @@ func _ready() -> void:
 	add_child(_visual)
 	# Seams across the slab, so it reads as sections that can come apart
 	# rather than as the permanent grey ground it shares a colour with.
-	for i in range(1, 4):
+	var seams: Array[PackedVector2Array] = seam_lines(size)
+	for i in seams.size():
 		var seam := Line2D.new()
-		seam.name = "Seam%d" % i
-		seam.width = 2.0
-		seam.default_color = Color(SOLID_COLOR.darkened(0.45), 1.0)
-		var x: float = -half.x + size.x * float(i) / 4.0
-		seam.points = PackedVector2Array([Vector2(x - 4.0, -half.y), Vector2(x + 4.0, half.y)])
+		seam.name = "Seam%d" % (i + 1)
+		seam.width = SEAM_WIDTH
+		seam.default_color = SEAM_COLOR
+		seam.points = seams[i]
 		_visual.add_child(seam)
 
 	# Monitors the world layer (`Player.LAYER_WORLD`) for player bodies,
 	# exactly as CrumblingLedge's detector does.
 	_detector = PartKitScript.add_top_detector(self, size, _DETECTOR_ABOVE, _DETECTOR_BELOW)
+
+## The slab's seams about its centre. Static: the stage editor draws the same
+## ones (#1406).
+static func seam_lines(of_size: Vector2) -> Array[PackedVector2Array]:
+	var half: Vector2 = of_size / 2.0
+	var out: Array[PackedVector2Array] = []
+	for i in range(1, 4):
+		var x: float = -half.x + of_size.x * float(i) / 4.0
+		out.append(PackedVector2Array([Vector2(x - 4.0, -half.y), Vector2(x + 4.0, half.y)]))
+	return out
 
 # --- Observable seams for scenarios -----------------------------------------
 

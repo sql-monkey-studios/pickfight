@@ -107,6 +107,10 @@ static func _build_part(i: int, part: Dictionary) -> Node2D:
 	if part.has("rotation"):
 		node.rotation = geometry["angle"]
 	node.position = (geometry["pos"] as Vector2) + StageDefScript.start_offset(part)
+	if entry.has("hazard"): # custom hazards share a grace (#1406)
+		node.set("capped", true)
+	if part["type"] == "CrumblingLedge": # never turns solid round a fighter (#1406)
+		node.set("waits_for_room", true)
 	if entry.has("wind"): # custom wind, limited by direction and overlap (#1403)
 		node.set("capped", true)
 		if StageDefScript.wind_kind(part["type"]) == "gust": # the whole view, wherever its marker sits

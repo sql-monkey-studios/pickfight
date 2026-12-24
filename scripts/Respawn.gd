@@ -34,6 +34,8 @@ var far_from: Callable
 const GROUND_PROBE: float = 400.0
 ## A spawn this close to a spike strip or saw is passed over (#982).
 const HAZARD_CLEARANCE: float = 120.0
+## The blade radius HAZARD_CLEARANCE was set for (Saw.radius as shipped).
+const BUILT_IN_SAW_RADIUS: float = 28.0
 var round_manager: Node
 ## slot -> player node; the mode's own dictionary, shared.
 var watched: Dictionary = {}
@@ -217,8 +219,9 @@ func _is_taken(point: Vector2, slot: int) -> bool:
 			return true
 	return false
 
-## Whether `point` is within HAZARD_CLEARANCE of a spike strip (its footprint)
-## or a saw (its blade centre, wherever it is now). Host-side only (#982).
+## Whether `point` is within HAZARD_CLEARANCE of a spike strip (its footprint,
+## turned as it stands) or a saw (its blade centre, wherever it is now; a blade
+## bigger than the built-in 28 px counts from that much nearer). Host-side only (#982).
 func _near_hazard(point: Vector2) -> bool:
 	if round_manager == null or not is_instance_valid(round_manager) or not round_manager.is_inside_tree():
 		return false
@@ -228,10 +231,12 @@ func _near_hazard(point: Vector2) -> bool:
 			continue
 		var gap: float
 		if "size" in node:
-			var box := Rect2(node.global_position - (node.size as Vector2) / 2.0, node.size as Vector2)
-			gap = 0.0 if box.grow(HAZARD_CLEARANCE).has_point(point) else INF
+			var box := Rect2(-(node.size as Vector2) / 2.0, node.size as Vector2)
+			gap = 0.0 if box.grow(HAZARD_CLEARANCE).has_point(node.to_local(point)) else INF
 		else:
 			gap = point.distance_to(node.global_position)
+			if "radius" in node:
+				gap -= maxf(0.0, float(node.radius) - BUILT_IN_SAW_RADIUS)
 		if gap <= HAZARD_CLEARANCE:
 			return true
 	return false

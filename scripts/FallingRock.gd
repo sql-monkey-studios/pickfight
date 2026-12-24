@@ -10,9 +10,9 @@ extends Node2D
 ## **Warning first, always.** Nothing lethal arrives unannounced: for
 ## `warning_sec` before every drop the rock hangs shaking at the top of its
 ## column and a flashing crosshair marks where it will land -- on the first
-## solid ground under the column, found fresh at the start of each warning
-## so a floor that has collapsed or a platform that has moved is accounted
-## for. A player who is watching always has `warning_sec` to step out.
+## solid ground under the column (under its whole width on a custom stage,
+## #1406), found fresh at the start of each warning so a floor that has
+## collapsed or a platform that has moved is accounted for. A player who is watching always has `warning_sec` to step out.
 ##
 ## **Damage goes down the game's one hit path.** A rock hit is scored the way
 ## `Player._land_strike` scores a weapon strike: `take_damage()` on the
@@ -69,6 +69,11 @@ extends Node2D
 const GROUP: StringName = &"falling_rocks"
 ## Preloaded by path, never by `class_name` (CLAUDE.md).
 const PartKitScript := preload("res://scripts/PartKit.gd")
+const DamageHazardScript := preload("res://scripts/DamageHazard.gd")
+## The rock's radius as shipped.
+const DEFAULT_RADIUS: float = 28.0
+## #1406: the grace a custom stage's hazards share (DamageHazard.take_turn).
+const GRACE_SEC: float = 0.8
 
 ## Seconds between drops: from the part entering the round to the first
 ## warning, and from each rock's landing to the next warning.
@@ -81,7 +86,9 @@ const PartKitScript := preload("res://scripts/PartKit.gd")
 @export var damage: float = 25.0
 ## The rock's radius, in pixels. Its drawn outline and its hit test are both
 ## built from this.
-@export var rock_radius: float = 28.0
+@export var rock_radius: float = DEFAULT_RADIUS
+## #1406: set on a custom stage (StageBuilder); see DamageHazard.capped.
+@export var capped: bool = false
 ## How fast the knock sends a struck player, in px/s: sideways away from the
 ## column, with a little lift.
 @export var shove_speed: float = 650.0
@@ -113,6 +120,10 @@ const SHATTER_SEC: float = 0.25
 ## Where the lift of the knock comes from: the knock's direction is
 ## (away-from-column, -SHOVE_LIFT) normalised.
 const SHOVE_LIFT: float = 0.35
+## The width of the landing cross's lines.
+const CROSS_WIDTH: float = 4.0
+## Halvings that find where between two falling ticks the rock first touched.
+const _CONTACT_HALVINGS: int = 9
 ## Mirrors `Player.LAYER_WORLD` -- terrain and player bodies. Preloading
 ## Player.gd for one integer would be a heavier coupling than it is worth,
 ## the same call `CrumblingLedge` makes.
@@ -154,7 +165,7 @@ func _ready() -> void:
 	_rock_visual = Polygon2D.new()
 	_rock_visual.name = "RockVisual"
 	_rock_visual.color = ROCK_COLOR
-	_rock_visual.polygon = _rock_outline(rock_radius)
+	_rock_visual.polygon = outline_of(rock_radius)
 	_rock.add_child(_rock_visual)
 	var outline := Line2D.new()
 	outline.name = "RockOutline"
@@ -253,7 +264,7 @@ func _begin_warning() -> void:
 	_state = _RockState.WARNING
 	_timer_remaining = warning_sec
 	_warning_elapsed = 0.0
-	_landing = _find_landing()
+	_landing = _find_swept_landing() if capped else _find_landing()
 	PartKitScript.sfx(self, &"rock_warning", _landing)
 	_rock.global_position = global_position
 	_rock_visual.modulate.a = 1.0
@@ -311,6 +322,8 @@ func _fall(delta: float) -> void:
 ## A rock hit, down the same path a weapon strike takes -- see the header for
 ## why the report goes out on the victim's own `strike_landed`.
 func _strike(victim: Node) -> void:
+	if capped and victim.get("spawn_protected") != true and not DamageHazardScript.take_turn(victim, GRACE_SEC):
+		return
 	_hits += 1
 	var victim_body := victim as Node2D
 	var to_victim: Vector2 = victim_body.global_position - _rock.global_position
@@ -361,11 +374,64 @@ func _find_landing() -> Vector2:
 		return hit["position"]
 	return Vector2(NAN, NAN)
 
+## #1406: on a custom stage the marker is where the rock's whole width first
+## meets something that is not a player, so it falls as `_fall` does, tick by
+## tick, then closes in on the contact. The y is the rock's lowest point there.
+func _find_swept_landing() -> Vector2:
+	var space: PhysicsDirectSpaceState2D = get_world_2d().direct_space_state
+	var query := PhysicsShapeQueryParameters2D.new()
+	query.shape = _query.shape
+	query.collision_mask = _WORLD_LAYER
+	var players: Array[RID] = []
+	for body: Node in get_tree().get_nodes_in_group(_PLAYERS_GROUP):
+		if body is CollisionObject2D:
+			players.append((body as CollisionObject2D).get_rid())
+	query.exclude = players
+	var touches := func(fallen: float) -> bool:
+		query.transform = Transform2D(0.0, global_position + Vector2(0.0, fallen))
+		return not space.intersect_shape(query, 1).is_empty()
+	var clear: float = 0.0
+	for fallen: float in fall_depths(1.0 / Engine.physics_ticks_per_second):
+		if not touches.call(fallen):
+			clear = fallen
+			continue
+		var hit: float = fallen
+		for _i in _CONTACT_HALVINGS:
+			var mid: float = (clear + hit) * 0.5
+			if touches.call(mid):
+				hit = mid
+			else:
+				clear = mid
+		return global_position + Vector2(0.0, hit + rock_radius)
+	return Vector2(NAN, NAN)
+
+## How far the rock has fallen after each tick of `delta` s, as `_fall` moves
+## it, until past MAX_FALL_DISTANCE. Static: StageDef finds the same landing.
+static func fall_depths(delta: float) -> PackedFloat32Array:
+	var out := PackedFloat32Array()
+	var speed: float = 0.0
+	var fallen: float = 0.0
+	while fallen <= MAX_FALL_DISTANCE:
+		speed = minf(speed + FALL_GRAVITY * delta, MAX_FALL_SPEED)
+		fallen += speed * delta
+		out.append(fallen)
+	return out
+
 # --- Visuals ----------------------------------------------------------------
+
+## The landing cross's two strokes about the landing point. Static: the stage
+## editor draws the same cross (#1406).
+static func cross_segments(radius: float) -> Array[PackedVector2Array]:
+	var arm: float = radius * 0.9
+	var lift: float = -radius * 0.3
+	return [
+		PackedVector2Array([Vector2(-arm, lift - arm * 0.5), Vector2(arm, lift + arm * 0.5)]),
+		PackedVector2Array([Vector2(-arm, lift + arm * 0.5), Vector2(arm, lift - arm * 0.5)])]
 
 ## A lumpy many-sided outline: a rock, not a ball. Fixed offsets rather than
 ## random ones so every rock of the same size looks the same in screenshots.
-func _rock_outline(radius: float) -> PackedVector2Array:
+## Static: the stage editor draws the same rock (#1406).
+static func outline_of(radius: float) -> PackedVector2Array:
 	var lumps: PackedFloat32Array = [1.0, 0.86, 0.97, 0.9, 1.0, 0.84, 0.95, 0.88, 0.99]
 	var points := PackedVector2Array()
 	for i in _ROCK_SIDES:
@@ -387,13 +453,9 @@ func _build_marker() -> Node2D:
 		ellipse.append(Vector2(cos(angle) * rock_radius * 1.2, sin(angle) * rock_radius * 0.3 - rock_radius * 0.3))
 	shadow.polygon = ellipse
 	marker.add_child(shadow)
-	var arm: float = rock_radius * 0.9
-	var lift: float = -rock_radius * 0.3
-	for segment: PackedVector2Array in [
-			PackedVector2Array([Vector2(-arm, lift - arm * 0.5), Vector2(arm, lift + arm * 0.5)]),
-			PackedVector2Array([Vector2(-arm, lift + arm * 0.5), Vector2(arm, lift - arm * 0.5)])]:
+	for segment: PackedVector2Array in cross_segments(rock_radius):
 		var line := Line2D.new()
-		line.width = 4.0
+		line.width = CROSS_WIDTH
 		line.default_color = MARKER_COLOR
 		line.points = segment
 		marker.add_child(line)
