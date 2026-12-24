@@ -77139,6 +77139,15 @@ func _scenario_stage_editor_clipboard_1408() -> Array[String]:
 	editor.select_items([_item_1408("part", 2), _item_1408("spawn", 0)])
 	_refused_1408(editor, failures, "a mover's path off the stage", editor.move_selection.bind(Vector2(3700, 0)), "STAGE_EDITOR_PATH_OUT")
 
+	# A travel turned upright may not be longer than its setting allows.
+	editor.new_stage()
+	editor.pick_part("Saw")
+	_editor_click_1398(editor, Vector2(0, -304))
+	editor.set_param("travel", [704.0, 0.0])
+	editor.set_tool("select")
+	editor.select_items([_item_1408("part", 2), _item_1408("spawn", 0)])
+	_refused_1408(editor, failures, "a travel turned past its range", editor.rotate_selected.bind(90.0), "STAGE_EDITOR_GROUP_TRAVEL")
+
 	# A schema-1 stage opens, takes a group edit and saves.
 	var old: Dictionary = editor.new_stage_def()
 	old["schema"] = 1

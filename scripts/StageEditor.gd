@@ -2911,6 +2911,9 @@ func _group_fault(before: Dictionary, changed: Array[int]) -> String:
 			return _too_steep_text()
 		if StageDefScript.mover_out_of_bounds(part):
 			return tr("STAGE_EDITOR_SAW_OUT" if part["type"] == "Saw" else "STAGE_EDITOR_PATH_OUT")
+		var params: Dictionary = part.get("params", {})
+		if params.has("travel") and not bool(StageDefScript.check_param(StageDefScript.CATALOGUE[part["type"]]["params"]["travel"], params["travel"])["ok"]):
+			return tr("STAGE_EDITOR_GROUP_TRAVEL") # turned past what the setting allows
 		if StageDefScript.part_problem(part) != "" and (i >= was.size() or StageDefScript.part_problem(was[i]) == ""):
 			return tr("STAGE_EDITOR_GROUP_OUT")
 	var wind: String = StageDefScript.wind_fault(parts)
