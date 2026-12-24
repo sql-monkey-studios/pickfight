@@ -22,6 +22,8 @@ const WindZoneScript := preload("res://scripts/WindZone.gd")
 @export var warning_sec: float = 1.5
 @export var gust_sec: float = 2.0
 @export var cycle_offset_sec: float = 0.0
+## Passed to the zone: WindZone.capped (#1403). Off for the Gale modifier's.
+@export var capped: bool = false
 
 var _zone: Area2D = null
 
@@ -36,6 +38,7 @@ func _ready() -> void:
 	_zone.tell_sec = warning_sec
 	_zone.gust_sec = gust_sec
 	_zone.cycle_offset_sec = cycle_offset_sec
+	_zone.capped = capped
 	add_child(_zone)
 
 ## Whether the warning is showing (the push has not started).

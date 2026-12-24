@@ -1494,6 +1494,11 @@ const SCENARIO_NAMES: PackedStringArray = [
 	"dev_call_record_holds_uploads_online_1412",
 	"dev_call_record_panel_fits_1412",
 	"dev_call_record_without_the_addon_1412",
+	"wind_strength_limit_1403",
+	"stage_def_wind_1403",
+	"wind_pushes_along_arrow_1403",
+	"stage_editor_wind_parts_1403",
+	"wind_parts_online_1403",
 	"relay_link_first_refused_then_relay_up_goes_online_1428",
 	"relay_link_first_failure_retries_are_bounded_1428",
 	"relay_link_accepted_but_silent_is_a_failure_1428",
@@ -4916,6 +4921,16 @@ func _run_scenario(name: String) -> Array[String]:
 			return await _scenario_dev_call_record_panel_fits_1412()
 		"dev_call_record_without_the_addon_1412":
 			return await _scenario_dev_call_record_without_the_addon_1412()
+		"wind_strength_limit_1403":
+			return await _scenario_wind_strength_limit_1403()
+		"stage_def_wind_1403":
+			return await _scenario_stage_def_wind_1403()
+		"wind_pushes_along_arrow_1403":
+			return await _scenario_wind_pushes_along_arrow_1403()
+		"stage_editor_wind_parts_1403":
+			return await _scenario_stage_editor_wind_parts_1403()
+		"wind_parts_online_1403":
+			return await _scenario_wind_parts_online_1403()
 		"relay_link_first_refused_then_relay_up_goes_online_1428":
 			return await _scenario_relay_link_first_refused_then_relay_up_goes_online_1428()
 		"relay_link_first_failure_retries_are_bounded_1428":
@@ -73210,5 +73225,687 @@ func _scenario_relay_tcp_timeout_leaves_time_for_a_second_address_1428() -> Arra
 	for who: String in limits:
 		if limits[who] < tcp_sec + 3.0:
 			failures.append("%s gives up after %.0f s, one silent address takes %.0f s: no time for the next" % [who, limits[who], tcp_sec])
+	_scenario_completed = true
+	return failures
+
+# --- Issue #1403: wind tunnels, fans and stage gusts ---------------------------
+
+const WindZoneScene1403: PackedScene = preload("res://scenes/parts/WindZone.tscn")
+const WIND_PERIODS_1403: Array[float] = [0.6, 0.7, 0.9]
+
+## A zone added to `stage` at `strength` with no limit on it (the probes have to
+## look past the limits). `gusting`: the worst timing a part allows (calm 2,
+## warning 1, gust 2), starting as its warning starts; else steady.
+func _wind_zone_1403(stage: Node2D, pos: Vector2, size: Vector2, direction: Vector2, strength: float, gusting: bool = false) -> Area2D:
+	var zone: Area2D = WindZoneScene1403.instantiate() as Area2D
+	zone.size = size
+	zone.direction = direction
+	zone.strength = strength
+	zone.steady = not gusting
+	zone.calm_sec = 2.0
+	zone.tell_sec = 1.0
+	zone.gust_sec = 2.0
+	zone.cycle_offset_sec = 2.0 if gusting else 0.0
+	zone.position = pos
+	stage.add_child(zone)
+	return zone
+
+## One playability probe (ADR-0026): a fighter from a standing start on a flat
+## floor, swinging round as the #1400 walk test does, the best rhythm counting.
+## "up": in a 192x384 updraft, out sideways and back on the floor within 8 s;
+## "best" is the seconds taken. "side": steady side wind, at least 200 px upwind
+## of the start after 6 s. "gust": the same for a gusting side wind after 10 s,
+## counted from the start of a warning. For both, "best" is the px upwind where
+## the fighter ends, not the furthest it got.
+func _wind_probe_1403(kind: String, strength: float, weapon: String = "") -> Dictionary:
+	var up: bool = kind == "up"
+	var best: float = INF if up else -INF
+	var floor_parts: Array = []
+	for x: float in [-2000.0, 0.0, 2000.0]:
+		floor_parts.append({"type": "Platform", "pos": [x, 20.0], "size": [2000.0, 40.0]})
+	for period: float in WIND_PERIODS_1403:
+		for way: float in ([1.0, -1.0] if up else [-1.0]):
+			var stage: Node2D = _built_stage_1400(floor_parts)
+			var player: RigidBody2D = _spawn_player(stage, Vector2(0.0, -30.0))
+			if weapon != "":
+				await _equip(player, weapon)
+			await _await_ticks(30)
+			if up:
+				_wind_zone_1403(stage, Vector2(0, -192), Vector2(192, 384), Vector2.UP, strength)
+			else:
+				_wind_zone_1403(stage, Vector2(0, -400), Vector2(6000, 1000), Vector2.RIGHT, strength, kind == "gust")
+			var from: float = player.global_position.x
+			for tick in (480 if up else (600 if kind == "gust" else 360)):
+				var swing: Vector2 = Vector2.from_angle(TAU * (tick / 60.0) / period)
+				player.set_input_vector(Vector2(swing.x * way, swing.y))
+				await physics_frame
+				var at: Vector2 = player.global_position
+				if up and absf(at.x) > 96.0 + PLAYER_RADIUS and at.y > -PLAYER_RADIUS - 10.0 and absf(player.linear_velocity.y) < 80.0:
+					best = minf(best, tick / 60.0)
+					break
+			if not up:
+				best = maxf(best, from - player.global_position.x)
+			await _teardown(stage, false)
+	return {"pass": best < INF if up else best >= 200.0, "best": best}
+
+## The change in velocity `ticks` of the built wind give a fighter at each of
+## `spots`: the same stage run with and without its wind parts.
+func _wind_push_1403(def: Dictionary, spots: Array, ticks: int, wait: int = 0, weapon: String = "") -> Array[Vector2]:
+	var still: Dictionary = def.duplicate(true)
+	still["parts"] = (def["parts"] as Array).filter(func(part: Dictionary) -> bool: return not StageDef1049.is_wind(part["type"]))
+	var runs: Array = []
+	for data: Dictionary in [def, still]:
+		var built: Dictionary = StageBuilder1049.build(data)
+		if not bool(built["ok"]):
+			push_error("wind fixture: %s" % built["reason"])
+			return []
+		var stage: Node2D = built["stage"]
+		get_root().add_child(stage)
+		await _await_ticks(maxi(wait, 3)) # both runs spawn at the same point of a frame
+		var players: Array[RigidBody2D] = []
+		for spot: Vector2 in spots:
+			var player: RigidBody2D = _spawn_player(stage, spot)
+			if weapon != "":
+				await _equip(player, weapon)
+				player.set_input_vector(Vector2.UP)
+				await _await_ticks(20)
+				player.global_position = spot
+				player.linear_velocity = Vector2.ZERO
+			players.append(player)
+		await physics_frame
+		var from: Array = players.map(func(player: RigidBody2D) -> Vector2: return player.linear_velocity)
+		await _await_ticks(ticks)
+		var gained: Array = []
+		for i in players.size():
+			gained.append(players[i].linear_velocity - from[i])
+		runs.append(gained)
+		await _teardown(stage, false)
+	var out: Array[Vector2] = []
+	for i in spots.size():
+		out.append((runs[0][i] as Vector2) - (runs[1][i] as Vector2))
+	return out
+
+## A tunnel (part 1 onwards) stage, JSON shape.
+func _wind_stage_1403(winds: Array, stage_name: String = "Windy") -> Dictionary:
+	var def: Dictionary = _stage_with_part_1398(stage_name, {"type": "Platform", "pos": [900.0, 200.0], "size": [64.0, 24.0]})
+	var floor_part: Dictionary = def["parts"][0]
+	def["parts"] = [floor_part] + winds + [{"type": "KillFloor", "pos": [0.0, 900.0]}]
+	return def
+
+func _tunnel_1403(pos: Array, direction: float = -90.0, size: Array = [192.0, 384.0], extra: Dictionary = {}) -> Dictionary:
+	var params: Dictionary = {"direction": direction}
+	params.merge(extra, true)
+	return {"type": "WindZone", "pos": pos, "size": size, "params": params}
+
+## Every wind limit, at it and just past it; old files read and write back the
+## same, and a wind stage round trips.
+func _scenario_stage_def_wind_1403() -> Array[String]:
+	var failures: Array[String] = []
+	var accepts := func(winds: Array) -> Dictionary: return StageDef1049.validate(_wind_stage_1403(winds))
+	for type: String in ["WindZone", "Fan", "StageGust"]:
+		var specs: Dictionary = StageDef1049.CATALOGUE[type]["params"]
+		for key: String in specs:
+			var spec: Dictionary = specs[key]
+			if String(spec["type"]) != "number":
+				continue
+			for case: Array in [[spec["min"], true], [spec["max"], true], [spec["min"] - 0.1, false], [spec["max"] + 0.1, false]]:
+				var part: Dictionary = {"type": type, "pos": [0.0, -300.0], "params": {key: case[0]}}
+				if type == "WindZone":
+					part["size"] = [192.0, 384.0]
+				var res: Dictionary = accepts.call([part])
+				if bool(res["ok"]) != case[1]:
+					failures.append("%s %s = %s: accepted %s (%s)" % [type, key, case[0], res["ok"], res["reason"]])
+	# The limits the plan fixes (the strength's top is wind_strength_limit_1403's).
+	var fixed: Array = [["WindZone", "calm_sec", 2, 20], ["WindZone", "warning_sec", 1, 5], ["WindZone", "gust_sec", 0.5, 2],
+		["Fan", "sweep_deg", 0, 90], ["Fan", "sweep_sec", 2, 12], ["Fan", "column_length", 100, 800], ["Fan", "column_width", 40, 400],
+		["Fan", "travel_sec", 3, 20], ["StageGust", "calm_sec", 2, 20], ["StageGust", "warning_sec", 1, 5], ["StageGust", "gust_sec", 0.5, 2],
+		["WindZone", "strength", 400, 3000], ["Fan", "strength", 400, 3000], ["StageGust", "strength", 400, 3000]]
+	for case: Array in [["WindZone", -90, 2500], ["Fan", 0, 1800], ["StageGust", 0, 1500]]:
+		var specs: Dictionary = StageDef1049.CATALOGUE[case[0]]["params"]
+		if float(specs["direction"]["default"]) != float(case[1]) or float(specs["strength"]["default"]) != float(case[2]):
+			failures.append("%s is placed at %s, %s" % [case[0], specs["direction"]["default"], specs["strength"]["default"]])
+	for case: Array in fixed:
+		var spec: Dictionary = StageDef1049.CATALOGUE[case[0]]["params"][case[1]]
+		if float(spec["min"]) != float(case[2]) or float(spec["max"]) != float(case[3]):
+			failures.append("%s %s is %s..%s, wanted %s..%s" % [case[0], case[1], spec["min"], spec["max"], case[2], case[3]])
+	var gust: Dictionary = {"type": "StageGust", "pos": [0.0, -300.0]}
+	var fan := func(params: Dictionary, x: float = 0.0) -> Dictionary: return {"type": "Fan", "pos": [x, -300.0], "params": params}
+	var eight: Array = []
+	for i in 8:
+		eight.append(_tunnel_1403([-700.0 + 200.0 * i, -300.0]))
+	var big: Array = [2000.0, 1000.0]
+	var cases: Array = [
+		["gust left", [{"type": "StageGust", "pos": [0.0, -300.0], "params": {"direction": 180.0}}], ""],
+		["gust left, the other way round", [{"type": "StageGust", "pos": [0.0, -300.0], "params": {"direction": -180.0}}], ""],
+		["gust tilted", [{"type": "StageGust", "pos": [0.0, -300.0], "params": {"direction": -45.0}}], "left or right only"],
+		["gust upward", [{"type": "StageGust", "pos": [0.0, -300.0], "params": {"direction": -90.0}}], "left or right only"],
+		["gust nearly level", [{"type": "StageGust", "pos": [0.0, -300.0], "params": {"direction": 179.0}}], "left or right only"],
+		["one gust", [gust], ""], ["two gusts", [gust, gust], "more than one stage gust"],
+		["8 zones", eight, ""], ["8 zones and a gust", eight + [gust], ""],
+		["9 zones", eight + [fan.call({})], "too many wind"],
+		["area at the cap", [_tunnel_1403([-1000.0, -300.0], 0.0, big), _tunnel_1403([1000.0, -300.0], 0.0, big)], ""],
+		["area past it", [_tunnel_1403([-1000.0, -300.0], 0.0, big), _tunnel_1403([1000.0, -300.0], 0.0, big), fan.call({})], "too much wind"],
+		["small tunnel", [_tunnel_1403([0.0, -300.0], 0.0, [63.0, 64.0])], "smaller than 64x64"],
+		["travel in bounds", [fan.call({"travel": [800.0, -600.0]}, 3200.0)], ""],
+		["travel out of bounds", [fan.call({"travel": [800.0, 0.0]}, 3300.0)], "travels out of bounds"],
+		["travel too far", [fan.call({"travel": [801.0, 0.0]})], "param 'travel' must be"],
+		["travel not a point", [fan.call({"travel": 5})], "param 'travel'"],
+		["sized fan", [{"type": "Fan", "pos": [0.0, 0.0], "size": [10.0, 10.0]}], "takes no size"],
+		["turned tunnel", [{"type": "WindZone", "pos": [0.0, 0.0], "size": [192.0, 384.0], "rotation": 10.0}], "takes no rotation"],
+		["a script", [fan.call({"script": "x"})], "unknown param"]]
+	for case: Array in cases:
+		var res: Dictionary = accepts.call(case[1])
+		if bool(res["ok"]) != (case[2] == "") or (case[2] != "" and not String(res["reason"]).contains(case[2])):
+			failures.append("%s: accepted %s (%s)" % [case[0], res["ok"], res["reason"]])
+	var whole: Dictionary = _wind_stage_1403([_tunnel_1403([-500.0, -250.0]), fan.call({"direction": 30.0, "travel": [160.0, -80.0], "sweep_deg": 45.0}, 200.0), gust])
+	var first: Dictionary = StageDef1049.validate(whole)
+	if not bool(first["ok"]):
+		failures.append("the wind stage was refused: %s" % first["reason"])
+	else:
+		var json: Dictionary = StageDef1049.to_json_data(first["def"])
+		var again: Dictionary = StageDef1049.validate_text(JSON.stringify(json))
+		if not bool(again["ok"]) or JSON.stringify(JSON.parse_string(JSON.stringify(StageDef1049.to_json_data(again["def"])))) != JSON.stringify(JSON.parse_string(JSON.stringify(json))):
+			failures.append("the wind stage did not round trip: %s" % again["reason"])
+	# Files saved before wind: schema 1, and a schema 2 one, unchanged.
+	var old: Dictionary = _stage_with_part_1398("Old", {"type": "BouncePad", "pos": [0.0, -200.0], "size": [120.0, 16.0], "params": {"launch_speed": 1800.0}})
+	var older: Dictionary = old.duplicate(true)
+	older["schema"] = 1
+	older["parts"].remove_at(1)
+	for data: Dictionary in [old, older]:
+		var res: Dictionary = StageDef1049.validate(data)
+		var want: Dictionary = data.duplicate(true)
+		want["schema"] = 2
+		if not bool(res["ok"]) or JSON.stringify(StageDef1049.to_json_data(res["def"])) != JSON.stringify(want):
+			failures.append("an old file changed: %s %s" % [res["reason"], StageDef1049.to_json_data(res["def"]) if res["ok"] else {}])
+	_scenario_completed = true
+	return failures
+
+## Places `type` at `at` with the editor and drags its arrow to `degrees`.
+func _place_wind_1403(editor: Node, type: String, at: Vector2, degrees: float, shift: bool = false) -> void:
+	editor.pick_part(type)
+	_editor_click_1398(editor, at)
+	editor.set_tool("select")
+	var tip: Vector2 = editor.rotate_handle_point()
+	var from: float = (tip - at).angle()
+	_drag_1401(editor, tip, at + (tip - at).rotated(deg_to_rad(degrees) - from), shift)
+
+## For each wind part, the arrow and area are read from the editor, and the built
+## stage's fighter inside is pushed that way while one a body's radius outside
+## is not. A fan's column also goes where its sweep limits and travel end show.
+func _scenario_wind_pushes_along_arrow_1403() -> Array[String]:
+	var failures: Array[String] = []
+	var clear: float = PLAYER_RADIUS + 16.0
+	for case: Array in [["WindZone", Vector2(-496, -248), -90.0, 0], ["WindZone", Vector2(-496, -248), 0.0, 0],
+			["Fan", Vector2(0, -304), 30.0, 0], ["Fan", Vector2(0, -304), 180.0, 0], ["StageGust", Vector2(0, -304), 180.0, 190]]:
+		_stage_editor_reset_1047()
+		var editor: Node = await _stage_editor_1047()
+		_place_wind_1403(editor, case[0], case[1], case[2])
+		var index: int = int(editor.selection().get("index", -1))
+		if case[0] == "StageGust": # its shortest calm, so the gust comes soon
+			editor.set_param("calm_sec", 2.0)
+			editor.set_param("warning_sec", 1.0)
+		var part: Dictionary = editor.working_def()["parts"][index]
+		var at := Vector2(part["pos"][0], part["pos"][1])
+		var arrow: Vector2 = (editor.rotate_handle_point() - at).normalized()
+		var area: PackedVector2Array = editor.drawn_part(index)["areas"][0]
+		if arrow.distance_to(Vector2.from_angle(deg_to_rad(case[2]))) > 0.01:
+			failures.append("%s: the arrow points %s, dragged to %s" % [case[0], arrow, case[2]])
+		var def: Dictionary = editor.working_def()
+		editor.queue_free()
+		await process_frame
+		var centre: Vector2 = (area[0] + area[2]) * 0.5
+		var box: Rect2 = StageDef1049.outline_box(area)
+		# Outside: off the side the wind does not carry it back over.
+		var outside: Vector2
+		if case[0] == "Fan":
+			var side: Vector2 = arrow.orthogonal()
+			if side.y < 0.0: # below the column, so falling takes it further off
+				side = -side
+			outside = centre + side * (float(part["params"]["column_width"]) * 0.5 + clear)
+		elif case[0] == "StageGust":
+			outside = Vector2(box.end.x + clear, -300.0)
+		else:
+			# Beside an updraft; upwind of a side wind.
+			outside = centre + (Vector2(box.size.x * 0.5 + clear, 0) if absf(arrow.y) > 0.5 else -arrow * (box.size.x * 0.5 + clear))
+		var pushed: Array[Vector2] = await _wind_push_1403(def, [centre, outside], 10, case[3])
+		if pushed.is_empty():
+			return ["a fixture did not build"]
+		print("      %s aimed %d: inside pushed %s, outside %s" % [case[0], int(case[2]), pushed[0], pushed[1]])
+		if pushed[0].dot(arrow) < 60.0 or absf(pushed[0].dot(arrow.orthogonal())) > 0.25 * pushed[0].dot(arrow):
+			failures.append("%s aimed %d: inside the area the fighter was pushed %s" % [case[0], int(case[2]), pushed[0]])
+		if pushed[1].length() > 5.0:
+			failures.append("%s aimed %d: a fighter outside the drawn area was pushed %s" % [case[0], int(case[2]), pushed[1]])
+	# A tunnel as placed (up) lifts a standing fighter off the floor.
+	var lift: Node2D = _built_stage_1400([{"type": "Platform", "pos": [0.0, 20.0], "size": [600.0, 40.0]},
+		{"type": "WindZone", "pos": [0.0, -192.0], "size": [192.0, 384.0]}])
+	var lifted: RigidBody2D = _spawn_player(lift, Vector2(0.0, -30.0))
+	var highest: float = 0.0
+	for tick in 90:
+		await physics_frame
+		highest = minf(highest, lifted.global_position.y)
+	print("      an upward tunnel as placed lifted a standing fighter to y %.0f" % highest)
+	if highest > -200.0:
+		failures.append("an upward tunnel as placed lifted a standing fighter only to y %.0f" % highest)
+	await _teardown(lift, false)
+	# A sweeping fan's column, whatever the tick, lies in the drawn swept area.
+	var sweeper: Dictionary = {"type": "Fan", "pos": [0.0, -300.0], "params": {"direction": -30.0, "sweep_deg": 90.0, "sweep_sec": 2.0, "column_width": 400.0}}
+	var swept: Array[PackedVector2Array] = StageDef1049.wind_swept(sweeper)
+	if swept.size() != 1 or Geometry2D.triangulate_polygon(swept[0]).is_empty():
+		failures.append("the swept area cannot be drawn: %d polygons" % swept.size())
+	else:
+		var turning: Node2D = StageBuilder1049.build(_wind_stage_1403([sweeper]))["stage"]
+		get_root().add_child(turning)
+		var air: Area2D = turning.get_node("Part1").air_column()
+		var outside: int = 0
+		for tick in 120:
+			await physics_frame
+			for x: float in [-0.48, 0.0, 0.48]:
+				for y: float in [-0.48, 0.0, 0.48]:
+					if not Geometry2D.is_point_in_polygon(air.global_transform * (air.size * Vector2(x, y)), swept[0]):
+						outside += 1
+		if outside > 0:
+			failures.append("%d points of the sweeping column lay outside the drawn swept area" % outside)
+		await _teardown(turning, false)
+	# Sweep limits and travel end: the built column is where the editor draws it.
+	var moving: Dictionary = _wind_stage_1403([{"type": "Fan", "pos": [0.0, -300.0],
+		"params": {"direction": -30.0, "sweep_deg": 45.0, "sweep_sec": 4.0, "travel": [320.0, -160.0], "travel_sec": 4.0}}])
+	var areas: Array[PackedVector2Array] = StageDef1049.wind_areas(moving["parts"][1])
+	var stage: Node2D = StageBuilder1049.build(moving)["stage"]
+	get_root().add_child(stage)
+	var zone: Area2D = stage.get_node("Part1").air_column()
+	var column := func() -> PackedVector2Array:
+		var half: Vector2 = zone.size * 0.5
+		return zone.global_transform * PackedVector2Array([-half, Vector2(half.x, -half.y), half, Vector2(-half.x, half.y)])
+	# A travelling fan's whole reach is drawn, exactly so without a sweep: its
+	# 300x120 column moved by (320, -160) covers 300*120 + 320*120 + 160*300.
+	var reach: Array[PackedVector2Array] = StageDef1049.wind_swept({"type": "Fan", "pos": [0.0, -300.0], "params": {"travel": [320.0, -160.0]}})
+	var covered: float = 0.0
+	if reach.size() == 1:
+		for k in reach[0].size():
+			covered += reach[0][k].cross(reach[0][(k + 1) % reach[0].size()]) * 0.5
+	if absf(absf(covered) - 122400.0) > 1.0:
+		failures.append("a travelling fan's reach is %d polygons of %.0f px²" % [reach.size(), absf(covered)])
+	var whole_reach: Array[PackedVector2Array] = StageDef1049.wind_swept(moving["parts"][1])
+	if whole_reach.size() != 1:
+		failures.append("a sweeping travelling fan's reach is %d polygons" % whole_reach.size())
+	# [ticks in, the drawn area then]: sweep limit, travel end, other limit.
+	var ticked: int = 0
+	for case: Array in [[60, Vector2(320.0 * 0.5, -160.0 * 0.5), 2], [120, Vector2(320, -160), 0], [180, Vector2(160, -80), 1]]:
+		await _await_ticks(int(case[0]) - ticked)
+		ticked = case[0]
+		var want: PackedVector2Array = areas[int(case[2])]
+		var shift: Vector2 = case[1]
+		var got: PackedVector2Array = column.call()
+		for x: float in [-0.48, 0.0, 0.48]:
+			for y: float in [-0.48, 0.0, 0.48]:
+				if whole_reach.size() == 1 and not Geometry2D.is_point_in_polygon(zone.global_transform * (zone.size * Vector2(x, y)), whole_reach[0]):
+					failures.append("fan at tick %d: its column lay outside the drawn reach" % case[0])
+		for k in 4:
+			if got[k].distance_to(want[k] + shift) > 12.0:
+				failures.append("fan at tick %d: corner %d at %s, drawn %s" % [case[0], k, got[k], want[k] + shift])
+				break
+	await _teardown(stage)
+	return failures
+
+func _scenario_wind_strength_limit_1403() -> Array[String]:
+	var failures: Array[String] = []
+	var steady: float = StageDef1049.WIND_STEADY_LIMIT
+	var gusting: float = StageDef1049.WIND_GUST_LIMIT
+	var step: float = StageDef1049.WIND_STRENGTH_STEP
+	if steady != 700.0 or gusting != 1800.0 or StageDef1049.WIND_MAX_STRENGTH != 3000.0:
+		failures.append("the limits are %s, %s, %s" % [steady, gusting, StageDef1049.WIND_MAX_STRENGTH])
+	# The probes: [kind, strength, passes]. Past the steady limit fails.
+	for case: Array in [["side", steady, true], ["side", steady + step, false], ["gust", gusting, true],
+			["up", StageDef1049.WIND_MAX_STRENGTH, true]]:
+		var got: Dictionary = await _wind_probe_1403(case[0], case[1])
+		print("      %s probe at %d: %.2f" % [case[0], int(case[1]), got["best"]])
+		if bool(got["pass"]) != bool(case[2]):
+			failures.append("%s probe at %d: %s, wanted pass %s" % [case[0], int(case[1]), got, case[2]])
+	# What a fighter really gains in 10 ticks, against the same stage without wind.
+	var spot := Vector2(0, -300)
+	var tunnel := func(direction: float, strength: float, extra: Dictionary = {}) -> Dictionary:
+		var params: Dictionary = {"strength": strength}
+		params.merge(extra, true)
+		return _tunnel_1403([0.0, -300.0], direction, [600.0, 384.0], params)
+	var gusts := {"steady": false, "calm_sec": 2.0, "warning_sec": 1.0, "gust_sec": 2.0}
+	var gust := func(direction: float) -> Dictionary:
+		return {"type": "StageGust", "pos": [0.0, -300.0], "params": {"direction": direction, "strength": 1500.0, "calm_sec": 2.0, "warning_sec": 1.0}}
+	var right: Dictionary = tunnel.call(0.0, 2500.0)
+	var left_gust: Dictionary = gust.call(180.0)
+	# The unit: the change one steady tunnel held at `steady` gives.
+	var unit: float = (await _wind_push_1403(_wind_stage_1403([right]), [spot], 10))[0].x
+	if unit < 60.0:
+		return ["a steady tunnel pushed only %s" % unit]
+	var rise: float = -tan(deg_to_rad(30.0))
+	# [what, parts, wanted (in units of the steady limit), ticks before spawning]
+	var cases: Array = [
+		["one held tunnel, its direction kept", [tunnel.call(-30.0, 3000.0)], Vector2(1.0, rise), 0],
+		["a held downward tunnel", [tunnel.call(90.0, 3000.0)], Vector2(0.0, 1.0), 0],
+		["an updraft, not held", [tunnel.call(-90.0, 3000.0)], Vector2(0.0, -3000.0 / steady), 0],
+		["a held gusting tunnel, its direction kept", [tunnel.call(-30.0, 3000.0, gusts)], Vector2(1.0, rise) * gusting / steady, 190],
+		["three steady", [right, right, right], Vector2(1.0, 0.0), 0],
+		["a tunnel and a fan", [right, {"type": "Fan", "pos": [-200.0, -300.0]}], Vector2(1.0, 0.0), 0],
+		["two down", [tunnel.call(90.0, 700.0), tunnel.call(90.0, 700.0)], Vector2(0.0, 1.0), 0],
+		["two updrafts", [tunnel.call(-90.0, 3000.0), tunnel.call(-90.0, 3000.0)], Vector2(0.0, -3000.0 / steady), 0],
+		["right and up", [right, tunnel.call(-90.0, 1900.0)], Vector2(1.0, -1900.0 / steady), 0],
+		["right and a full updraft, 3000 long at most", [right, tunnel.call(-90.0, 3000.0)], Vector2(steady, -3000.0).limit_length(3000.0) / steady, 0],
+		["steady and a gust", [right, gust.call(0.0)], Vector2(gusting / steady, 0.0), 190],
+		["two steady against a gust", [right, right, left_gust], Vector2(1.0 - 1500.0 / steady, 0.0), 190]]
+	for case: Array in cases:
+		var got: Vector2 = (await _wind_push_1403(_wind_stage_1403(case[1]), [spot], 10, case[3]))[0]
+		var want: Vector2 = (case[2] as Vector2) * unit
+		print("      %s: %s, wanted %s" % [case[0], got, want])
+		if got.distance_to(want) > maxf(6.0, want.length() * 0.03):
+			failures.append("%s gained %s, wanted %s" % [case[0], got, want])
+	# Tilted wind gets a fighter out of its area (ADR-0026). Over an updraft a
+	# standing one is carried out. A full tunnel aimed -45 leaves a still
+	# fighter their footing, so there they swing to walk upwind, in each rhythm.
+	for case: Array in [["a full tunnel aimed -45", [-45.0], WIND_PERIODS_1403], ["a side tunnel over an up tunnel", [0.0, -90.0], [0.0]]]:
+		var parts: Array = [{"type": "Platform", "pos": [0.0, 20.0], "size": [2000.0, 40.0]}]
+		for direction: float in case[1]:
+			parts.append(_tunnel_1403([0.0, -192.0], direction, [192.0, 384.0], {"strength": StageDef1049.WIND_MAX_STRENGTH}))
+		for period: float in case[2]:
+			var windy: Node2D = _built_stage_1400(parts)
+			var fighter: RigidBody2D = _spawn_player(windy, Vector2(0.0, -30.0))
+			var out_after: float = -1.0
+			for tick in 480:
+				if period > 0.0:
+					var swing: Vector2 = Vector2.from_angle(TAU * (tick / 60.0) / period)
+					fighter.set_input_vector(Vector2(-swing.x, swing.y))
+				await physics_frame
+				var now: Vector2 = fighter.global_position
+				if absf(now.x) > 96.0 + PLAYER_RADIUS or now.y < -384.0 - PLAYER_RADIUS:
+					out_after = tick / 60.0
+					break
+			var how: String = "standing" if period == 0.0 else "swinging every %.1f s" % period
+			print("      %s, %s: out after %.2f s, at %s" % [case[0], how, out_after, fighter.global_position])
+			if out_after < 0.0:
+				failures.append("%s, %s: still in the area after 8 s (at %s)" % [case[0], how, fighter.global_position])
+			await _teardown(windy, false)
+	var canopy: String = "res://resources/umbrella.tres"
+	var caught: Vector2 = (await _wind_push_1403(_wind_stage_1403([right, right]), [spot], 10, 0, canopy))[0]
+	if caught.x < unit * 3.0:
+		failures.append("the umbrella over capped wind gained %s, wanted its multiplier on %s" % [caught, unit])
+	var stage: Node2D = _built_stage_1400([{"type": "Platform", "pos": [900.0, 20.0], "size": [64.0, 40.0]}])
+	for i in 2:
+		_wind_zone_1403(stage, spot, Vector2(600, 384), Vector2.RIGHT, 1500.0)
+	var player: RigidBody2D = _spawn_player(stage, spot)
+	await physics_frame
+	var from: float = player.linear_velocity.x
+	await _await_ticks(10)
+	var builtin: float = player.linear_velocity.x - from
+	if absf(builtin - unit * 3000.0 / steady) > 25.0:
+		failures.append("two built-in zones of 1500 gained %.0f px/s, wanted their sum" % builtin)
+	await _teardown(stage, false)
+	# The Gale stage's zones, and the Gale modifier's gust, are never capped.
+	var gale: Node2D = (load("res://scenes/stages/Gale.tscn") as PackedScene).instantiate() as Node2D
+	get_root().add_child(gale)
+	var round_gust: Node2D = (load("res://scenes/parts/StageGust.tscn") as PackedScene).instantiate() as Node2D
+	gale.add_child(round_gust)
+	var zones: Array[Node] = gale.find_children("*", "Area2D", true, false).filter(func(n: Node) -> bool: return n.get_script() != null and n.get_script().resource_path.ends_with("WindZone.gd"))
+	if zones.size() < 2 or zones.any(func(z: Node) -> bool: return bool(z.get("capped"))):
+		failures.append("built-in zones are capped: %s" % [zones.map(func(z: Node) -> Variant: return z.get("capped"))])
+	await _teardown(gale)
+	return failures
+
+## Place, aim by handle, keys and field, tune, undo, save, reopen and test play;
+## every edit that would break a wind limit is refused and changes nothing.
+func _scenario_stage_editor_wind_parts_1403() -> Array[String]:
+	var failures: Array[String] = []
+	_stage_editor_reset_1047()
+	_stages_dir_1047()
+	var editor: Node = await _stage_editor_1047()
+	editor.set_stage_name("Windy")
+	var part := func(i: int) -> Dictionary: return editor.working_def()["parts"][i]
+	var aim := func(i: int) -> float: return part.call(i)["params"]["direction"]
+	editor.pick_part("WindZone")
+	_editor_click_1398(editor, Vector2(-496, -248))
+	editor.set_tool("select")
+	var tunnel: int = int(editor.selection().get("index", -1))
+	if aim.call(tunnel) != -90.0 or part.call(tunnel)["size"] != [192.0, 384.0] or not part.call(tunnel)["params"]["steady"]:
+		failures.append("a new tunnel is %s" % part.call(tunnel))
+	var at := Vector2(-496, -248)
+	var tip: Vector2 = editor.rotate_handle_point()
+	var depth: int = editor.undo_depth()
+	editor.world_press(tip)
+	for degrees: float in [20.0, 40.0, 52.0]:
+		editor.world_drag(at + (tip - at).rotated(deg_to_rad(degrees)))
+	editor.world_release(at + (tip - at).rotated(deg_to_rad(52.0)))
+	if aim.call(tunnel) != -45.0 or editor.undo_depth() != depth + 1 or part.call(tunnel).has("rotation"):
+		failures.append("the handle drag gave %s in %d undo steps (%s)" % [aim.call(tunnel), editor.undo_depth() - depth, part.call(tunnel)])
+	editor.undo()
+	if aim.call(tunnel) != -90.0:
+		failures.append("undo left the direction %s" % aim.call(tunnel))
+	tip = editor.rotate_handle_point()
+	_drag_1401(editor, tip, at + (tip - at).rotated(deg_to_rad(7.0)), true)
+	if absf(aim.call(tunnel) + 83.0) > 0.5:
+		failures.append("a Shift drag of 7 degrees gave %s" % aim.call(tunnel))
+	var note: Label = editor.find_child("WindNote", true, false) as Label
+	editor.set_angle(0.0)
+	await process_frame
+	if note == null or not note.visible or not note.text.contains("700"):
+		failures.append("a sideways tunnel's note: '%s'" % ("none" if note == null else note.text))
+	editor.set_angle(-90.0)
+	if note != null and note.visible:
+		failures.append("an updraft is noted as held: %s" % note.text)
+	var sweeping: Dictionary = {"type": "Fan", "pos": [0.0, 0.0], "params": {"direction": -90.0, "sweep_deg": 45.0}}
+	var held: Dictionary = StageDef1049.wind_held(sweeping)
+	if held.is_empty() or not held["sweep"] or absf(float(held["push"]) - 700.0 / sin(deg_to_rad(45.0))) > 1.0:
+		failures.append("a fan held only at its sweep's ends: %s" % held)
+	editor.rotate_selected(15.0)
+	if aim.call(tunnel) != -75.0:
+		failures.append("Q / E gave %s" % aim.call(tunnel))
+	await process_frame
+	var field: LineEdit = editor.find_child("Param_direction", true, false) as LineEdit
+	if field == null or field.text != "-75":
+		failures.append("the direction field shows %s" % ("nothing" if field == null else field.text))
+	else:
+		field.grab_focus()
+		field.text = "-90"
+		field.release_focus()
+		if aim.call(tunnel) != -90.0:
+			failures.append("the typed direction gave %s" % aim.call(tunnel))
+	var calm: HSlider = editor.find_child("Param_calm_sec", true, false) as HSlider
+	if calm.editable:
+		failures.append("the calm slider works on a steady tunnel")
+	editor.set_param("steady", false)
+	if not calm.editable:
+		failures.append("the calm slider is dead on a gusting tunnel")
+	editor.set_param("calm_sec", 3.0)
+	editor.set_param("strength", 500.0)
+	# A fan with sweep and travel, by its sliders.
+	editor.pick_part("Fan")
+	_editor_click_1398(editor, Vector2(0, -304))
+	var fan: int = int(editor.selection().get("index", -1))
+	editor.set_tool("select")
+	await process_frame
+	(editor.find_child("Param_sweep_deg", true, false) as HSlider).value = 45.0
+	(editor.find_child("Param_travel_x", true, false) as HSlider).value = 320.0
+	(editor.find_child("Param_travel_y", true, false) as HSlider).value = -160.0
+	if part.call(fan)["params"]["travel"] != [320.0, -160.0] or part.call(fan)["params"]["sweep_deg"] != 45.0:
+		failures.append("the fan's sliders gave %s" % part.call(fan)["params"])
+	editor.pick_part("StageGust")
+	_editor_click_1398(editor, Vector2(400, -304))
+	# A stage gust only ever gives left or right.
+	var gusty: int = int(editor.selection().get("index", -1))
+	editor.set_tool("select")
+	var marker := Vector2(400, -304)
+	var turns: Array = [
+		["E", func() -> void: editor.rotate_selected(15.0), 180.0],
+		["Q", func() -> void: editor.rotate_selected(-15.0), 0.0],
+		["a typed 135", func() -> void: editor.set_angle(135.0), 180.0],
+		["a typed -80", func() -> void: editor.set_angle(-80.0), 0.0],
+		["the handle left of the marker", func() -> void: _drag_1401(editor, editor.rotate_handle_point(), marker + Vector2(-20, -300)), 180.0],
+		["the handle right of the marker", func() -> void: _drag_1401(editor, editor.rotate_handle_point(), marker + Vector2(20, 300)), 0.0],
+		["a set direction of 100", func() -> void: editor.set_param("direction", 100.0), 180.0]]
+	for case: Array in turns:
+		(case[1] as Callable).call()
+		if aim.call(gusty) != case[2]:
+			failures.append("%s turned the stage gust to %s, wanted %s" % [case[0], aim.call(gusty), case[2]])
+	var whole: Dictionary = editor.working_def()
+	if not bool(StageDef1049.validate(whole)["ok"]):
+		failures.append("the windy stage is invalid: %s" % StageDef1049.validate(whole)["reason"])
+	# Refusals: each leaves the stage and the undo stack as they were.
+	var refused := func(what: String, act: Callable) -> void:
+		var before: Dictionary = editor.working_def()
+		var steps: int = editor.undo_depth()
+		act.call()
+		if editor.working_def() != before or editor.undo_depth() != steps or editor.message_text() == "":
+			failures.append("%s was not refused (%s)" % [what, editor.message_text()])
+	refused.call("a second stage gust", func() -> void:
+		editor.pick_part("StageGust")
+		_editor_click_1398(editor, Vector2(600, -304)))
+	editor.set_tool("select")
+	editor.select_at(Vector2(0, -304))
+	refused.call("a fan travelling out of bounds by a move", func() -> void: _drag_1401(editor, Vector2(0, -304), Vector2(3900, -304)))
+	editor.set_param("travel", [0.0, 0.0])
+	_drag_1401(editor, Vector2(0, -304), Vector2(3800, -304))
+	refused.call("travel out of bounds by its slider", func() -> void: editor.set_param("travel", [320.0, 0.0]))
+	editor.undo()
+	editor.undo()
+	editor.set_tool("select")
+	for i in 6:
+		editor.pick_part("Fan")
+		_editor_click_1398(editor, Vector2(-600 + 200 * i, 80))
+	refused.call("a ninth wind zone", func() -> void:
+		editor.pick_part("Fan")
+		_editor_click_1398(editor, Vector2(600, 80)))
+	for i in 6:
+		editor.undo()
+	editor.pick_part("WindZone")
+	_drag_1401(editor, Vector2(-1000, -1800), Vector2(1000, -800))
+	editor.pick_part("WindZone")
+	_drag_1401(editor, Vector2(-1000, -800), Vector2(800, 200))
+	refused.call("too much wind drawn", func() -> void:
+		editor.pick_part("WindZone")
+		_drag_1401(editor, Vector2(1000, -800), Vector2(2000, 200)))
+	editor.set_tool("select")
+	editor.select_at(Vector2(-900, -304)) # the tunnel, clear of the fan and the marker on it
+	refused.call("too much wind by the width slider", func() -> void:
+		editor.set_param("column_length", 800.0)
+		editor.set_param("column_width", 400.0))
+	while (editor.working_def()["parts"] as Array).size() > (whole["parts"] as Array).size() or editor.working_def() != whole:
+		if not editor.undo():
+			break
+	if editor.working_def() != whole:
+		failures.append("undo did not get back to the windy stage: %s" % editor.working_def())
+	# A weapon spawn inside a tunnel has no ground from the wind.
+	editor.add_weapon_spawn(Vector2(-496, 100))
+	var spot: int = 0
+	if editor.weapon_spawn_warning(spot) != "":
+		failures.append("a spawn over the floor is warned: %s" % editor.weapon_spawn_warning(spot))
+	editor.add_weapon_spawn(Vector2(-496, -500))
+	if editor.weapon_spawn_warning(1) != "":
+		failures.append("over the floor under a tunnel: %s" % editor.weapon_spawn_warning(1))
+	editor.add_weapon_spawn(Vector2(900, -200))
+	if editor.weapon_spawn_warning(2) != "no_ground":
+		failures.append("over nothing but wind: '%s'" % editor.weapon_spawn_warning(2))
+	var def: Dictionary = editor.working_def()
+	var saved: Dictionary = editor.save_stage()
+	if not bool(saved["ok"]):
+		failures.append("not saved: %s" % saved["reason"])
+	else:
+		editor.new_stage()
+		editor.open_key(saved["key"])
+		if editor.working_def() != def:
+			failures.append("reopened as %s, saved %s" % [editor.working_def(), def])
+	if StagePreviews1047.draw_preview(def) == null:
+		failures.append("no preview")
+	var went: Array = []
+	StageTestPlayEd1047.change_scene = func(path: String) -> void: went.append(path)
+	var problem: String = editor.test_play()
+	if problem != "" or went.is_empty():
+		failures.append("test play: '%s' %s" % [problem, went])
+	# A fan under a platform is still picked, and Home frames a far fan's column.
+	editor.new_stage()
+	editor.pick_part("Fan")
+	_editor_click_1398(editor, Vector2(96, -296))
+	var under: int = (editor.working_def()["parts"] as Array).size() - 1
+	editor.pick_part("Platform")
+	_editor_click_1398(editor, Vector2(96, -296))
+	editor.set_tool("select")
+	if editor.item_at(Vector2(96, -296)) != {"kind": "part", "index": under + 1}:
+		failures.append("the platform over the fan is not the top pick: %s" % editor.item_at(Vector2(96, -296)))
+	editor.new_stage()
+	editor.pick_part("Platform")
+	_editor_click_1398(editor, Vector2(96, -296))
+	editor.pick_part("Fan")
+	_editor_click_1398(editor, Vector2(96, -296))
+	editor.set_tool("select")
+	var top: Dictionary = editor.item_at(Vector2(96, -296))
+	if top.is_empty() or editor.working_def()["parts"][top["index"]]["type"] != "Fan":
+		failures.append("a fan placed over a platform is not picked: %s" % top)
+	editor.new_stage()
+	editor.pick_part("Fan")
+	_editor_click_1398(editor, Vector2(2000, -296))
+	editor.frame_stage()
+	if not (editor._visible_world_rect() as Rect2).has_point(Vector2(2000, -296)):
+		failures.append("Home left a far fan out: %s" % editor._visible_world_rect())
+	_stage_editor_reset_1047()
+	editor.queue_free()
+	CustomStages1047.dir_override = ""
+	_scenario_completed = true
+	return failures
+
+## A joiner builds the same wind parts from the host's definition, moves them as
+## the host's do, and refuses a hostile definition.
+func _scenario_wind_parts_online_1403() -> Array[String]:
+	var failures: Array[String] = []
+	var rig: Dictionary = {"nodes": [], "relay": null}
+	var custom_id: int = RemoteClientScript241.stage_paths().size()
+	var def: Dictionary = _wind_stage_1403([_tunnel_1403([-500.0, -250.0], -90.0, [192.0, 384.0], {"steady": false, "calm_sec": 2.0}),
+		{"type": "Fan", "pos": [0.0, -300.0], "params": {"direction": -30.0, "sweep_deg": 45.0, "travel": [320.0, -160.0]}},
+		{"type": "StageGust", "pos": [400.0, -300.0], "params": {"direction": 180.0}}], "Online wind")
+	var client: Node = await _rc_client_241(rig, "ws://127.0.0.1:1")
+	client._on_host_text(JSON.stringify({"t": "stage_def", "id": custom_id, "def": def}))
+	_pf_feed_976(client, _rc_world_241(custom_id, 1))
+	await process_frame
+	var holder := SubViewport.new()
+	holder.world_2d = World2D.new()
+	get_root().add_child(holder)
+	var host_stage: Node2D = StageBuilder1049.build(def)["stage"]
+	host_stage.set("stage_index", custom_id)
+	holder.add_child(host_stage)
+	await _await_ticks(150)
+	var states: Array = []
+	var pairs: Array = []
+	for path: String in ["Part1", "Part2", "Part2/AirColumn", "Part3/GustZone"]:
+		var node: Node2D = host_stage.get_node_or_null(path) as Node2D
+		var copy: Node2D = client.part_node(NetSyncScript976.part_id(host_stage, node)) as Node2D if node != null else null
+		if copy == null:
+			failures.append("the client has no part under the host's id for %s" % path)
+			continue
+		pairs.append([path, node, copy])
+		states.append({"part_id": NetSyncScript976.part_id(host_stage, node), "state": NetSyncScript976.part_state(node)})
+	var world: Dictionary = _rc_world_241(custom_id, 1)
+	world["parts"] = states
+	_pf_feed_976(client, world)
+	for pair: Array in pairs:
+		var path: String = pair[0]
+		var node: Node2D = pair[1]
+		var copy: Node2D = pair[2]
+		if path == "Part2":
+			if copy.position.distance_to(node.position) > 1.0 or absf(angle_difference(copy.rotation, node.rotation)) > 0.01 \
+					or node.position.distance_to(Vector2(0, -300)) < 20.0:
+				failures.append("the client's fan is at %s turned %s, host %s %s" % [copy.position, copy.rotation, node.position, node.rotation])
+			continue
+		if copy.get("size") != null and (copy.get("size") != node.get("size") or copy.get("direction") != node.get("direction") or copy.position != node.position):
+			failures.append("%s differs on the client: %s %s" % [path, copy.get("size"), copy.get("direction")])
+		if path.ends_with("Zone") or path == "Part1" or path.ends_with("Column"):
+			if absf(float(copy.get("_elapsed")) - float(node.get("_elapsed"))) > 0.05 or copy.visual_color() != node.visual_color():
+				failures.append("%s: the client's clock %s colour %s, host %s %s" % [path, copy.get("_elapsed"), copy.visual_color(), node.get("_elapsed"), node.visual_color()])
+	# Hostile definitions build nothing.
+	var fan: Dictionary = {"type": "Fan", "pos": [0.0, 0.0]}
+	var gust: Dictionary = {"type": "StageGust", "pos": [0.0, 0.0]}
+	var bad: Array = [[_tunnel_1403([0.0, -300.0], 0.0, [192.0, 384.0], {"strength": 5000.0})], [gust, gust],
+		[fan, fan, fan, fan, fan, fan, fan, fan, fan], [_tunnel_1403([0.0, -300.0], 0.0, [2000.0, 1000.0], {"warning_sec": 0.0})]]
+	for i in bad.size():
+		client._on_host_text(JSON.stringify({"t": "stage_def", "id": custom_id + 1 + i, "def": _wind_stage_1403(bad[i], "Bad")}))
+		if client._custom_stages.has(custom_id + 1 + i):
+			failures.append("the client kept hostile definition %d" % i)
+	if ControllerServerScript.PROTOCOL_VERSION < 8:
+		failures.append("protocol %d: a joiner from before wind parts would be let in" % ControllerServerScript.PROTOCOL_VERSION)
+	holder.queue_free()
+	await _rc_close_241(rig)
 	_scenario_completed = true
 	return failures

@@ -95,10 +95,17 @@ static func _build_part(i: int, part: Dictionary) -> Node2D:
 	for key: String in specs:
 		var spec: Dictionary = specs[key]
 		var value: Variant = given.get(key, spec.get("default"))
+		if bool(spec.get("aim", false)):
+			value = Vector2.from_angle(deg_to_rad(float(value)))
 		node.set(String(spec.get("prop", key)), value)
 	if part.has("rotation"):
 		node.rotation = geometry["angle"]
 	node.position = geometry["pos"]
+	if entry.has("wind"): # custom wind, limited by direction and overlap (#1403)
+		node.set("capped", true)
+		if StageDefScript.wind_kind(part["type"]) == "gust": # the whole view, wherever its marker sits
+			node.set("size", StageDefScript.GUST_SIZE)
+			node.position = Vector2.ZERO
 	return node
 
 static func _build_valid(def: Dictionary) -> Node2D:

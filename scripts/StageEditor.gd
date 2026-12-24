@@ -14,7 +14,10 @@ extends Node2D
 ## Tools: Select/Move (V), Platform (P) and Spawn (S); positions snap to the
 ## grid unless Shift is held. A selected rotatable part turns (#1400) by the
 ## round handle above it (15 degree steps, Shift freely), by Q / E, or by the
-## card's angle field; its resize handles turn with it. The palette along the
+## card's angle field; its resize handles turn with it. A wind part (#1403) is
+## turned by the same three, with an arrow handle that sets its "direction"
+## setting instead of a rotation; a stage gust's is only ever left or right (the
+## handle takes the pointer's side, Q / E flip it). The palette along the
 ## bottom (#1398) picks any part StageDef.CATALOGUE marks placeable (or the
 ## spawn point), with a capacity meter; the card beside a selected part holds
 ## its settings, built from the catalogue's param specs.
@@ -120,6 +123,12 @@ const PICK_PX: float = 8.0
 ## The turn handle: how far above the part's top face its centre sits, and its radius.
 const ROTATE_GAP_PX: float = 36.0
 const ROTATE_RADIUS_PX: float = 8.0
+## A stage gust's arrow handle, and the arrows drawn over a wind part's area:
+## their spacing (world px) and length (screen px).
+const GUST_ARROW_PX: float = 90.0
+const WIND_ARROW_GAP: float = 160.0
+const WIND_ARROW_PX: float = 28.0
+const WindZoneScript := preload("res://scripts/WindZone.gd")
 ## What a turn snaps to, and what Q and E add (degrees).
 const TURN_STEP: float = 15.0
 ## The direction chevron: its gap above the part's top face, height and half width.
@@ -292,7 +301,7 @@ func _weapon_warnings() -> Array[String]:
 	for part: Dictionary in _parts():
 		if part.get("type") == StageDefScript.KILL_FLOOR:
 			surface = _vec(part["pos"]).y - KILL_SURFACE_RISE
-		elif not _weapon_spawns().is_empty():
+		elif not _weapon_spawns().is_empty() and not StageDefScript.is_wind(part.get("type")):
 			outlines.append(StageDefScript.world_outline(part))
 	for raw: Variant in _weapon_spawns():
 		var p: Vector2 = _vec(raw)
@@ -506,10 +515,14 @@ static func _part_rect(part: Dictionary) -> Rect2:
 	return Rect2((geometry["pos"] as Vector2) - size * 0.5, size)
 
 ## What the canvas draws and picks for part `i`: StageDef.part_geometry(), what
-## the round builds, and its "corners".
+## the round builds, and its "corners"; a wind part's pushed "areas" too.
 func drawn_part(i: int) -> Dictionary:
 	var geometry: Dictionary = StageDefScript.part_geometry(_parts()[i])
 	geometry["corners"] = StageDefScript.world_outline(_parts()[i])
+	if StageDefScript.is_wind(_parts()[i]["type"]): # where it pushes (#1403)
+		geometry["areas"] = StageDefScript.wind_areas(_parts()[i])
+		geometry["swept"] = StageDefScript.wind_swept(_parts()[i])
+		geometry["corners"] = (geometry["areas"] as Array[PackedVector2Array])[0].duplicate()
 	var marked: bool = bool(StageDefScript.CATALOGUE[_parts()[i]["type"]]["shows_direction"])
 	geometry["chevron"] = _chevron(geometry) if marked else PackedVector2Array()
 	return geometry
@@ -678,8 +691,9 @@ func _fix_selection() -> void:
 		_clear_selection()
 
 ## The item at world point `p`: {"kind": "part"/"spawn"/"weapon_spawn",
-## "index": i}, or {}. Spawns are on top, then weapon spawns, then platforms
-## (the last drawn first), then the kill floor.
+## "index": i}, or {}. Spawns are on top, then weapon spawns, then parts (the
+## last drawn first, a fan's housing and a gust's marker among them), then wind
+## tunnels, then the kill floor.
 func item_at(p: Vector2) -> Dictionary:
 	var spawns: Array = _spawns()
 	for i in range(spawns.size() - 1, -1, -1):
@@ -693,9 +707,10 @@ func item_at(p: Vector2) -> Dictionary:
 			return {"kind": "weapon_spawn", "index": i}
 	var parts: Array = _parts()
 	var tolerance: float = PICK_PX / _zoom
-	for i in range(parts.size() - 1, -1, -1):
-		if _is_box(i) and _part_has_point(parts[i], p, tolerance * 0.5):
-			return {"kind": "part", "index": i}
+	for air: bool in [false, true]: # a tunnel is all air, and lies under the terrain (#1403)
+		for i in range(parts.size() - 1, -1, -1):
+			if _is_box(i) and (StageDefScript.wind_kind(parts[i]["type"]) == "tunnel") == air and _part_has_point(parts[i], p, tolerance * 0.5):
+				return {"kind": "part", "index": i}
 	var kill: int = _kill_floor_index()
 	if kill >= 0 and absf(_vec(parts[kill]["pos"]).y - p.y) <= tolerance:
 		return {"kind": "part", "index": kill}
@@ -734,9 +749,22 @@ func _handles(rect: Rect2) -> Array[Vector2]:
 func _has_handles(i: int) -> bool:
 	return _is_box(i) and bool(StageDefScript.CATALOGUE[_parts()[i]["type"]]["sized"])
 
-## Whether part `i` can be turned (#1400).
+## Whether part `i` can be turned (#1400) or aimed (#1403).
 func _is_rotatable(i: int) -> bool:
-	return _is_box(i) and bool(StageDefScript.CATALOGUE[_parts()[i]["type"]]["rotatable"])
+	return _is_box(i) and (bool(StageDefScript.CATALOGUE[_parts()[i]["type"]]["rotatable"]) or _is_aimed(_parts()[i]))
+
+## A wind part's turn handle, Q / E and angle field set its direction (#1403).
+static func _is_aimed(part: Dictionary) -> bool:
+	return StageDefScript.is_wind(part.get("type"))
+
+## A stage gust, which only blows left or right.
+static func _is_level(part: Dictionary) -> bool:
+	return StageDefScript.wind_kind(part.get("type")) == "gust"
+
+## The angle the turning controls read and set: a wind part's direction, else
+## the part's rotation.
+static func _aim_of(part: Dictionary) -> float:
+	return float(StageDefScript.setting(part, "direction")) if _is_aimed(part) else _degrees_of(part)
 
 static func _degrees_of(part: Dictionary) -> float:
 	return float(part.get("rotation", 0.0))
@@ -786,9 +814,23 @@ func rotate_handle_point() -> Vector2:
 	if _sel_kind != "part" or not _is_rotatable(_sel_index):
 		return Vector2.ZERO
 	var geometry: Dictionary = StageDefScript.part_geometry(_parts()[_sel_index])
+	if _is_aimed(_parts()[_sel_index]): # the tip of the arrow along its direction
+		return (geometry["pos"] as Vector2) + Vector2.from_angle(deg_to_rad(_aim_of(_parts()[_sel_index]))) * _arrow_reach(_parts()[_sel_index])
 	var up: Vector2 = Vector2.UP.rotated(float(geometry["angle"]))
 	var above: float = -StageDefScript.outline_box(StageDefScript.local_outline(_parts()[_sel_index])).position.y
 	return (geometry["pos"] as Vector2) + up * (above + ROTATE_GAP_PX / _zoom)
+
+## How far from a wind part's centre its arrow handle sits: past the tunnel's
+## edge, at the end of a fan's column, a fixed screen length for a stage gust.
+func _arrow_reach(part: Dictionary) -> float:
+	match StageDefScript.wind_kind(part["type"]):
+		"tunnel":
+			var half: Vector2 = (StageDefScript.part_geometry(part)["size"] as Vector2) * 0.5
+			var way: Vector2 = Vector2.from_angle(deg_to_rad(_aim_of(part))).abs()
+			return minf(half.x / maxf(way.x, 0.001), half.y / maxf(way.y, 0.001)) + ROTATE_GAP_PX / _zoom
+		"fan":
+			return StageDefScript.FAN_NOZZLE_PX + float(StageDefScript.setting(part, "column_length"))
+	return GUST_ARROW_PX / _zoom
 
 func _on_rotate_handle(p: Vector2) -> bool:
 	return _sel_kind == "part" and _is_rotatable(_sel_index) and rotate_handle_point().distance_to(p) <= (ROTATE_RADIUS_PX + 3.0) / _zoom
@@ -832,6 +874,14 @@ func _clear_too_steep() -> void:
 ## Puts part `i`, taken as `from`, at `degrees`. False (with the reason shown,
 ## nothing changed) when that would tilt a one-way part too far.
 func _turn_part(i: int, from: Dictionary, degrees: float) -> bool:
+	if _is_aimed(from):
+		var aimed: Dictionary = from.duplicate(true)
+		var params: Dictionary = aimed.get("params", {})
+		params["direction"] = degrees
+		aimed["params"] = params
+		_parts()[i] = aimed
+		_clear_refusal()
+		return true
 	if bool((from.get("params", {}) as Dictionary).get("one_way", false)) and StageDefScript.one_way_too_steep(degrees):
 		_message = _too_steep_text()
 		return false
@@ -855,7 +905,11 @@ func set_angle(degrees: float) -> bool:
 	_end_drag()
 	var before: Dictionary = working_def()
 	degrees = wrap_degrees(degrees)
-	if is_equal_approx(degrees, _degrees_of(_parts()[_sel_index])):
+	var now: float = _aim_of(_parts()[_sel_index])
+	if _is_level(_parts()[_sel_index]):
+		degrees = StageDefScript.level_aim(degrees)
+		now = StageDefScript.level_aim(now)
+	if is_equal_approx(degrees, now):
 		return true
 	var done: bool = _turn_part(_sel_index, _parts()[_sel_index], degrees)
 	if done:
@@ -868,7 +922,10 @@ func rotate_selected(degrees: float) -> bool:
 	if _sel_kind != "part" or not _is_rotatable(_sel_index):
 		return false
 	_end_drag()
-	return set_angle(_degrees_of(_parts()[_sel_index]) + degrees)
+	var aim: float = _aim_of(_parts()[_sel_index])
+	if _is_level(_parts()[_sel_index]): # either turn key flips it
+		return set_angle(180.0 - StageDefScript.level_aim(aim))
+	return set_angle(aim + degrees)
 
 # --- Shapes (#1401) ---------------------------------------------------------------
 
@@ -1374,7 +1431,10 @@ func _drag_move(p: Vector2, shift: bool) -> void:
 	if _is_marker(_drag["kind"]):
 		_markers(_drag["kind"])[i] = _arr(_clamp_point(to))
 	elif _is_box(i):
+		var was: Dictionary = (_parts()[i] as Dictionary).duplicate(true)
 		_set_box(i, Rect2(to, _part_rect(_parts()[i]).size))
+		if not _wind_refused(i, was):
+			_clear_refusal()
 	else: # the kill floor moves only up and down
 		var pos: Vector2 = _drag["origin"]
 		_parts()[i]["pos"] = _arr(Vector2(pos.x, clampf(to.y, -StageDefScript.BOUNDS_Y, StageDefScript.BOUNDS_Y)))
@@ -1385,12 +1445,16 @@ func _drag_move(p: Vector2, shift: bool) -> void:
 func _drag_rotate(p: Vector2, shift: bool) -> void:
 	var from: Dictionary = _drag["part"]
 	var centre: Vector2 = _vec(from["pos"])
-	var start: float = _degrees_of(from)
+	var start: float = _aim_of(from)
 	var press: Vector2 = _drag["press"]
 	var target: float = start
 	if press.distance_to(p) * _zoom >= CLICK_PX:
-		var swept: float = rad_to_deg((press - centre).angle_to(p - centre))
-		target = wrap_degrees(snappedf(start + swept, 1.0 if shift else TURN_STEP))
+		if _is_level(from): # whichever side the pointer is on
+			var side: float = 180.0 if p.x < centre.x else 0.0
+			target = start if side == StageDefScript.level_aim(start) else side
+		else:
+			var swept: float = rad_to_deg((press - centre).angle_to(p - centre))
+			target = wrap_degrees(snappedf(start + swept, 1.0 if shift else TURN_STEP))
 	if is_equal_approx(target, start):
 		_parts()[_drag["index"]] = from.duplicate(true)
 		_clear_too_steep()
@@ -1427,6 +1491,36 @@ func _drag_resize_turned(p: Vector2, shift: bool, turn: float) -> void:
 	part["size"] = _arr(size)
 
 func _drag_resize(p: Vector2, shift: bool) -> void:
+	var i: int = _drag["index"]
+	var was: Dictionary = (_parts()[i] as Dictionary).duplicate(true)
+	_resize_to(p, shift)
+	if StageDefScript.is_wind(was["type"]) and not _wind_refused(i, was):
+		_clear_refusal()
+
+## Why the stage cannot take a wind fault (`StageDef.wind_fault()`).
+func _wind_fault_text(fault: String) -> String:
+	match fault:
+		"gusts":
+			return tr("STAGE_EDITOR_WIND_ONE_GUST")
+		"count":
+			return _trf("STAGE_EDITOR_WIND_TOO_MANY", StageDefScript.MAX_WIND_PARTS)
+		"area":
+			return tr("STAGE_EDITOR_WIND_TOO_MUCH")
+	return tr("STAGE_EDITOR_WIND_TRAVEL_OUT")
+
+## Whether part `i`, just changed from `was`, now breaks a wind limit (#1403);
+## if so it is put back and why is shown.
+func _wind_refused(i: int, was: Dictionary) -> bool:
+	if not StageDefScript.is_wind(was["type"]):
+		return false
+	var fault: String = StageDefScript.wind_fault(_parts())
+	if fault == "":
+		return false
+	_parts()[i] = was
+	_refuse(_wind_fault_text(fault))
+	return true
+
+func _resize_to(p: Vector2, shift: bool) -> void:
 	var turn: float = deg_to_rad(_degrees_of(_parts()[_drag["index"]]))
 	if not is_zero_approx(turn):
 		_drag_resize_turned(p, shift, turn)
@@ -1523,6 +1617,12 @@ func _add_part(type: String, rect: Rect2) -> bool:
 		_parts().append(part)
 		var i: int = _parts().size() - 1
 		_set_box(i, rect)
+		var fault: String = StageDefScript.wind_fault(_parts())
+		if fault != "":
+			_parts().remove_at(i)
+			_refuse(_wind_fault_text(fault))
+			_refresh()
+			return false
 		_push_undo(before)
 		_message = ""
 		_sel_kind = "part"
@@ -1614,6 +1714,8 @@ func set_param(key: String, value: Variant, run: bool = false) -> bool:
 	var part: Dictionary = _parts()[_sel_index]
 	var params: Dictionary = part.get("params", {})
 	var new_value: Variant = _json_value(checked["value"])
+	if key == "direction" and _is_level(part):
+		new_value = StageDefScript.level_aim(float(new_value))
 	if params.has(key) and params[key] == new_value:
 		return true
 	if key == "one_way" and new_value == true and StageDefScript.one_way_too_steep(_degrees_of(part)):
@@ -1623,8 +1725,13 @@ func set_param(key: String, value: Variant, run: bool = false) -> bool:
 	_clear_too_steep()
 	_end_drag() # a move in progress is its own step
 	var before: Dictionary = working_def()
+	var was: Dictionary = part.duplicate(true)
 	params[key] = new_value
 	part["params"] = params
+	if _wind_refused(_sel_index, was):
+		_refresh() # puts the control back
+		return false
+	_clear_refusal()
 	var run_key: String = "param:%d:%s" % [_sel_index, key]
 	if run and _last_action == run_key and not _undo.is_empty():
 		_dirty = true
@@ -1636,6 +1743,12 @@ func set_param(key: String, value: Variant, run: bool = false) -> bool:
 	if angle_last:
 		_apply_pending_angle()
 	return true
+
+## One axis of the point setting `key`, from its slider.
+func _set_point_axis(value: float, key: String, axis: int) -> void:
+	var at: Array = (_parts()[_sel_index]["params"][key] as Array).duplicate()
+	at[axis] = value
+	set_param(key, at, true)
 
 ## A slider drag ended: the next change is a new undo step.
 func end_param_run() -> void:
@@ -1805,6 +1918,12 @@ func frame_stage() -> void:
 	var points: Array[Vector2] = []
 	for part: Dictionary in _parts():
 		if part.get("type") == StageDefScript.KILL_FLOOR:
+			points.append(_vec(part["pos"]))
+		elif StageDefScript.wind_kind(part.get("type")) == "fan": # its column and travel (#1403)
+			points.append(_vec(part["pos"]))
+			for area: PackedVector2Array in StageDefScript.wind_areas(part) + StageDefScript.wind_swept(part):
+				points.append_array(area)
+		elif StageDefScript.wind_kind(part.get("type")) == "gust": # it blows everywhere
 			points.append(_vec(part["pos"]))
 		else:
 			points.append_array(StageDefScript.world_outline(part))
@@ -1989,8 +2108,15 @@ func _draw_world() -> void:
 	var hovered: Dictionary = item_at(_hover) if _hover_valid and _drag.is_empty() and _draft.is_empty() else {}
 	var parts: Array = _parts()
 	for i in parts.size():
-		if _is_box(i):
+		if _is_box(i) and StageDefScript.is_wind(parts[i]["type"]):
+			_draw_wind(i, hovered)
+	for i in parts.size():
+		if not _is_box(i):
+			continue
+		if not StageDefScript.is_wind(parts[i]["type"]):
 			_draw_part(i, hovered)
+		elif StageDefScript.wind_kind(parts[i]["type"]) != "tunnel": # solid, in list order as the round builds it
+			_draw_wind_marker(i, hovered)
 	var kill: int = _kill_floor_index()
 	if kill >= 0:
 		_draw_kill_floor(kill, hovered)
@@ -2035,8 +2161,9 @@ func _draw_ghost() -> void:
 	if shown["type"] == WEAPON_SPAWN_ITEM:
 		_draw_crate(shown["pos"], 0.45, Color(SELECT_COLOR, 0.8), 2.0)
 		return
-	var corners: PackedVector2Array = StageDefScript.world_outline({"type": shown["type"],
-		"pos": shown["pos"], "size": shown["size"]})
+	var ghosted: Dictionary = {"type": shown["type"], "pos": shown["pos"], "size": shown["size"]}
+	var corners: PackedVector2Array = StageDefScript.geometry_corners(StageDefScript.part_geometry(ghosted)) \
+			if StageDefScript.is_wind(shown["type"]) else StageDefScript.world_outline(ghosted)
 	_world.draw_colored_polygon(corners, Color(StageDefScript.CATALOGUE[shown["type"]]["color"], 0.4))
 	corners.append(corners[0])
 	_world.draw_polyline(corners, SELECT_COLOR, 2.0 / _zoom)
@@ -2082,13 +2209,90 @@ func _draw_part(i: int, hovered: Dictionary) -> void:
 		_world.draw_polyline(chevron, UiThemeScript.INK, 7.0 / _zoom)
 		_world.draw_polyline(chevron, StageDefScript.CATALOGUE[part["type"]]["color"], 3.0 / _zoom)
 
+## A wind part (#1403): the area it pushes (StageDef.wind_areas(), a fan's sweep
+## limits and travel end outlined, all it sweeps and travels over filled
+## faintly) and arrows the way it pushes.
+func _draw_wind(i: int, hovered: Dictionary) -> void:
+	var part: Dictionary = _parts()[i]
+	var selected: bool = _sel_kind == "part" and _sel_index == i
+	var lit: bool = hovered.get("kind") == "part" and hovered.get("index") == i
+	var air: Color = WindZoneScript.WIND_COLOR
+	var rim: Color = SELECT_COLOR if selected else (HOVER_COLOR if lit else Color(air, 0.6))
+	var drawn: Dictionary = drawn_part(i)
+	var areas: Array[PackedVector2Array] = drawn["areas"]
+	for swept: PackedVector2Array in drawn["swept"]:
+		_world.draw_colored_polygon(swept, Color(air, 0.14))
+		swept.append(swept[0])
+		_world.draw_polyline(swept, Color(air, 0.4), 1.0 / _zoom)
+	for k in areas.size():
+		var area: PackedVector2Array = areas[k]
+		if k == 0:
+			_world.draw_colored_polygon(area, Color(air, 0.06 if part["type"] == "StageGust" else 0.18))
+		area.append(area[0])
+		if k == 0:
+			_world.draw_polyline(area, rim, (3.0 if selected else 1.5) / _zoom)
+		else:
+			for c in 4:
+				_world.draw_dashed_line(area[c], area[c + 1], Color(air, 0.55), 1.5 / _zoom, 8.0 / _zoom)
+	var aim: Vector2 = Vector2.from_angle(deg_to_rad(_aim_of(part)))
+	var at: Vector2 = _vec(part["pos"])
+	var box: Rect2 = StageDefScript.outline_box(areas[0])
+	var gap: float = WIND_ARROW_GAP * (2.5 if part["type"] == "StageGust" else 1.0)
+	if part["type"] == "Fan":
+		var length: float = float(StageDefScript.setting(part, "column_length"))
+		var count: int = maxi(1, int(length / 100.0))
+		for k in count:
+			_draw_arrow(at + aim * (StageDefScript.FAN_NOZZLE_PX + (k + 0.5) * length / count), aim, Color(air, 0.9))
+		var travel: Vector2 = _vec(StageDefScript.setting(part, "travel"))
+		if travel != Vector2.ZERO:
+			_world.draw_dashed_line(at, at + travel, rim, 2.0 / _zoom, 10.0 / _zoom)
+			_world.draw_arc(at + travel, 18.0, 0.0, TAU, 24, rim, 2.0 / _zoom)
+	else:
+		var columns: int = maxi(1, int(box.size.x / gap))
+		var rows: int = maxi(1, int(box.size.y / gap))
+		for c in columns:
+			for r in rows:
+				_draw_arrow(box.position + box.size * Vector2((c + 0.5) / columns, (r + 0.5) / rows), aim,
+					Color(air, 0.45 if part["type"] == "StageGust" else 0.9))
+
+## A fan's housing or a gust's marker: what is picked and dragged.
+func _draw_wind_marker(i: int, hovered: Dictionary) -> void:
+	var part: Dictionary = _parts()[i]
+	var lit: bool = hovered.get("kind") == "part" and hovered.get("index") == i
+	var rim: Color = SELECT_COLOR if _sel_kind == "part" and _sel_index == i \
+			else (HOVER_COLOR if lit else Color(WindZoneScript.WIND_COLOR, 0.6))
+	var at: Vector2 = _vec(part["pos"])
+	var half: Vector2 = (StageDefScript.part_geometry(part)["size"] as Vector2) * 0.5
+	_world.draw_rect(Rect2(at - half, half * 2.0), Color(UiThemeScript.INK, 0.85))
+	_world.draw_rect(Rect2(at - half, half * 2.0), rim, false, 2.0 / _zoom)
+	_draw_arrow(at, Vector2.from_angle(deg_to_rad(_aim_of(part))), Color.WHITE)
+
+## An arrow WIND_ARROW_PX long on screen, centred on `at`, pointing along `way`.
+func _draw_arrow(at: Vector2, way: Vector2, color: Color) -> void:
+	var half: Vector2 = way * (WIND_ARROW_PX * 0.5 / _zoom)
+	var tip: Vector2 = at + half
+	var back: Vector2 = way * (9.0 / _zoom)
+	var side: Vector2 = way.orthogonal() * (7.0 / _zoom)
+	_world.draw_line(at - half, tip, color, 3.0 / _zoom)
+	_world.draw_polyline(PackedVector2Array([tip - back + side, tip, tip - back - side]), color, 3.0 / _zoom)
+
 ## The selected part's resize handles, or an edited polygon's corners and the
 ## dots that add one, and, where it turns, the round turn handle on a stalk from
 ## its top.
 func _draw_handles() -> void:
 	if _sel_kind != "part" or not _draft.is_empty():
 		return
-	if _is_rotatable(_sel_index):
+	if _is_rotatable(_sel_index) and _is_aimed(_parts()[_sel_index]):
+		var tip: Vector2 = rotate_handle_point()
+		var way: Vector2 = Vector2.from_angle(deg_to_rad(_aim_of(_parts()[_sel_index])))
+		var head: float = (ROTATE_RADIUS_PX + 4.0) / _zoom
+		var points := PackedVector2Array([tip + way * head, tip - way * head * 0.6 + way.orthogonal() * head,
+			tip - way * head * 0.6 - way.orthogonal() * head])
+		_world.draw_line(_vec(_parts()[_sel_index]["pos"]), tip, SELECT_COLOR, 4.0 / _zoom)
+		_world.draw_colored_polygon(points, SELECT_COLOR)
+		points.append(points[0])
+		_world.draw_polyline(points, UiThemeScript.INK, 1.5 / _zoom)
+	elif _is_rotatable(_sel_index):
 		var knob: Vector2 = rotate_handle_point()
 		var radius: float = ROTATE_RADIUS_PX / _zoom
 		var down: Vector2 = Vector2.DOWN.rotated(deg_to_rad(_degrees_of(_parts()[_sel_index])))
@@ -2434,26 +2638,85 @@ func _refresh_settings() -> void:
 		return
 	if _angle_edit != null and not _angle_edit.has_focus(): # never over what is being typed
 		_angle_edit.text = _angle_text()
+	_show_wind_note()
 	var params: Dictionary = _parts()[_sel_index].get("params", {})
 	var specs: Dictionary = StageDefScript.CATALOGUE[_parts()[_sel_index]["type"]]["params"]
 	for key: String in specs:
+		if String(specs[key]["type"]) == "point" and params.has(key):
+			for axis in 2:
+				var part_key: String = key + ["_x", "_y"][axis]
+				var slider: Node = _settings_rows.find_child("Param_" + part_key, true, false)
+				if slider != null:
+					_show_number(slider as Range, part_key, float(params[key][axis]))
+			continue
 		var control: Control = _settings_rows.find_child("Param_" + key, true, false)
-		if control == null or not params.has(key):
+		if control == null or not params.has(key) or bool((specs[key] as Dictionary).get("aim", false)):
 			continue
 		match String(specs[key]["type"]):
 			"bool":
 				(control as BaseButton).set_pressed_no_signal(bool(params[key]))
 			"number":
-				# The slider rounds to its step; the label shows the stage's own value.
-				(control as Range).set_value_no_signal(float(params[key]))
-				(_settings_rows.find_child("Value_" + key, true, false) as Label).text = String.num(float(params[key]), 1).trim_suffix(".0")
+				_show_number(control as Range, key, float(params[key]))
+				if (specs[key] as Dictionary).has("unless"): # without effect while that switch is on
+					var off: bool = bool(params.get(specs[key]["unless"], false))
+					(control as Slider).editable = not off
+					control.modulate.a = 0.4 if off else 1.0
+					(_settings_rows.find_child("Head_" + key, true, false) as Control).modulate.a = control.modulate.a
 			"choice":
 				(control as OptionButton).select((specs[key]["options"] as Array).find(params[key]))
 
-## One control per setting of catalogue `entry` (points have no control yet).
+## The wind card's note of what the selected part really pushes with (#1403).
+func _show_wind_note() -> void:
+	var note: Label = _settings_rows.find_child("WindNote", true, false) as Label
+	if note == null:
+		return
+	var held: Dictionary = StageDefScript.wind_held(_parts()[_sel_index])
+	var text: String = ""
+	if not held.is_empty():
+		var key: String = "STAGE_EDITOR_WIND_HELD_SWEEP" if held["sweep"] else "STAGE_EDITOR_WIND_HELD_%s" % String(held["way"]).to_upper()
+		text = _trf(key, roundi(held["push"]))
+	if note.text == text and note.visible == (text != ""):
+		return
+	note.text = text
+	note.visible = text != ""
+	_settings_card.set_deferred("size", Vector2(SETTINGS_WIDTH_PX, 0.0))
+
+## The slider rounds to its step; the label shows the stage's own value.
+func _show_number(slider: Range, key: String, value: float) -> void:
+	slider.set_value_no_signal(value)
+	(_settings_rows.find_child("Value_" + key, true, false) as Label).text = String.num(value, 1).trim_suffix(".0")
+
+## A labelled slider "Param_`key`" with its value label "Value_`key`" in a row
+## "Head_`key`" above it, showing `value`. A card of many settings is compact.
+func _slider_row(key: String, label: String, limits: Array, value: float, compact: bool) -> HSlider:
+	var px: int = 15 if compact else TEXT_PX
+	var head := HBoxContainer.new()
+	head.name = "Head_" + key
+	_settings_rows.add_child(head)
+	var name_label: Label = ScreenKitScript.themed_label(label, px, UiThemeScript.INK_BOLD_LABEL)
+	name_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	head.add_child(name_label)
+	head.add_child(ScreenKitScript.themed_label("", px, UiThemeScript.INK_BOLD_LABEL, HORIZONTAL_ALIGNMENT_RIGHT, "Value_" + key))
+	var slider := HSlider.new()
+	slider.name = "Param_" + key
+	slider.min_value = float(limits[0])
+	slider.max_value = float(limits[1])
+	slider.step = float(limits[2])
+	slider.custom_minimum_size = Vector2(0, 16 if compact else 24)
+	slider.focus_mode = Control.FOCUS_NONE # the canvas keeps Home and WASD
+	slider.scrollable = false
+	_style_slider(slider)
+	slider.set_value_no_signal(value)
+	slider.drag_ended.connect(func(_changed: bool) -> void: end_param_run())
+	return slider
+
+## One control per setting of catalogue `entry` (a direction has the angle
+## field; a point has a slider each way).
 func _build_settings(entry: Dictionary) -> void:
 	_settings_rows.add_child(ScreenKitScript.themed_label(tr(entry["label"]), 24, UiThemeScript.INK_HEADING_LABEL, HORIZONTAL_ALIGNMENT_LEFT, "PartName"))
 	var specs: Dictionary = entry["params"]
+	var compact: bool = specs.size() > 3
+	_settings_rows.add_theme_constant_override("separation", 2 if compact else 8)
 	for key: String in specs:
 		var spec: Dictionary = specs[key]
 		var label: String = tr(String(spec["label"]))
@@ -2468,24 +2731,25 @@ func _build_settings(entry: Dictionary) -> void:
 				check.toggled.connect(func(on: bool) -> void: set_param(key, on))
 				control = check
 			"number":
-				var head := HBoxContainer.new()
-				_settings_rows.add_child(head)
-				var name_label: Label = ScreenKitScript.themed_label(label, TEXT_PX, UiThemeScript.INK_BOLD_LABEL)
-				name_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-				head.add_child(name_label)
-				head.add_child(ScreenKitScript.themed_label("", TEXT_PX, UiThemeScript.INK_BOLD_LABEL, HORIZONTAL_ALIGNMENT_RIGHT, "Value_" + key))
-				var slider := HSlider.new()
-				slider.min_value = float(spec["min"])
-				slider.max_value = float(spec["max"])
-				slider.step = float(spec.get("step", 1.0))
-				slider.custom_minimum_size = Vector2(0, 24)
-				slider.focus_mode = Control.FOCUS_NONE # the canvas keeps Home and WASD
-				slider.scrollable = false
-				_style_slider(slider)
-				slider.set_value_no_signal(float(_parts()[_sel_index].get("params", {}).get(key, spec["default"])))
-				slider.value_changed.connect(func(v: float) -> void: set_param(key, v, true))
-				slider.drag_ended.connect(func(_changed: bool) -> void: end_param_run())
-				control = slider
+				if not bool(spec.get("aim", false)):
+					var slider: HSlider = _slider_row(key, label, [spec["min"], spec["max"], spec.get("step", 1.0)],
+						float(_parts()[_sel_index].get("params", {}).get(key, spec["default"])), compact)
+					slider.value_changed.connect(func(v: float) -> void: set_param(key, v, true))
+					control = slider
+			"point":
+				var at: Array = _parts()[_sel_index].get("params", {}).get(key, _arr(spec["default"]))
+				var group := VBoxContainer.new()
+				group.name = "Param_" + key
+				group.add_theme_constant_override("separation", 2)
+				_settings_rows.add_child(group)
+				for axis in 2:
+					var slider: HSlider = _slider_row(key + ["_x", "_y"][axis], tr(String(spec[["label", "label_y"][axis]])),
+						[spec["min"][axis], spec["max"][axis], spec["step"]], float(at[axis]), compact)
+					slider.value_changed.connect(_set_point_axis.bind(key, axis))
+					_settings_rows.add_child(slider)
+					var head: Node = _settings_rows.find_child("Head_" + key + ["_x", "_y"][axis], false, false)
+					head.reparent(group)
+					slider.reparent(group)
 			"choice":
 				_settings_rows.add_child(ScreenKitScript.themed_label(label, TEXT_PX, UiThemeScript.INK_BOLD_LABEL))
 				var picker := OptionButton.new()
@@ -2498,8 +2762,13 @@ func _build_settings(entry: Dictionary) -> void:
 		if control != null:
 			control.name = "Param_" + key
 			_settings_rows.add_child(control)
-	if bool(entry["rotatable"]):
-		_build_angle_field()
+	if bool(entry["rotatable"]) or entry.has("wind"):
+		_build_angle_field("STAGE_PARAM_DIRECTION" if entry.has("wind") else "STAGE_PARAM_ANGLE")
+	if entry.has("wind"): # says when the push is held below the strength (#1403)
+		var note: Label = ScreenKitScript.themed_label("", 15, UiThemeScript.HINT_LABEL, HORIZONTAL_ALIGNMENT_LEFT, "WindNote", TextServer.AUTOWRAP_WORD_SMART)
+		note.custom_minimum_size.x = SETTINGS_WIDTH_PX - 48.0
+		note.size.x = note.custom_minimum_size.x
+		_settings_rows.add_child(note)
 	if String(entry.get("shape", "")) == "polygon": # how its corners are edited
 		var hint: Label = ScreenKitScript.themed_label(tr("STAGE_EDITOR_POLYGON_HINT"), 16, UiThemeScript.HINT_LABEL, HORIZONTAL_ALIGNMENT_LEFT, "Hint", TextServer.AUTOWRAP_WORD_SMART)
 		# A wrapping label asks for the height of the width it has: with none it
@@ -2510,10 +2779,10 @@ func _build_settings(entry: Dictionary) -> void:
 
 ## The exact angle field (#1400), the card's one control that takes the
 ## keyboard: Enter or leaving it commits, Esc cancels, and it lets go after.
-func _build_angle_field() -> void:
+func _build_angle_field(title: String) -> void:
 	var row := HBoxContainer.new()
 	_settings_rows.add_child(row)
-	var label: Label = ScreenKitScript.themed_label(tr("STAGE_PARAM_ANGLE"), TEXT_PX, UiThemeScript.INK_BOLD_LABEL)
+	var label: Label = ScreenKitScript.themed_label(tr(title), TEXT_PX, UiThemeScript.INK_BOLD_LABEL)
 	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	row.add_child(label)
 	var edit := LineEdit.new()
@@ -2534,10 +2803,12 @@ func _build_angle_field() -> void:
 			edit.accept_event())
 	_angle_edit = edit
 	row.add_child(edit)
+	if title == "STAGE_PARAM_DIRECTION": # the "direction" setting's control
+		edit.name = "Param_direction"
 
 ## The selected part's angle as the field shows it.
 func _angle_text() -> String:
-	return String.num(_degrees_of(_parts()[_sel_index]), 2).trim_suffix(".0")
+	return String.num(_aim_of(_parts()[_sel_index]), 2).trim_suffix(".0")
 
 ## Applies an angle typed but not yet entered, before anything else acts on the
 ## stage: the buttons take no focus, so pressing one would not leave the field.

@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://dhm7p4r7pvsot"
-path="res://.godot/imported/host-playing.png-eecce614fa677430992a44c9c02aaf5d.ctex"
+uid="uid://dvgvwg6w86lfd"
+path="res://.godot/imported/fan.svg-2a672b0814f1362a49becf39077be5ca.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://test-results/issue-241/host-playing.png"
-dest_files=["res://.godot/imported/host-playing.png-eecce614fa677430992a44c9c02aaf5d.ctex"]
+source_file="res://art/stage_parts/fan.svg"
+dest_files=["res://.godot/imported/fan.svg-2a672b0814f1362a49becf39077be5ca.ctex"]
 
 [params]
 
@@ -38,3 +38,6 @@ process/hdr_as_srgb=false
 process/hdr_clamp_exposure=false
 process/size_limit=0
 detect_3d/compress_to=1
+svg/scale=1.0
+editor/scale_with_editor_scale=false
+editor/convert_colors_with_editor_theme=false

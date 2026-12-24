@@ -214,3 +214,115 @@ Solo Classic round on that stage alone and swaps back to the editor afterwards.
 - **The editor's warning** (a point inside terrain, or with no part below it
   above the kill floor's surface, 20 px above its `pos`) is advice only:
   `validate()` accepts such a point.
+
+## Amendment: wind tunnels, fans and stage gusts (#1403)
+
+- **Parts.** `WindZone` (sized, never turned), `Fan` and `StageGust` (unsized,
+  one gust per stage). The schema stays 2. Settings are data with limits in
+  `CATALOGUE`; `direction` is in degrees and built as a vector, `warning_sec`
+  becomes a tunnel's `tell_sec`. A point setting may carry `min` and `max`
+  (a fan's `travel`, whose far end must also be inside the stage bounds).
+  A stage gust is built over `GUST_SIZE` (2400 x 1350, a custom stage's view
+  x1.5) about the origin, wherever its marker is.
+- **The stage gust blows level.** Its `direction` is 0 (right, the default), 180
+  or -180; `validate()` refuses any other, and the editor's controls only give
+  left or right. Nobody can leave it, and side wind with any lift takes away the
+  grip that lets a fighter walk against it.
+- **Cost limits.** At most 8 tunnels and fans together, and 4,000,000 px² of
+  tunnel and fan column area (the streaks drawn grow with area). The one stage
+  gust has a fixed size and is not counted. `wind_fault()` checks them all, for
+  `validate()` and for each editor edit.
+- **Strength and limits.** A part's `strength` is 400 to 3000, step 100,
+  whatever its direction. What custom wind really pushes with is limited by
+  direction (`WindLimits.gd`), scaling the whole vector so the arrow's direction
+  is kept: sideways and downward at most S, upward at most 3000. S is 700 for
+  steady wind (a steady tunnel, every fan) and 1800 for gusting wind (a tunnel
+  with steady off, the stage gust). A sweeping fan is limited tick by tick. The
+  editor's settings card says when a part is held below its strength.
+- **Gust timing.** Calm 2 to 20 s, warning 1 to 5 s, gust 0.5 to 2 s, for the
+  tunnel and the stage gust, so a gusting part pushes at most 40% of the time.
+- **Overlap cap.** `StageBuilder` marks custom wind `capped`. Per body per tick,
+  before the umbrella multiplier: the steady pushes (each already limited) are
+  summed and held to x in [-700, 700] and y <= 700; the gusting pushes are added
+  and the total held to x in [-1800, 1800] and y in [-3000, 1800], and its
+  length to 3000. Built-in
+  stages and the Gale modifier's gust have no limit and take the unchanged path,
+  so a Gale round adds to a custom stage as it does to a built-in one.
+- **Geometry.** `wind_areas()` gives each part's pushed areas and `wind_swept()`
+  all a moving fan passes over, which the editor draws: a travelling fan's is the
+  convex hull of both ends (exact without a sweep, generous with one). The
+  swept shapes are cached, so redrawing during a drag does not join them again.
+- **Defaults.** Tunnel: up, 2500, steady. Fan: sideways, 1800. Stage gust:
+  sideways, 1500. A part's push acts on the fighter's body while the weapon's
+  mass rides along, so a pickaxe fighter feels about 0.68 of it: standing in a
+  default-sized updraft, 1900 does not lift it at all, 2100 lifts it about
+  125 px, 2200 about 195 px and 2500 carries it out of the top, which is why the
+  tunnel is placed at 2500. A heavier weapon needs more; only the pickaxe was
+  measured.
+- **Measured.** A fighter with the pickaxe on a flat floor, swinging round in
+  the rhythms of the #1400 walk test (0.6, 0.7 and 0.9 s a turn), the best
+  counting. Side wind: px upwind of the start where the fighter **ends** (not the
+  furthest it got), pass at 200 or more. Steady: after 6 s. Gusting: after 10 s
+  at the worst timing (calm 2, warning 1, gust 2), from a standing start as a
+  warning begins. Updraft: from standing in a 192 x 384 tunnel, out sideways and
+  back on the floor within 8 s. Negative is blown back. The probe zones are
+  unlimited, to see past the limits.
+
+  Steady probe and updraft:
+
+  | strength (px/s²) | side: px upwind after 6 s | updraft: s to get out | umbrella: side px | umbrella: updraft s |
+  | --- | --- | --- | --- | --- |
+  | 400 | 867 | 1.22 | -430 | never |
+  | 500 | 830 | 1.27 | -773 | 2.57 |
+  | 600 | 399 | 1.27 | -1154 | never |
+  | **700** | **478** | 1.28 | -1339 | never |
+  | 800 | 46 (fail) | 1.28 | -1879 | 1.90 |
+  | 900 | 48 (fail) | 2.87 | -2111 | 1.48 |
+  | 1000 | -86 (fail) | 2.97 | -3212 | 1.52 |
+  | 1500 | -1383 (fail) | 2.82 | -3828 | 1.48 |
+  | 1800 | -1968 (fail) | 1.48 | -3722 | never |
+  | 2000 | -2885 (fail) | 1.53 | -3896 | never |
+  | 2500 | -3464 (fail) | 2.03 | -3934 | never |
+  | 3000 | -3496 (fail) | 2.28 | -4466 | never |
+
+  Gust probe:
+
+  | strength (px/s²) | px upwind after 10 s | umbrella |
+  | --- | --- | --- |
+  | 400 | 1872 | 1202 |
+  | 500 | 2383 | 1183 |
+  | 600 | 1924 | 503 |
+  | 700 | 1738 | 73 |
+  | 800 | 1624 | -51 |
+  | 900 | 1563 | -602 |
+  | 1000 | 1218 | -669 |
+  | 1100 | 1199 | -698 |
+  | 1200 | 1068 | -1255 |
+  | 1300 | 841 | -1773 |
+  | 1400 | 547 | -1997 |
+  | 1500 | 516 | -2293 |
+  | 1600 | 448 | -2411 |
+  | 1700 | 480 | -3790 |
+  | **1800** | **367** | -3287 |
+  | 1900 | 32 (fail) | -3835 |
+  | 2000 | -629 (fail) | -3751 |
+  | 2500 | -1388 (fail) | -3667 |
+  | 3000 | -2063 (fail) | -4203 |
+
+  S = 700 is the last steady step that passes, and 1800, the strongest built-in
+  zone, passes the gust probe; `wind_strength_limit_1403` holds both (700 passes,
+  800 fails, 1800 gusting passes, a 3000 updraft passes). An open umbrella's
+  multiplier applies after the limits, and its holder is carried off. The probe
+  is a blind swing, so a skilled player does better than it does.
+- **Tilted wind.** The walk-against-it limit holds for level wind only. Tunnels
+  and fans may be tilted, and a fighter does not walk upwind along the ground in
+  tilted wind: it carries them out of its area, as an updraft does. That is why
+  the stage gust, which covers everything, is level only. Measured in a 192 x 384
+  tunnel at 3000: aimed -30, -45 or -60, a fighter who does not move keeps their
+  footing and stays; one who swings is lifted off and is out within 3 s (mostly
+  downwind; at -45 the 0.9 s rhythm hopped out of the upwind side). Aimed -75, or
+  a side tunnel over an up tunnel, a standing fighter is out within 1 s.
+  `wind_strength_limit_1403` holds the -45 and overlapping cases.
+- **Online protocol 8.** A protocol 7 joiner refuses the new types, so the host
+  refuses it when it joins. The parts move and gust on the joiner from the
+  host's state (`NET_VARS`, #976).

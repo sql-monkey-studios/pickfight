@@ -19,6 +19,7 @@ extends Node2D
 
 const WindZoneScene: PackedScene = preload("res://scenes/parts/WindZone.tscn")
 const PartKitScript: GDScript = preload("res://scripts/PartKit.gd")
+const StageDefScript := preload("res://scripts/StageDef.gd")
 ## A fighter may be whooshed at again only after this long (issue #1084).
 const WHOOSH_INTERVAL_SEC: float = 1.0
 
@@ -32,6 +33,8 @@ const WHOOSH_INTERVAL_SEC: float = 1.0
 @export var sweep_sec: float = 4.0
 @export var travel: Vector2 = Vector2.ZERO
 @export var travel_sec: float = 6.0
+## Passed to the air column: WindZone.capped (#1403).
+@export var capped: bool = false
 
 ## The housing's colour; `Stage` swaps in the mood's platform colour.
 ## Issue #976: what the Online client copies from the host to draw this part
@@ -54,9 +57,10 @@ func _ready() -> void:
 	_zone.size = Vector2(column_length, column_width)
 	_zone.strength = strength
 	_zone.steady = true
+	_zone.capped = capped
 	_zone.direction = Vector2.RIGHT
 	# Local +x is the column's axis; the fan's own rotation aims it.
-	_zone.position = Vector2(column_length / 2.0 + 18.0, 0)
+	_zone.position = Vector2(column_length / 2.0 + StageDefScript.FAN_NOZZLE_PX, 0)
 	add_child(_zone)
 	rotation = _heading()
 
