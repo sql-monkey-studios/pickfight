@@ -34,6 +34,21 @@ signal hazard_hit(point: Vector2)
 const DEFAULT_COLOR: Color = Color(0.85, 0.15, 0.05, 1)
 const PartKitScript := preload("res://scripts/PartKit.gd")
 
+## #1406: set on a custom stage's hazards (StageBuilder). They share a grace per
+## player, so a stage cannot stack them into one deadly touch. Built-in stages
+## leave it off. Exported so it survives packing the stage.
+@export var capped: bool = false
+## Physics frame from which a player may be hurt by a capped hazard again.
+const GRACE_META: StringName = &"custom_hazard_free_at"
+
+## True, starting a grace of `sec`, unless one is still running on `body`.
+static func take_turn(body: Object, sec: float) -> bool:
+	var now: int = Engine.get_physics_frames()
+	if int(body.get_meta(GRACE_META, 0)) > now:
+		return false
+	body.set_meta(GRACE_META, now + roundi(sec * Engine.physics_ticks_per_second))
+	return true
+
 var _cooldowns: Dictionary = {}
 var _hits: int = 0
 
@@ -72,6 +87,8 @@ func _physics_process(delta: float) -> void:
 				_hurt(body as RigidBody2D)
 
 func _hurt(body: RigidBody2D) -> void:
+	if capped and body.get("spawn_protected") != true and not take_turn(body, hit_cooldown_sec):
+		return
 	_cooldowns[body.get_instance_id()] = hit_cooldown_sec
 	if body.get("spawn_protected") == true:
 		return
