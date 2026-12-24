@@ -77151,6 +77151,46 @@ func _scenario_stage_editor_history_selection_1408() -> Array[String]:
 		failures.append("undo of a merge selects %s of %s" % [picked.call(), left.call()])
 	editor.set_mirror(false)
 
+	# A merge that also adds a twin keeps the length; so does one made by a
+	# held arrow. Neither may select another item.
+	for held: bool in [false, true]:
+		var reach: float = 16.0 if held else 64.0
+		place.call([-reach, reach, 200.0, 400.0])
+		editor.set_mirror(true)
+		pick.call([1, 3])
+		if held:
+			editor.nudge(Vector2.LEFT)
+			editor.nudge(Vector2.LEFT, false, true)
+		else:
+			editor.move_selection(Vector2(-reach, 0))
+		editor.undo()
+		if not editor.selected_items().is_empty():
+			failures.append("undo of a same-length merge (held %s) selects %s of %s" % [held, picked.call(), left.call()])
+		editor.set_mirror(false)
+
+	# Flip swaps places between items: each stays the item it was.
+	place.call([0.0, 64.0, 400.0])
+	pick.call([0, 1])
+	editor.flip_selection()
+	pick.call([0])
+	for step: Callable in [editor.undo, editor.redo]:
+		step.call()
+		if picked.call() != [0]:
+			failures.append("across Flip, %s is selected of %s" % [picked.call(), left.call()])
+
+	# A change of order undone leaves no trace on a later, different step.
+	place.call([0.0])
+	editor.pick_part("Platform")
+	_editor_click_1398(editor, Vector2(0, -504))
+	editor.set_tool("select")
+	editor.select_items([_item_1408("part", 2)])
+	editor.send_to_back()
+	editor.undo()
+	editor.move_selection(Vector2(64, 0))
+	editor.undo()
+	if editor.selected_items() != [_item_1408("part", 2)]:
+		failures.append("a move after an undone To back selects %s" % [editor.selected_items()])
+
 	# The order and mirror buttons end a preview before they edit.
 	for act: Callable in [editor.send_to_back, editor.bring_to_front, editor.flip_selection, editor.copy_left_to_right]:
 		place.call([200.0])

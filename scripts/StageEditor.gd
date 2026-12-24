@@ -137,6 +137,8 @@ const TAB_KEYS: Dictionary = {"Terrain": "STAGE_TAB_TERRAIN", "Movers": "STAGE_T
 const GRID: float = 8.0
 ## The definition's lists that hold items.
 const LISTS: Array[String] = ["parts", "spawns", "weapon_spawns"]
+## What an undo step did to the order of the lists.
+enum StepKind { PLAIN, REORDER, REWRITE }
 ## The normal screen, outlined about the origin for scale.
 const SCREEN_SIZE: Vector2 = Vector2(1600, 900)
 ## A new stage's name. Not translated: a stage's file key keeps only ASCII
@@ -234,9 +236,9 @@ var _mirror_button: Button
 var _align_sec: float = 0.0
 var _undo: Array[Dictionary] = []
 var _redo: Array[Dictionary] = []
-## [before, after] of each step that wrote a list afresh (Copy left half, or items
-## taken out while others changed): no item can be followed across one.
-var _rewrites: Array = []
+## [stack entry, StepKind] of each step where an item's place in its list does
+## not say which item it is. Entries are told apart by identity, not by value.
+var _marks: Array = []
 ## "name" while the last undo step is a run of name typing, "param:<part>:<key>"
 ## while it is a run of one setting's slider (one step for either).
 var _last_action: String = ""
@@ -880,7 +882,7 @@ func _load_def(data: Dictionary, key: String) -> void:
 	_dirty = false
 	_undo.clear()
 	_redo.clear()
-	_rewrites.clear()
+	_marks.clear()
 	_last_action = ""
 	_drag = {}
 	_draft.clear()
@@ -933,8 +935,6 @@ func _record(before: Dictionary) -> void:
 	_last_action = ""
 	if before == _def:
 		return
-	if _lost_in_edit(before, _def):
-		_rewrites.append([before, working_def()])
 	_undo.append(before)
 	while _undo.size() > UNDO_CAP:
 		_undo.pop_front()
@@ -996,7 +996,7 @@ func undo() -> bool:
 	_def = _undo.pop_back()
 	if _undo.size() < _path_depth: # a step from before the drawing
 		_path_for = -1
-	_follow_selection(old)
+	_follow_selection(old, _pass_mark(_def, old))
 	_after_history()
 	return true
 
@@ -1009,7 +1009,7 @@ func redo() -> bool:
 	var old: Dictionary = working_def()
 	_undo.append(old)
 	_def = _redo.pop_back()
-	_follow_selection(old)
+	_follow_selection(old, _pass_mark(_def, old))
 	_after_history()
 	return true
 
@@ -1019,17 +1019,32 @@ func undo_depth() -> int:
 func redo_depth() -> int:
 	return _redo.size()
 
+## Notes the kind of the step that goes on a stack as `entry`.
+func _mark(entry: Dictionary, kind: StepKind) -> void:
+	if kind != StepKind.PLAIN:
+		_marks.append([entry, kind])
+
+## The kind of the step taken from the stack as `entry`, handed on to `other`,
+## which goes on the other stack for it.
+func _pass_mark(entry: Dictionary, other: Dictionary) -> StepKind:
+	var kind: StepKind = StepKind.PLAIN
+	for mark: Array in _marks:
+		if is_same(mark[0], entry):
+			kind = maxi(kind, mark[1]) as StepKind
+	_mark(other, kind)
+	return kind
+
 ## After a step back or forth from `old`, keeps the selection on the same items
 ## where `_moved_to()` can tell where each went, and drops the others.
-func _follow_selection(old: Dictionary) -> void:
+func _follow_selection(old: Dictionary, kind: StepKind) -> void:
 	var items: Array[Dictionary] = selected_items()
 	var kept: Array[Dictionary] = []
-	if not _rewrites.has([old, _def]) and not _rewrites.has([_def, old]):
+	if kind != StepKind.REWRITE:
 		var moved: Dictionary = {}
 		for item: Dictionary in items:
 			var list: String = _list_of(item["kind"])
 			if not moved.has(list):
-				moved[list] = _moved_to(old.get(list, []), _def.get(list, []))
+				moved[list] = _moved_to(old.get(list, []), _def.get(list, []), kind == StepKind.REORDER)
 			var k: int = moved[list][item["index"]]
 			if k >= 0:
 				kept.append({"kind": item["kind"], "index": k})
@@ -1043,16 +1058,6 @@ func _follow_selection(old: Dictionary) -> void:
 	_sel_index = kept[0]["index"]
 	_extra = kept.slice(1)
 
-## Whether a list got shorter from `before` to `after` with what is left changed
-## too (mirror mode merging two items), so places no longer match.
-static func _lost_in_edit(before: Dictionary, after: Dictionary) -> bool:
-	for list: String in LISTS:
-		var had: Array = before.get(list, [])
-		var has: Array = after.get(list, [])
-		if has.size() < had.size() and not _in_order(has, had):
-			return true
-	return false
-
 ## Whether all of `few` is in `many`, in the same order.
 static func _in_order(few: Array, many: Array) -> bool:
 	var j: int = 0
@@ -1065,28 +1070,24 @@ static func _in_order(few: Array, many: Array) -> bool:
 	return true
 
 ## Where each item of `old` is in `now`, no two in one place, -1 for one that is
-## gone. The same items in another order are found by what they are; when items
-## were only added or taken out, by what stayed in order. After an edit, by place
-## (additions go on the end): an edited item may now look like another one.
-static func _moved_to(old: Array, now: Array) -> Array[int]:
+## gone. After a change of order (`reordered`) items are found by what they are;
+## when some were only added or taken out, by what stayed in order; otherwise by
+## place (additions go on the end): an edited item may now look like another one.
+static func _moved_to(old: Array, now: Array, reordered: bool) -> Array[int]:
 	var at: Array[int] = []
 	at.resize(old.size())
 	at.fill(-1)
 	if old.size() == now.size():
+		if not reordered:
+			at.assign(range(old.size()))
+			return at
 		var free: Array = range(now.size())
 		for i in old.size():
-			if now[i] == old[i]:
-				at[i] = i
-				free.erase(i)
-		for i in old.size():
-			if at[i] < 0:
-				for k: int in free:
-					if now[k] == old[i]:
-						at[i] = k
-						free.erase(k)
-						break
-		if not free.is_empty(): # an edit in place
-			at.assign(range(old.size()))
+			for k: int in free:
+				if now[k] == old[i]:
+					at[i] = k
+					free.erase(k)
+					break
 		return at
 	var taken: bool = old.size() > now.size()
 	var few: Array = now if taken else old
@@ -2774,7 +2775,7 @@ func set_param(key: String, value: Variant, run: bool = false) -> bool:
 	_clear_refusal()
 	var run_key: String = "param:%d:%s" % [_sel_index, key]
 	if run and _last_action == run_key and not _undo.is_empty():
-		if _mirror_refused(before):
+		if _mirror_refused(before, _undo.back()):
 			_refresh()
 			return false
 		_dirty = true
@@ -3171,7 +3172,7 @@ func nudge(way: Vector2, fine: bool = false, repeat: bool = false) -> bool:
 	var done: bool
 	if repeat and _last_action == "nudge" and _drag.is_empty() and not _undo.is_empty():
 		var prior: Dictionary = working_def()
-		done = _try_group(prior, selected_items(), delta, 0.0) and not _mirror_refused(prior)
+		done = _try_group(prior, selected_items(), delta, 0.0) and not _mirror_refused(prior, _undo.back())
 		if done:
 			_dirty = true
 		_refresh()
@@ -3425,6 +3426,7 @@ func _reorder(front: bool) -> bool:
 		if item["kind"] == "part":
 			item["index"] = order.find(item["index"])
 	_def["parts"] = parts
+	_mark(before, StepKind.REORDER)
 	_record(before) # no patch follows a change of order
 	select_items(items)
 	return true
@@ -3549,12 +3551,15 @@ func _mirror_trial(before: Dictionary) -> String:
 	_def = plain
 	return why
 
-## `_mirror()`, taking the whole edit back to `before` when it is refused.
-func _mirror_refused(before: Dictionary) -> bool:
+## `_mirror()`, taking the whole edit back to `before` when it is refused. `step`
+## is the undo entry the edit belongs to.
+func _mirror_refused(before: Dictionary, step: Dictionary = before) -> bool:
 	var gone: Dictionary = {}
 	var why: String = _mirror(before, gone)
 	if why == "":
 		_drop_selected(gone)
+		if gone.values().any(func(on: Dictionary) -> bool: return not on.is_empty()):
+			_mark(step, StepKind.REWRITE) # two merged: places shift
 		return false
 	_def = before.duplicate(true)
 	_fix_selection()
@@ -3646,8 +3651,8 @@ func copy_left_to_right() -> bool:
 		return false
 	_clear_refusal()
 	_clear_selection()
+	_mark(before, StepKind.REWRITE)
 	_record(before)
-	_rewrites.append([before, working_def()])
 	_refresh()
 	return true
 
