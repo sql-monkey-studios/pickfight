@@ -1567,6 +1567,10 @@ const SCENARIO_NAMES: PackedStringArray = [
 	"custom_soccer_stage_online_1410",
 	"mode_objects_part_ids_online_1410",
 	"custom_mode_stage_preview_1410",
+	"stage_editor_mode_missing_1410",
+	"stage_editor_unmet_tag_kept_1410",
+	"stage_editor_mode_objects_1410",
+	"stage_editor_mode_objects_match_1410",
 ]
 const ANGLE_TOLERANCE: float = 0.01
 const ROTATION_TOLERANCE: float = 0.001
@@ -5129,6 +5133,14 @@ func _run_scenario(name: String) -> Array[String]:
 			return await _scenario_mode_objects_part_ids_online_1410()
 		"custom_mode_stage_preview_1410":
 			return await _scenario_custom_mode_stage_preview_1410()
+		"stage_editor_mode_missing_1410":
+			return await _scenario_stage_editor_mode_missing_1410()
+		"stage_editor_unmet_tag_kept_1410":
+			return await _scenario_stage_editor_unmet_tag_kept_1410()
+		"stage_editor_mode_objects_1410":
+			return await _scenario_stage_editor_mode_objects_1410()
+		"stage_editor_mode_objects_match_1410":
+			return await _scenario_stage_editor_mode_objects_match_1410()
 		_:
 			return ["unknown scenario '%s'" % name]
 ## AC-1: for a spread of input vectors, the weapon's world angle equals the
@@ -79006,10 +79018,14 @@ func _scenario_custom_mode_stage_lists_1410() -> Array[String]:
 ## A round of `mode` on the saved custom stage `def` alone among that mode's
 ## stages: saved, read back, switched on by the host, then started. Red is slot
 ## 0 and Blue slot 1 in the team modes. {} (with a failure) if it never starts.
-func _custom_rig_1410(mode: String, def: Dictionary, failures: Array[String]) -> Dictionary:
-	var scenes: Array[PackedScene] = _saved_rotation_1410([def], failures)
+func _custom_rig_1410(mode: String, def: Dictionary, failures: Array[String], saved: Array[PackedScene] = [], bare: bool = false) -> Dictionary:
+	var scenes: Array[PackedScene] = saved if not saved.is_empty() else _saved_rotation_1410([def], failures)
 	CustomStages1047.dir_override = ""
 	var rig: Dictionary = _mode_rig(2, mode)
+	if bare: # without the fixture floor, so only the stage's own ground holds a hill
+		for child: Node in (rig["stage"] as Node).get_children():
+			if child.scene_file_path == ArenaScene.resource_path:
+				child.free()
 	var rm: Node = rig["rm"]
 	var settings: RefCounted = _quiet_settings_1410()
 	rm._stage_rotation.settings = settings
@@ -79040,24 +79056,72 @@ func _expect_win_1410(rig: Dictionary, scored: Callable, what: String, failures:
 	if not await _await_condition(func() -> bool: return rm._state == RoundManagerScript.State.ROUND_END, 4000):
 		failures.append("the round did not end")
 
+## A new stage built as a host would in the editor: each of `places` ([type,
+## where]) clicked onto it, `mode` ticked on the setup popup, saved and reopened
+## in a fresh editor. Returns that editor, still open.
+func _editor_built_1410(mode: String, stage_name: String, places: Array, failures: Array[String]) -> Node:
+	_stages_dir_1047()
+	var editor: Node = await _shape_editor_1401()
+	editor.set_stage_name(stage_name)
+	for place: Array in places:
+		_place_1408(editor, place[0], place[1])
+	editor.show_setup()
+	(editor.find_child("Mode_" + mode, true, false) as Button).pressed.emit()
+	editor.close_popup()
+	editor = await _reopened_1409(editor, failures)
+	if editor.working_def().get("modes") != [mode] or (editor.working_def()["parts"] as Array).size() != places.size() + 2:
+		failures.append("%s: the reopened stage is %s, said '%s'" % [mode, editor.working_def(), editor.message_text()])
+	return editor
+
+## Where a complete `mode` stage's objects are clicked on the editor's new stage.
+func _places_for_1410(mode: String) -> Array:
+	match mode:
+		"soccer":
+			return [["Goal", Vector2(-496, 96)], ["Goal", Vector2(496, 96)], ["BallSpawn", Vector2(0, 144)]]
+		"capture_the_flag":
+			return [["Base", Vector2(-496, 96)], ["Base", Vector2(496, 96)], ["Flag", Vector2(-600, 144)], ["Flag", Vector2(600, 144)]]
+	return [["HillSpot", Vector2(0, 144)], ["HillSpot", Vector2(-400, 144)]]
+
+## The built-ins and the stages the editor saved.
+func _editor_scenes_1410() -> Array[PackedScene]:
+	var out: Array[PackedScene] = []
+	var names := PackedStringArray()
+	for path: String in BUILTINS_1410:
+		out.append(load(path))
+		names.append(HostSettings1047.name_of(path))
+	out.append_array(CustomStages1047.scenes(names))
+	return out
+
+## A round of `mode` on the stage built in the editor, saved and reopened there.
+func _editor_rig_1410(mode: String, stage_name: String, failures: Array[String]) -> Dictionary:
+	var editor: Node = await _editor_built_1410(mode, stage_name, _places_for_1410(mode), failures)
+	var def: Dictionary = editor.working_def()
+	editor.queue_free()
+	await process_frame
+	var rig: Dictionary = await _custom_rig_1410(mode, def, failures, _editor_scenes_1410())
+	if not rig.is_empty():
+		rig["def"] = def
+	return rig
+
 func _scenario_custom_koth_stage_won_1410() -> Array[String]:
 	var failures: Array[String] = []
-	var rig: Dictionary = await _custom_rig_1410("king_of_the_hill", _mode_def_1410("king_of_the_hill", "MyHill"), failures)
+	var rig: Dictionary = await _editor_rig_1410("king_of_the_hill", "MyHill", failures)
 	if rig.is_empty():
 		return failures
 	var hill: Node = rig["mode"]
-	if hill.hill_position != Vector2(0, 250):
-		failures.append("the hill is at %s, not on the placed spot" % hill.hill_position)
+	var spot: Vector2 = _at_1401(rig["def"]["parts"][2])
+	if hill.hill_position != spot:
+		failures.append("the hill is at %s, not on the placed spot %s" % [hill.hill_position, spot])
 	hill.seconds_to_win = 1.0
-	rig["players"][0].teleport_to(Vector2(0, 250))
-	rig["players"][1].teleport_to(Vector2(400, 250))
+	rig["players"][0].teleport_to(spot)
+	rig["players"][1].teleport_to(Vector2(400, 160))
 	await _expect_win_1410(rig, func() -> bool: return rig["rm"].score_of(0) == 1, "standing on the placed hill", failures)
 	await _teardown(rig["stage"])
 	return failures
 
 func _scenario_custom_soccer_stage_won_1410() -> Array[String]:
 	var failures: Array[String] = []
-	var rig: Dictionary = await _custom_rig_1410("soccer", _mode_def_1410("soccer", "MyPitch"), failures)
+	var rig: Dictionary = await _editor_rig_1410("soccer", "MyPitch", failures)
 	if rig.is_empty():
 		return failures
 	var soccer: Node = rig["mode"]
@@ -79065,12 +79129,14 @@ func _scenario_custom_soccer_stage_won_1410() -> Array[String]:
 	for badge: String in ["GoalBadge0", "GoalBadge1"]:
 		if stage.get_node_or_null(badge) == null:
 			failures.append("no %s on the built goals" % badge)
-	if soccer.ball.global_position.distance_to(Vector2(0, 200)) > 80.0:
-		failures.append("the ball kicks off at %s, not at its spawn" % soccer.ball.global_position)
+	var spot: Vector2 = _at_1401(rig["def"]["parts"][4])
+	if soccer.ball.global_position.distance_to(spot) > 80.0:
+		failures.append("the ball kicks off at %s, not at its spawn %s" % [soccer.ball.global_position, spot])
 	soccer.goals_to_win = 1
-	rig["players"][0].teleport_to(Vector2(-300, 250))
-	rig["players"][1].teleport_to(Vector2(-200, 250))
-	soccer.ball.global_position = Vector2(440, 200)
+	rig["players"][0].teleport_to(Vector2(-300, 160))
+	rig["players"][1].teleport_to(Vector2(-200, 160))
+	var goal: Rect2 = stage.get_goal_rect(1)
+	soccer.ball.global_position = Vector2(goal.position.x - 60.0, 150)
 	soccer.ball.linear_velocity = Vector2(700, 0)
 	await _expect_win_1410(rig, func() -> bool: return rig["rm"].team_score(0) == 1, "the ball into Blue's built goal", failures)
 	await _teardown(rig["stage"])
@@ -79078,7 +79144,7 @@ func _scenario_custom_soccer_stage_won_1410() -> Array[String]:
 
 func _scenario_custom_ctf_stage_won_1410() -> Array[String]:
 	var failures: Array[String] = []
-	var rig: Dictionary = await _custom_rig_1410("capture_the_flag", _mode_def_1410("capture_the_flag", "MyHall"), failures)
+	var rig: Dictionary = await _editor_rig_1410("capture_the_flag", "MyHall", failures)
 	if rig.is_empty():
 		return failures
 	var flags: Node = rig["mode"]
@@ -79087,7 +79153,7 @@ func _scenario_custom_ctf_stage_won_1410() -> Array[String]:
 		if stage.get_node_or_null(badge) == null:
 			failures.append("no %s on the built bases" % badge)
 	flags.captures_to_win = 1
-	rig["players"][1].teleport_to(Vector2(200, 250))
+	rig["players"][1].teleport_to(Vector2(200, 160))
 	rig["players"][0].teleport_to(stage.get_flag_home(1))
 	await _await_ticks(5)
 	rig["players"][0].teleport_to(stage.get_base_rect(0).get_center())
@@ -79463,5 +79529,515 @@ func _scenario_custom_mode_stage_preview_1410() -> Array[String]:
 				failures.append("%s: nothing %s drawn (%d new colours)" % [mode, what, drawn.size()])
 		if drawn.has(Color(Color(0.9, 0.9, 0.9).to_html(false))):
 			failures.append("%s: an object is drawn as a plain block" % mode)
+	_scenario_completed = true
+	return failures
+
+# --- Issue #1410 D2: the mode objects in the stage editor -----------------------
+
+## The index of the `type` part of `team` ("" for any) on the editor's stage.
+func _object_1410(editor: Node, type: String, team: String = "") -> int:
+	var parts: Array = editor.working_def()["parts"]
+	for i in parts.size():
+		if parts[i]["type"] == type and (team == "" or parts[i]["params"]["team"] == team):
+			return i
+	return -1
+
+func _pick_object_1410(editor: Node, type: String, team: String = "") -> void:
+	editor.set_tool("select")
+	editor.select_items([_item_1408("part", _object_1410(editor, type, team))])
+
+func _delete_object_1410(editor: Node, type: String, team: String = "") -> void:
+	_pick_object_1410(editor, type, team)
+	editor.delete_selected()
+
+func _move_object_1410(editor: Node, type: String, team: String, to: Vector2) -> void:
+	var at: Vector2 = _at_1401(editor.working_def()["parts"][_object_1410(editor, type, team)])
+	_pick_object_1410(editor, type, team)
+	editor.move_selection(to - at)
+
+## Drags the selected part's bottom right handle by `by`.
+func _resize_1410(editor: Node, by: Vector2) -> void:
+	var handle: Vector2 = editor.handle_point(4)
+	editor.world_press(handle)
+	editor.world_drag(handle + by)
+	editor.world_release(handle + by)
+
+## "team x" of every `type` part, left to right.
+func _sides_1410(editor: Node, type: String) -> Array:
+	var found: Array = (editor.working_def()["parts"] as Array).filter(func(p: Dictionary) -> bool: return p["type"] == type)
+	found.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a["pos"][0] < b["pos"][0])
+	return found.map(func(p: Dictionary) -> String: return p["params"]["team"])
+
+func _needs_text_1410(mode: String, keys: Array) -> String:
+	if keys.is_empty():
+		return ""
+	var names := PackedStringArray()
+	for key: String in keys:
+		names.append(tr(key))
+	return tr("STAGE_EDITOR_MODE_NEEDS") % [GameModesType.display_name(mode), ", ".join(names)]
+
+## The unticked `mode` lacks exactly `keys`: the setup popup shows its button
+## off with that list and the tick is refused with it; with nothing lacking,
+## the button works and the tick is one step (taken back here).
+func _needs_1410(editor: Node, mode: String, keys: Array, what: String, failures: Array[String]) -> void:
+	var want: String = _needs_text_1410(mode, keys)
+	if editor.missing_text(mode) != want:
+		failures.append("%s: missing '%s', wanted '%s'" % [what, editor.missing_text(mode), want])
+	editor.show_setup()
+	var off: bool = (editor.popup().find_child("Mode_" + mode, true, false) as Button).disabled
+	var note: Label = editor.popup().find_child("ModesMissing", true, false) as Label
+	if off != (want != "") or (want != "" and not (note.visible and note.text.split("\n").has(want))):
+		failures.append("%s: the popup's button off %s, its list '%s'" % [what, off, note.text])
+	editor.close_popup()
+	var held: Dictionary = editor.working_def()
+	var depth: int = editor.undo_depth()
+	var done: bool = editor.set_mode(mode, true)
+	if done != keys.is_empty():
+		failures.append("%s: ticked %s, said '%s'" % [what, done, editor.message_text()])
+	if done:
+		editor.undo()
+	elif editor.message_text() != want or editor.working_def() != held or editor.undo_depth() != depth:
+		failures.append("%s: refused with '%s', %d steps" % [what, editor.message_text(), editor.undo_depth() - depth])
+
+## `edit` breaks the ticked `mode`: it is unticked in the edit's own step, which
+## the status line says, lacking `keys`; one undo brings both back.
+func _unticks_1410(editor: Node, mode: String, keys: Array, what: String, failures: Array[String], edit: Callable) -> void:
+	var before: Dictionary = editor.working_def()
+	var depth: int = editor.undo_depth()
+	if not (before.get("modes", []) as Array).has(mode):
+		failures.append("%s: %s was not ticked first" % [what, mode])
+		return
+	edit.call()
+	var said: String = tr("STAGE_EDITOR_MODE_UNTICKED") % GameModesType.display_name(mode)
+	if (editor.working_def().get("modes", []) as Array).has(mode) or editor.undo_depth() != depth + 1 \
+			or editor.message_text() != said or editor.missing_text(mode) != _needs_text_1410(mode, keys):
+		failures.append("%s: modes %s in %d steps, said '%s', missing '%s'" % [what, editor.working_def().get("modes"),
+			editor.undo_depth() - depth, editor.message_text(), editor.missing_text(mode)])
+	editor.undo()
+	if editor.working_def() != before:
+		failures.append("%s: one undo gave %s" % [what, editor.working_def()])
+
+## Setup lists what each mode lacks, alone and together, and takes the tick
+## only for a stage that has everything.
+func _scenario_stage_editor_mode_missing_1410() -> Array[String]:
+	var failures: Array[String] = []
+	_stages_dir_1047()
+	var editor: Node = await _shape_editor_1401()
+	var none: Array = []
+
+	# Soccer, one object at a time.
+	_needs_1410(editor, "soccer", ["STAGE_NEEDS_RED_GOAL", "STAGE_NEEDS_BLUE_GOAL", "STAGE_NEEDS_BALL"], "an empty pitch", failures)
+	_place_1408(editor, "Goal", Vector2(-496, 96))
+	_needs_1410(editor, "soccer", ["STAGE_NEEDS_BLUE_GOAL", "STAGE_NEEDS_BALL"], "one goal", failures)
+	_place_1408(editor, "Goal", Vector2(496, 96))
+	_needs_1410(editor, "soccer", ["STAGE_NEEDS_BALL"], "no ball", failures)
+	_place_1408(editor, "BallSpawn", Vector2(0, 144))
+	_needs_1410(editor, "soccer", none, "a complete pitch", failures)
+	for team: Array in [["red", "STAGE_NEEDS_RED_GOAL"], ["blue", "STAGE_NEEDS_BLUE_GOAL"]]:
+		_delete_object_1410(editor, "Goal", team[0])
+		_needs_1410(editor, "soccer", [team[1]], "no %s goal" % team[0], failures)
+		editor.undo()
+	_pick_object_1410(editor, "Goal", "red")
+	editor.set_param("team", "blue")
+	_needs_1410(editor, "soccer", ["STAGE_NEEDS_GOAL_SIDES"], "goals swapped", failures)
+	editor.undo()
+	# The ball in Blue's goal, with a spawn further right for Blue's side.
+	editor.add_spawn(Vector2(704, -96))
+	var blue: Vector2 = _at_1401(editor.working_def()["parts"][_object_1410(editor, "Goal", "blue")])
+	_move_object_1410(editor, "BallSpawn", "", blue + Vector2(-40, 0))
+	_needs_1410(editor, "soccer", ["STAGE_NEEDS_BALL_CLEAR"], "a ball in a goal", failures)
+	editor.undo()
+	editor.undo()
+	# The only spawn right of the ball is inside Blue's goal.
+	editor.set_tool("select")
+	editor.select_items([_item_1408("spawn", 4), _item_1408("spawn", 5), _item_1408("spawn", 6)])
+	editor.move_selection(Vector2(-600, -200))
+	_needs_1410(editor, "soccer", ["STAGE_NEEDS_SPAWN_SIDES_BALL"], "a spawn only inside a goal", failures)
+	editor.undo()
+	# A goal past the Normal view, inside the Large one.
+	_pick_object_1410(editor, "Goal", "blue")
+	editor.move_selection(Vector2(400, 0))
+	_needs_1410(editor, "soccer", ["STAGE_NEEDS_IN_VIEW"], "a goal outside the view", failures)
+	editor.set_stage_size(true)
+	_needs_1410(editor, "soccer", none, "the same goal on a Large stage", failures)
+	editor.set_mode("soccer", true)
+	_unticks_1410(editor, "soccer", ["STAGE_NEEDS_IN_VIEW"], "Large to Normal", failures, editor.set_stage_size.bind(false))
+
+	# Capture the Flag.
+	editor.new_stage()
+	_needs_1410(editor, "capture_the_flag",
+		["STAGE_NEEDS_RED_FLAG", "STAGE_NEEDS_BLUE_FLAG", "STAGE_NEEDS_RED_BASE", "STAGE_NEEDS_BLUE_BASE"], "an empty hall", failures)
+	_place_1408(editor, "Base", Vector2(-496, 96))
+	_needs_1410(editor, "capture_the_flag",
+		["STAGE_NEEDS_RED_FLAG", "STAGE_NEEDS_BLUE_FLAG", "STAGE_NEEDS_BLUE_BASE"], "one base", failures)
+	_place_1408(editor, "Base", Vector2(496, 96))
+	_needs_1410(editor, "capture_the_flag", ["STAGE_NEEDS_RED_FLAG", "STAGE_NEEDS_BLUE_FLAG"], "no flags", failures)
+	_place_1408(editor, "Flag", Vector2(-600, 144))
+	_needs_1410(editor, "capture_the_flag", ["STAGE_NEEDS_BLUE_FLAG"], "one flag", failures)
+	_place_1408(editor, "Flag", Vector2(600, 144))
+	_needs_1410(editor, "capture_the_flag", none, "a complete hall", failures)
+	for gone: Array in [["Flag", "red", "STAGE_NEEDS_RED_FLAG"], ["Flag", "blue", "STAGE_NEEDS_BLUE_FLAG"],
+			["Base", "red", "STAGE_NEEDS_RED_BASE"], ["Base", "blue", "STAGE_NEEDS_BLUE_BASE"]]:
+		_delete_object_1410(editor, gone[0], gone[1])
+		_needs_1410(editor, "capture_the_flag", [gone[2]], "no %s %s" % [gone[1], gone[0]], failures)
+		editor.undo()
+	# The bases the wrong way round, the flags clear of both.
+	var held: int = editor.undo_depth()
+	_move_object_1410(editor, "Flag", "red", Vector2(-96, 144))
+	_move_object_1410(editor, "Flag", "blue", Vector2(96, 144))
+	_pick_object_1410(editor, "Base", "red")
+	editor.set_param("team", "blue")
+	_needs_1410(editor, "capture_the_flag", ["STAGE_NEEDS_CTF_SIDES"], "bases swapped", failures)
+	while editor.undo_depth() > held:
+		editor.undo()
+	editor.set_tool("select")
+	editor.select_items([4, 5, 6, 7].map(func(i: int) -> Dictionary: return _item_1408("spawn", i)))
+	editor.move_selection(Vector2(-600, -200))
+	_needs_1410(editor, "capture_the_flag", ["STAGE_NEEDS_SPAWN_SIDES_FLAGS"], "no spawn right of the flags", failures)
+	editor.undo()
+	# Red's flag just outside Blue's base, then just out of reach, then inside.
+	var base: Dictionary = editor.working_def()["parts"][_object_1410(editor, "Base", "blue")]
+	var edge: float = base["pos"][0] - base["size"][0] * 0.5
+	_move_object_1410(editor, "Flag", "red", Vector2(edge - CaptureTheFlag1410.TOUCH_RADIUS + 4.0, 144))
+	_needs_1410(editor, "capture_the_flag", ["STAGE_NEEDS_FLAG_CLEAR"], "a flag just outside the enemy base", failures)
+	_move_object_1410(editor, "Flag", "red", Vector2(edge - CaptureTheFlag1410.TOUCH_RADIUS - 4.0, 144))
+	_needs_1410(editor, "capture_the_flag", none, "a flag out of reach of it", failures)
+	editor.add_spawn(Vector2(704, -96))
+	_move_object_1410(editor, "Flag", "red", _at_1401(base))
+	_needs_1410(editor, "capture_the_flag", ["STAGE_NEEDS_FLAG_CLEAR"], "a flag in the enemy base", failures)
+
+	# King of the Hill, and a hill that moves.
+	editor.new_stage()
+	_needs_1410(editor, "king_of_the_hill", ["STAGE_NEEDS_HILL"], "no hill", failures)
+	_place_1408(editor, "HillSpot", Vector2(0, 144))
+	_needs_1410(editor, "king_of_the_hill", none, "one hill", failures)
+	editor.set_mode("king_of_the_hill", true)
+	_unticks_1410(editor, "king_of_the_hill", ["STAGE_NEEDS_SECOND_HILL"], "a moving hill", failures, editor.set_hill_moves.bind(true))
+	editor.set_mode("king_of_the_hill", false)
+	editor.set_hill_moves(true)
+	_needs_1410(editor, "king_of_the_hill", ["STAGE_NEEDS_SECOND_HILL"], "a moving hill with one spot", failures)
+	_place_1408(editor, "HillSpot", Vector2(-304, 144))
+	_needs_1410(editor, "king_of_the_hill", none, "two spots", failures)
+
+	# A tag the stage already fails can be taken off.
+	var tagged: Dictionary = _mode_def_1410("", "Unmet", [])
+	tagged["modes"] = ["soccer"]
+	CustomStages1047.save(tagged, PackedStringArray())
+	editor.open_key("Unmet")
+	editor.show_setup()
+	var button: Button = editor.popup().find_child("Mode_soccer", true, false) as Button
+	if button.disabled:
+		failures.append("an unmet tag's button is off")
+	_one_step_1409(editor, failures, "unticking an unmet tag", func() -> void: button.pressed.emit())
+	if editor.working_def().has("modes"):
+		failures.append("the unmet tag stayed: %s" % [editor.working_def().get("modes")])
+	editor.queue_free()
+	await process_frame
+	CustomStages1047.dir_override = ""
+	_scenario_completed = true
+	return failures
+
+## A stage that already lacks what its tag needs keeps the tag through edits,
+## undo, redo, save and reload; King of the Hill plays its own hill there, and
+## the Soccer tag deals it nowhere.
+func _scenario_stage_editor_unmet_tag_kept_1410() -> Array[String]:
+	var failures: Array[String] = []
+	_stages_dir_1047()
+	var editor: Node = await _shape_editor_1401()
+	var names := PackedStringArray()
+	var defs: Dictionary = {}
+	for c: Array in [["NoHill", "king_of_the_hill"], ["NoGoals", "soccer"]]:
+		var def: Dictionary = _mode_def_1410("", c[0], [])
+		def["modes"] = [c[1]]
+		var saved: Dictionary = CustomStages1047.save(def, names)
+		if not bool(saved["ok"]):
+			failures.append("%s: not saved: %s" % [c[0], saved["reason"]])
+		editor.open_key(c[0])
+		_one_step_1409(editor, failures, c[0] + ": a weapon spawn", func() -> void: editor.add_weapon_spawn(Vector2(0, -200)))
+		editor.undo()
+		editor.redo()
+		if editor.working_def().get("modes") != [c[1]] or editor.message_text() != "":
+			failures.append("%s: after edits the tags are %s, said '%s'" % [c[0], editor.working_def().get("modes"), editor.message_text()])
+		editor = await _reopened_1409(editor, failures)
+		if editor.working_def().get("modes") != [c[1]]:
+			failures.append("%s: reopened with tags %s" % [c[0], editor.working_def().get("modes")])
+		defs[c[0]] = editor.working_def()
+	editor.queue_free()
+	await process_frame
+	var scenes: Array[PackedScene] = _editor_scenes_1410()
+	CustomStages1047.dir_override = ""
+	var settings: RefCounted = _quiet_settings_1410()
+	var rotation: RefCounted = StageRotation1047.new()
+	rotation.settings = settings
+	rotation.scenes = scenes
+	if Array(settings.stages_for_mode("soccer")).has("NoGoals") or settings.set_stage_enabled_for("soccer", "NoGoals", true):
+		failures.append("the stage with no goals is listed for Soccer")
+	var rig: Dictionary = await _custom_rig_1410("king_of_the_hill", defs["NoHill"], failures, scenes, true)
+	if rig.is_empty():
+		return failures
+	var hill: Node = rig["mode"]
+	# Its own hill: the middle of the spawns, on the floor.
+	if absf(hill.hill_position.x) > 1.0 or hill.hill_position == Vector2.ZERO or not hill.is_standable(hill.hill_position):
+		failures.append("the stage with no hill spot plays its hill at %s" % hill.hill_position)
+	await _teardown(rig["stage"])
+	return failures
+
+## Every edit of a mode object is one undo step, unticking included; teams, the
+## one ball and mirroring follow the stage editor's rules.
+func _scenario_stage_editor_mode_objects_1410() -> Array[String]:
+	var failures: Array[String] = []
+	_stages_dir_1047()
+	var editor: Node = await _shape_editor_1401()
+	_one_step_1409(editor, failures, "a red goal", _place_1408.bind(editor, "Goal", Vector2(-496, 96)))
+	_one_step_1409(editor, failures, "a blue goal", _place_1408.bind(editor, "Goal", Vector2(496, 96)))
+	_one_step_1409(editor, failures, "a ball", _place_1408.bind(editor, "BallSpawn", Vector2(0, 144)))
+	_one_step_1409(editor, failures, "the tick", func() -> void: editor.set_mode("soccer", true))
+	if _sides_1410(editor, "Goal") != ["red", "blue"]:
+		failures.append("the placed goals are %s" % [_sides_1410(editor, "Goal")])
+	_pick_object_1410(editor, "Goal", "red")
+	_one_step_1409(editor, failures, "a move", func() -> void: editor.move_selection(Vector2(-16, 0)))
+	_pick_object_1410(editor, "Goal", "blue")
+	var was: Array = editor.working_def()["parts"][_object_1410(editor, "Goal", "blue")]["size"]
+	_one_step_1409(editor, failures, "a resize", _resize_1410.bind(editor, Vector2(32, 16)))
+	var now: Array = editor.working_def()["parts"][_object_1410(editor, "Goal", "blue")]["size"]
+	if now[0] <= was[0] or now[1] <= was[1] or editor.working_def().get("modes") != ["soccer"]:
+		failures.append("resized from %s to %s, modes %s" % [was, now, editor.working_def().get("modes")])
+
+	# Edits that break Soccer untick it in their own step.
+	_pick_object_1410(editor, "Goal", "red")
+	_unticks_1410(editor, "soccer", ["STAGE_NEEDS_GOAL_SIDES"], "a team swap", failures, func() -> void:
+		editor.set_param("team", "blue")
+		if _sides_1410(editor, "Goal") != ["blue", "red"]:
+			failures.append("after a team swap the goals are %s" % [_sides_1410(editor, "Goal")]))
+	_unticks_1410(editor, "soccer", ["STAGE_NEEDS_BALL"], "deleting the ball", failures,
+		_delete_object_1410.bind(editor, "BallSpawn"))
+	editor.set_tool("select")
+	editor.select_items([_item_1408("spawn", 4), _item_1408("spawn", 5), _item_1408("spawn", 6)])
+	_unticks_1410(editor, "soccer", ["STAGE_NEEDS_SPAWN_SIDES_BALL"], "deleting spawns", failures, editor.delete_selected)
+	# A held arrow key walks the ball into Red's goal: one step for the whole run.
+	editor.add_spawn(Vector2(-704, -96)) # a spawn left of the ball, clear of the goal
+	var red: Dictionary = editor.working_def()["parts"][_object_1410(editor, "Goal", "red")]
+	var edge: float = red["pos"][0] + red["size"][0] * 0.5
+	_move_object_1410(editor, "BallSpawn", "", Vector2(edge + 20.0, 144))
+	_unticks_1410(editor, "soccer", ["STAGE_NEEDS_BALL_CLEAR"], "a held arrow key", failures, func() -> void:
+		for i in 6:
+			_key_1408(editor, KEY_LEFT, [], i > 0))
+
+	# Copy and paste: the copy takes the team that is free.
+	_pick_object_1410(editor, "Goal", "red")
+	editor.copy_selected()
+	_delete_object_1410(editor, "Goal", "blue")
+	_one_step_1409(editor, failures, "a paste", func() -> void: editor.paste(Vector2(496, 96)))
+	if _sides_1410(editor, "Goal") != ["red", "blue"]:
+		failures.append("after pasting the goals are %s" % [_sides_1410(editor, "Goal")])
+
+	# Team swaps, mirror mode off and on.
+	editor.new_stage()
+	_place_1408(editor, "Flag", Vector2(-496, 144))
+	_place_1408(editor, "Flag", Vector2(496, 144))
+	for mirrored: bool in [false, true]:
+		editor.set_mirror(mirrored)
+		_pick_object_1410(editor, "Flag", "red")
+		var sides: Array = _sides_1410(editor, "Flag")
+		sides.reverse()
+		_one_step_1409(editor, failures, "a flag's team, mirror %s" % mirrored, func() -> void:
+			editor.set_param("team", "blue"))
+		if _sides_1410(editor, "Flag") != sides:
+			failures.append("mirror %s: the flags are %s, wanted %s" % [mirrored, _sides_1410(editor, "Flag"), sides])
+
+	# Mirror mode places the pair; the one ball has no mirror image.
+	editor.new_stage()
+	editor.set_mirror(true)
+	_one_step_1409(editor, failures, "a mirrored flag", _place_1408.bind(editor, "Flag", Vector2(-496, 144)))
+	var flags: Array = (editor.working_def()["parts"] as Array).filter(func(p: Dictionary) -> bool: return p["type"] == "Flag")
+	if flags.size() != 2 or _sides_1410(editor, "Flag") != ["red", "blue"] or flags[0]["pos"][0] != -flags[1]["pos"][0]:
+		failures.append("mirror mode placed %s" % [flags])
+	_one_step_1409(editor, failures, "a ball in mirror mode", _place_1408.bind(editor, "BallSpawn", Vector2(-200, 144)))
+	var balls := func() -> Array:
+		return (editor.working_def()["parts"] as Array).filter(func(p: Dictionary) -> bool: return p["type"] == "BallSpawn") \
+				.map(func(p: Dictionary) -> Vector2: return _at_1401(p))
+	var placed: Array = balls.call()
+	if placed.size() != 1 or placed[0].x >= 0.0:
+		failures.append("mirror mode placed the ball at %s" % [placed])
+	_pick_object_1410(editor, "BallSpawn")
+	_one_step_1409(editor, failures, "moving the ball in mirror mode", func() -> void: editor.move_selection(Vector2(-16, 0)))
+	if balls.call() != [placed[0] + Vector2(-16, 0)]:
+		failures.append("moving the ball in mirror mode left %s" % [balls.call()])
+	editor.set_mirror(false)
+	editor.add_weapon_spawn(Vector2(-400, 0))
+	_one_step_1409(editor, failures, "the left half copied", func() -> void: editor.copy_left_to_right())
+	if balls.call() != [placed[0] + Vector2(-16, 0)] or (editor.working_def()["weapon_spawns"] as Array).size() != 2:
+		failures.append("copying the left half left balls %s" % [balls.call()])
+
+	# A red and blue goal flipped as a pair swap places and keep left and right.
+	editor.new_stage()
+	_place_1408(editor, "Goal", Vector2(-496, 96))
+	_pick_object_1410(editor, "Goal", "red")
+	_resize_1410(editor, Vector2(48, 32))
+	_place_1408(editor, "Goal", Vector2(400, 96))
+	var widths := func() -> Array:
+		var goals: Array = (editor.working_def()["parts"] as Array).filter(func(p: Dictionary) -> bool: return p["type"] == "Goal")
+		goals.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a["pos"][0] < b["pos"][0])
+		return goals.map(func(p: Dictionary) -> float: return p["size"][0])
+	var wide: Array = widths.call()
+	wide.reverse()
+	editor.set_tool("select")
+	editor.select_items([_item_1408("part", _object_1410(editor, "Goal", "red")), _item_1408("part", _object_1410(editor, "Goal", "blue"))])
+	_one_step_1409(editor, failures, "a flipped pair", func() -> void: editor.flip_selection())
+	if _sides_1410(editor, "Goal") != ["red", "blue"] or widths.call() != wide or wide[0] >= wide[1]:
+		failures.append("the flipped pair is %s, widths %s, wanted %s" % [_sides_1410(editor, "Goal"), widths.call(), wide])
+	_pick_object_1410(editor, "Goal", "blue")
+	var kept: Dictionary = editor.working_def()
+	editor.flip_selection()
+	if _sides_1410(editor, "Goal") != ["red", "blue"] or editor.working_def() != kept:
+		failures.append("a goal flipped in place became %s" % [editor.working_def()["parts"]])
+	editor.queue_free()
+	await process_frame
+	CustomStages1047.dir_override = ""
+	_scenario_completed = true
+	return failures
+
+## A screenshot for the PR in test-results/1410/, where there is a display.
+func _shot_1410(shot: String) -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	for i in 4:
+		await process_frame
+	await RenderingServer.frame_post_draw
+	var dir: String = ProjectSettings.globalize_path("res://test-results/1410")
+	DirAccess.make_dir_recursive_absolute(dir)
+	get_root().get_texture().get_image().save_png("%s/%s.png" % [dir, shot])
+
+## The canvas shows each mode object with the size, place and team the round
+## builds, the hill where a round starts it, and warns of a spot the round will
+## not use.
+func _scenario_stage_editor_mode_objects_match_1410() -> Array[String]:
+	var failures: Array[String] = []
+	if DisplayServer.get_name() == "headless":
+		print("      no display: no screenshots")
+	for mode: String in MODES_1410:
+		var editor: Node = await _editor_built_1410(mode, "Match " + mode, _places_for_1410(mode), failures)
+		var def: Dictionary = editor.working_def()
+		var parts: Array = def["parts"]
+		var stage: Node2D = StageBuilder1049.build(def)["stage"]
+		get_root().add_child(stage)
+		await process_frame
+		var marks: Node = editor.find_child("ModeMarks", true, false)
+		var seen: int = 0
+		for i in parts.size():
+			var type: String = parts[i]["type"]
+			if not StageDef1049.is_mode_object(type):
+				continue
+			seen += 1
+			var at: Vector2 = _at_1401(parts[i])
+			var named: String = StageDef1049.mode_node_name(parts, i)
+			var node: Node2D = stage.get_node_or_null(named) as Node2D
+			if node == null or node.position != at or editor.drawn_part(i)["pos"] != at:
+				failures.append("%s: built %s, drawn at %s, placed at %s" % [named, node, editor.drawn_part(i)["pos"], at])
+				continue
+			var mark: Node = marks.get_node_or_null("%s%d" % [type, i])
+			var team: int = 1 if (parts[i].get("params", {}) as Dictionary).get("team") == "blue" else 0
+			match type:
+				"Goal", "Base":
+					var size: Vector2 = _size_1401(parts[i])
+					var rect: Rect2 = stage.get_goal_rect(team) if type == "Goal" else stage.get_base_rect(team)
+					var corners: PackedVector2Array = editor.drawn_part(i)["corners"]
+					if rect.size != size or corners[0] != rect.position or corners[2] != rect.end or node.get("team") != team:
+						failures.append("%s: built %s team %s, drawn %s" % [named, rect, node.get("team"), corners])
+					var badge: Control = stage.get_node_or_null("%sBadge%d" % [type, team]) as Control
+					if mark == null or badge == null or (mark as Control).position != badge.position or mark.call("team") != badge.call("team"):
+						failures.append("%s: the editor's letter is %s, the round's %s" % [named, mark, badge])
+				"Flag":
+					if mark == null or (mark as Node2D).position != stage.get_flag_home(team) or node.get("team") != team:
+						failures.append("%s: flag drawn as %s, built at %s team %s" % [named, mark, stage.get_flag_home(team), node.get("team")])
+				"BallSpawn":
+					if mark == null or (mark as Node2D).position != stage.get_ball_spawn():
+						failures.append("ball drawn as %s, built at %s" % [mark, stage.get_ball_spawn()])
+		if seen != _places_for_1410(mode).size():
+			failures.append("%s: %d mode objects compared" % [mode, seen])
+		stage.queue_free()
+		editor.frame_stage()
+		await _shot_1410("editor_" + mode)
+		var radius: float = editor.hill_radius()
+		editor.queue_free()
+		await process_frame
+		var rig: Dictionary = await _custom_rig_1410(mode, def, failures, _editor_scenes_1410(), true)
+		if rig.is_empty():
+			return failures
+		if mode == "king_of_the_hill":
+			var hill: Node = rig["mode"]
+			if hill.hill_position != _at_1401(parts[2]) or hill.hill_radius != radius:
+				failures.append("the round's hill is at %s, %s px; the editor's at %s, %s px" %
+					[hill.hill_position, hill.hill_radius, _at_1401(parts[2]), radius])
+		if DisplayServer.get_name() != "headless":
+			var camera := Camera2D.new()
+			camera.process_callback = Camera2D.CAMERA2D_PROCESS_PHYSICS
+			camera.zoom = Vector2.ONE * (get_root().get_visible_rect().size.x / 1600.0)
+			rig["stage"].add_child(camera)
+			camera.make_current()
+			await _await_ticks(300) # past the stage's title card
+			await _shot_1410("round_" + mode)
+		await _teardown(rig["stage"], false)
+
+	# A hill spot over a central gap, and a ball buried in ground.
+	_stages_dir_1047()
+	var editor: Node = await _shape_editor_1401()
+	editor.set_stage_name("Gap")
+	_delete_object_1410(editor, "Platform")
+	for half: float in [-1.0, 1.0]:
+		editor.pick_part("Platform")
+		_drag_1401(editor, Vector2(half * 700.0, 184), Vector2(half * 200.0, 224))
+	_place_1408(editor, "HillSpot", Vector2(0, 144))
+	_place_1408(editor, "HillSpot", Vector2(-456, 144))
+	var over: int = _object_1410(editor, "HillSpot")
+	var on: int = over + 1
+	var floor_text: String = tr("STAGE_EDITOR_HILL_NO_FLOOR")
+	if editor.mode_warning(over) != "no_floor" or editor.mode_warning(on) != "" or not editor.status_text().contains(floor_text):
+		failures.append("warnings '%s' and '%s', status '%s'" % [editor.mode_warning(over), editor.mode_warning(on), editor.status_text()])
+	if not editor.set_mode("king_of_the_hill", true):
+		failures.append("a spot without floor stopped the tick: %s" % editor.message_text())
+	_place_1408(editor, "BallSpawn", Vector2(456, 200))
+	var buried: int = _object_1410(editor, "BallSpawn")
+	if editor.mode_warning(buried) != "buried" or not editor.status_text().contains(tr("STAGE_EDITOR_BALL_BURIED")):
+		failures.append("a buried ball warns '%s', status '%s'" % [editor.mode_warning(buried), editor.status_text()])
+	editor = await _reopened_1409(editor, failures)
+	var gap: Dictionary = editor.working_def()
+	var good: Vector2 = _at_1401(gap["parts"][_object_1410(editor, "HillSpot") + 1])
+	editor.queue_free()
+	await process_frame
+	var round_rig: Dictionary = await _custom_rig_1410("king_of_the_hill", gap, failures, _editor_scenes_1410(), true)
+	if round_rig.is_empty():
+		return failures
+	if (round_rig["mode"] as Node).get("hill_position") != good:
+		failures.append("the round's hill is at %s, not on the spot with floor %s" % [round_rig["mode"].hill_position, good])
+	await _teardown(round_rig["stage"], false)
+
+	# The side panel with these warnings and a goal selected, in every language.
+	var was_locale: String = TranslationServer.get_locale()
+	for locale: String in ["en", "de", "fr", "es", "pt_BR", "zh_CN", "ja", "ko", "ru"]:
+		TranslationServer.set_locale(locale)
+		_stages_dir_1047()
+		var warned: Node = await _shape_editor_1401()
+		warned.set_stage_name("A stage with a rather long name of forty")
+		_place_1408(warned, "HillSpot", Vector2(1000, 144))
+		_place_1408(warned, "BallSpawn", Vector2(0, 200))
+		_place_1408(warned, "Flag", Vector2(300, 200))
+		warned.add_weapon_spawn(Vector2(0, 200))
+		warned.add_weapon_spawn(Vector2(1000, 0))
+		_place_1408(warned, "Goal", Vector2(-496, 96))
+		_pick_object_1410(warned, "Goal", "red")
+		warned.save_stage(true)
+		await process_frame
+		await process_frame
+		var panel: Control = warned.find_child("Panel", true, false) as Control
+		var height: float = panel.get_combined_minimum_size().y
+		if height > 876.0 or warned.find_child("Param_team", true, false) == null \
+				or not (warned.find_child("Warning", true, false) as Label).text.contains(tr("STAGE_EDITOR_BALL_BURIED")):
+			failures.append("%s: the side panel is at least %d px tall, warning '%s'" %
+				[locale, int(height), (warned.find_child("Warning", true, false) as Label).text])
+		warned.queue_free()
+		await process_frame
+	TranslationServer.set_locale(was_locale)
+	CustomStages1047.dir_override = ""
 	_scenario_completed = true
 	return failures
