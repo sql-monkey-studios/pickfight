@@ -28872,12 +28872,14 @@ func _scenario_snapshot_stream_reaches_remote_client() -> Array[String]:
 	# full snapshots are left and a busy match cannot stand in for them. The rate
 	# is read here too: each hit-stop in a live match adds frames to its window.
 	const STILL_MSEC: int = 2000
+	const IN_FLIGHT_FRAMES: int = 30 # sent by the live match, read after it stopped
 	built["main"].process_mode = Node.PROCESS_MODE_DISABLED
 	await _snap_pump_251(rig, remote, frames, STILL_MSEC)
 	var total: int = 0
 	var fulls: int = 0
 	var late: int = 0
 	var needless: int = 0
+	var still_early: int = 0
 	# How many full snapshots a match needs is up to its bots (#1442): each body
 	# that comes or goes sends one. So each is judged by when and why it came.
 	for i in frames.size():
@@ -28890,7 +28892,10 @@ func _scenario_snapshot_stream_reaches_remote_client() -> Array[String]:
 			late += int(since_full == ControllerServerScript.SNAPSHOT_FULL_EVERY)
 			continue
 		fulls += int(i < in_window)
-		needless += int(since_full < ControllerServerScript.SNAPSHOT_FULL_EVERY and not SnapshotCaptureScript251.structure_changed(snapshot, last_full))
+		var early: bool = since_full < ControllerServerScript.SNAPSHOT_FULL_EVERY
+		if early and i >= in_window + IN_FLIGHT_FRAMES:
+			still_early += 1 # nothing can come or go in a match held still
+		needless += int(early and not SnapshotCaptureScript251.structure_changed(snapshot, last_full))
 		var expected: int = 8 if int(snapshot["round_phase"]) in [RoundManagerType.State.ROUND_ACTIVE, RoundManagerType.State.ROUND_END] else 0
 		if snapshot["players"].size() != expected:
 			failures.append("a full snapshot carried %d players, expected %d" % [snapshot["players"].size(), expected])
@@ -28900,6 +28905,8 @@ func _scenario_snapshot_stream_reaches_remote_client() -> Array[String]:
 	# broke, every frame is full and each one looks needed.
 	if fulls * 2 > in_window:
 		failures.append("%d of %d frames were full snapshots, expected most to be deltas" % [fulls, in_window])
+	if still_early > 0:
+		failures.append("%d full snapshots came under %d frames after the last with the match held still" % [still_early, ControllerServerScript.SNAPSHOT_FULL_EVERY])
 	if needless > 0:
 		failures.append("%d full snapshots came under %d frames after the last with nothing gained or lost" % [needless, ControllerServerScript.SNAPSHOT_FULL_EVERY])
 	if late > 0:
@@ -28910,6 +28917,9 @@ func _scenario_snapshot_stream_reaches_remote_client() -> Array[String]:
 	print("      bandwidth_bytes_per_sec=%d" % bytes_per_sec)
 	if absf(hz - ControllerServerScript.SNAPSHOT_HZ) > 5.0: # #1195: follows the shipped rate
 		failures.append("the stream ran at %.1f Hz, expected about %.0f" % [hz, ControllerServerScript.SNAPSHOT_HZ])
+	var live_hz: float = in_window * 1000.0 / WINDOW_MSEC
+	if live_hz < ControllerServerScript.SNAPSHOT_HZ - 5.0:
+		failures.append("the live match streamed at %.1f Hz, expected at least about %.0f" % [live_hz, ControllerServerScript.SNAPSHOT_HZ])
 	if bytes_per_sec > SNAPSHOT_BUDGET_BPS_251:
 		failures.append("%d bytes/s per client exceeds the %d budget" % [bytes_per_sec, SNAPSHOT_BUDGET_BPS_251])
 	await _snap_close_251(rig)
