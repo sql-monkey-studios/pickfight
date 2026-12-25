@@ -1519,6 +1519,7 @@ const SCENARIO_NAMES: PackedStringArray = [
 	"stage_editor_patches_follow_platform_1405",
 	"surface_patches_online_1405",
 	"conveyor_walk_limit_1405",
+	"conveyor_arrows_on_belt_1439",
 	"online_off_or_left_during_retry_stays_offline_1428",
 	"online_says_connecting_while_retrying_and_new_try_is_at_once_1428",
 	"relay_tcp_timeout_leaves_time_for_a_second_address_1428",
@@ -5037,6 +5038,8 @@ func _run_scenario(name: String) -> Array[String]:
 			return await _scenario_surface_patches_online_1405()
 		"conveyor_walk_limit_1405":
 			return await _scenario_conveyor_walk_limit_1405()
+		"conveyor_arrows_on_belt_1439":
+			return await _scenario_conveyor_arrows_on_belt_1439()
 		"online_off_or_left_during_retry_stays_offline_1428":
 			return await _scenario_online_off_or_left_during_retry_stays_offline_1428()
 		"online_says_connecting_while_retrying_and_new_try_is_at_once_1428":
@@ -75222,6 +75225,98 @@ func _scenario_custom_surface_patches_act_on_fighter_1405() -> Array[String]:
 	_scenario_completed = true
 	return failures
 
+## The arrows of a `box` belt running `way` (1 right, -1 left), in its own
+## coordinates, sampled every 2.5 px of travel over one 40 px repeat: none
+## leaves the box, they reach both its ends, and they move the way it runs.
+func _check_belt_arrows_1439(what: String, box: Vector2, way: float, frames: Array, failures: Array[String]) -> void:
+	var half: Vector2 = box * 0.5
+	var least: float = INF
+	var most: float = -INF
+	var last_tip: float = NAN
+	for k in frames.size():
+		var tip: float = NAN
+		for arrow: PackedVector2Array in frames[k]:
+			for point: Vector2 in arrow:
+				if absf(point.x) > half.x + 0.01 or absf(point.y) > half.y + 0.01:
+					failures.append("%s, step %d: an arrow point at %s is off the %s belt" % [what, k, point, box])
+					return
+				least = minf(least, point.x)
+				most = maxf(most, point.x)
+			if arrow.size() == 3: # a whole one
+				tip = arrow[1].x
+				if signf(arrow[1].x - arrow[0].x) != way:
+					failures.append("%s, step %d: arrow %s points against the belt" % [what, k, arrow])
+					return
+		if is_nan(tip):
+			failures.append("%s, step %d: no whole arrow" % [what, k])
+			return
+		if not is_nan(last_tip) and absf(wrapf(tip - last_tip, -20.0, 20.0) - 2.5 * way) > 0.01:
+			failures.append("%s, step %d: the arrows moved %.2f px, expected %.2f" % [what, k, wrapf(tip - last_tip, -20.0, 20.0), 2.5 * way])
+			return
+		last_tip = tip
+	if least > -half.x + 1.0 or most < half.x - 1.0:
+		failures.append("%s: over a cycle the arrows span %.1f..%.1f of a belt %.0f long" % [what, least, most, box.x])
+
+## The first of a belt's `arrows` that no end of the belt has cut.
+static func _whole_arrow_1439(arrows: Array) -> PackedVector2Array:
+	for arrow: PackedVector2Array in arrows:
+		if arrow.size() == 3:
+			return arrow
+	return PackedVector2Array([Vector2.ZERO, Vector2.ZERO, Vector2.ZERO])
+
+## `arrows` (in the world) in the coordinates of a belt at `frame`.
+static func _in_belt_1439(frame: Transform2D, arrows: Array) -> Array:
+	var out: Array = []
+	for arrow: PackedVector2Array in arrows:
+		out.append(frame.affine_inverse() * arrow)
+	return out
+
+## Issue #1439: a belt's arrows stay on the belt, in the round and in the stage
+## editor, both ways, on a length that is and is not a whole number of repeats.
+func _scenario_conveyor_arrows_on_belt_1439() -> Array[String]:
+	var failures: Array[String] = []
+	var editor: Node = await _shape_editor_1401()
+	var tilted: Dictionary = _patch_1405("Conveyor", [200.0, -100.0], {"direction": "left", "speed": 160.0}, [170.0, 12.0])
+	tilted["rotation"] = 30.0
+	editor.restore({"def": _shape_def_1401([
+		_patch_1405("Conveyor", [-400.0, -200.0], {"speed": 160.0}, [400.0, 12.0]), tilted])})
+	var built: Dictionary = StageBuilder1049.build(editor.working_def())
+	if not bool(built["ok"]):
+		failures.append("not buildable: %s" % built["reason"])
+	else:
+		var stage: Node2D = built["stage"]
+		get_root().add_child(stage)
+		var step: float = 2.5 / 160.0 # seconds per sample
+		var parts: Array = editor.working_def()["parts"]
+		var checked: int = 0
+		for i in parts.size():
+			if parts[i]["type"] != "Conveyor":
+				continue
+			checked += 1
+			var node: Node2D = stage.get_node("Part%d" % i)
+			var way: float = signf(float(node.get("belt_speed")))
+			var drawn: Dictionary = editor.drawn_part(i)
+			var round_frames: Array = []
+			var editor_frames: Array = []
+			for k in 17:
+				var lines: Array = []
+				for line: Line2D in node.get_node("Chevrons").get_children():
+					lines.append(line.global_transform * line.points)
+				round_frames.append(_in_belt_1439(node.global_transform, lines))
+				node.call("_animate", step)
+				editor._belt_sec = step * k
+				editor_frames.append(_in_belt_1439(Transform2D(float(drawn["angle"]), drawn["pos"] as Vector2), editor.belt_arrows(i)))
+			_check_belt_arrows_1439("round, belt %.0f" % way, drawn["size"], way, round_frames, failures)
+			_check_belt_arrows_1439("editor, belt %.0f" % way, drawn["size"], way, editor_frames, failures)
+		if checked != 2:
+			failures.append("checked %d belts, expected 2" % checked)
+		stage.free()
+	_stage_editor_reset_1047()
+	editor.queue_free()
+	CustomStages1047.dir_override = ""
+	_scenario_completed = true
+	return failures
+
 ## Every patch and belt arrow of `editor`'s stage is drawn where the round
 ## builds it.
 func _check_drawn_patches_1405(editor: Node, what: String, failures: Array[String]) -> void:
@@ -75252,7 +75347,10 @@ func _check_drawn_patches_1405(editor: Node, what: String, failures: Array[Strin
 			continue
 		for k in lines.size():
 			var line: Line2D = lines[k]
-			for c in 3:
+			if line.points.size() != arrows[k].size():
+				failures.append("%s: belt arrow %d drawn with %d points, built with %d" % [what, k, arrows[k].size(), line.points.size()])
+				continue
+			for c in line.points.size():
 				if (line.global_transform * line.points[c]).distance_to(arrows[k][c]) > 0.1:
 					failures.append("%s: belt arrow %d drawn at %s, built at %s" % [what, k, arrows[k], line.global_transform * line.points])
 					break
@@ -75362,9 +75460,9 @@ func _scenario_stage_editor_surface_patches_1405() -> Array[String]:
 		runs.item_selected.emit(1)
 		if _part_1401(editor, belt)["params"] != {"direction": "left", "speed": 200.0}:
 			failures.append("the belt is set to %s" % _part_1401(editor, belt)["params"])
-	var seen: PackedVector2Array = editor.belt_arrows(belt)[0]
+	var seen: PackedVector2Array = _whole_arrow_1439(editor.belt_arrows(belt))
 	await _await_ticks(6)
-	var moved: float = editor.belt_arrows(belt)[0][1].x - seen[1].x
+	var moved: float = _whole_arrow_1439(editor.belt_arrows(belt))[1].x - seen[1].x
 	if absf(fposmod(moved, 40.0) - fposmod(-200.0 * 6.0 / 60.0, 40.0)) > 4.0 or seen[1].x > seen[0].x:
 		failures.append("the left belt's arrows point %s and moved %.1f px in 0.1 s" % [seen, moved])
 	_check_drawn_patches_1405(editor, "set up", failures)
