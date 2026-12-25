@@ -28821,6 +28821,7 @@ func _scenario_snapshot_stream_reaches_remote_client() -> Array[String]:
 	var failures: Array[String] = []
 	var built: Dictionary = await _snap_main_251(7)
 	var server: Node = built["server"]
+	server.remote_timeout_sec = 60.0 # wall clock: a slow machine must not drop the silent client
 	var rm: Node = built["rm"]
 	var relay: Node = _relay_start()
 	if relay == null:

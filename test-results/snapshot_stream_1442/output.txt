@@ -2,13 +2,13 @@ godot --headless --fixed-fps 60 --path . -s tools/scenario_runner.gd -- --scenar
 Each block is one run in its own copy, cut to the scenario's own lines. Mutations are of the game's scripts and are not in the branch.
 
 == unchanged game, run 1 (expect PASS)
-      180 frames in 3000 ms, 3 full; 60.0 Hz held still
-      bandwidth_bytes_per_sec=18780
+      180 frames in 3000 ms, 4 full; 60.0 Hz held still
+      bandwidth_bytes_per_sec=18057
 PASS  snapshot_stream_reaches_remote_client
 
 == unchanged game, run 2 (expect PASS)
       180 frames in 3000 ms, 3 full; 60.0 Hz held still
-      bandwidth_bytes_per_sec=18324
+      bandwidth_bytes_per_sec=18279
 PASS  snapshot_stream_reaches_remote_client
 
 == unchanged game, run 3 (expect PASS)
@@ -18,92 +18,103 @@ PASS  snapshot_stream_reaches_remote_client
 
 == unchanged game, run 4 (expect PASS)
       180 frames in 3000 ms, 3 full; 60.0 Hz held still
-      bandwidth_bytes_per_sec=18400
+      bandwidth_bytes_per_sec=18236
 PASS  snapshot_stream_reaches_remote_client
 
 == unchanged game, run 5 (expect PASS)
       180 frames in 3000 ms, 3 full; 60.0 Hz held still
-      bandwidth_bytes_per_sec=18324
+      bandwidth_bytes_per_sec=18661
 PASS  snapshot_stream_reaches_remote_client
 
 == unchanged game, run 6 (expect PASS)
-      180 frames in 3000 ms, 4 full; 60.0 Hz held still
-      bandwidth_bytes_per_sec=17963
+      180 frames in 3000 ms, 3 full; 60.0 Hz held still
+      bandwidth_bytes_per_sec=18661
 PASS  snapshot_stream_reaches_remote_client
 
 == the match's kill feed forced to change every 20 frames, a busy match (expect PASS)
-      180 frames in 3000 ms, 10 full; 60.0 Hz held still
-      bandwidth_bytes_per_sec=18264
+      180 frames in 3000 ms, 9 full; 60.0 Hz held still
+      bandwidth_bytes_per_sec=19343
 PASS  snapshot_stream_reaches_remote_client
 
 == the same busy match with the check as it was on main (expect FAIL: the flake)
       180 frames in 3000 ms (60.0 Hz), 9 full
-      bandwidth_bytes_per_sec=18839
+      bandwidth_bytes_per_sec=19233
 FAIL  snapshot_stream_reaches_remote_client
       - 9 full snapshots in 3 s, expected about 3
 
-== mutation: no periodic full snapshot (expect FAIL)
-      180 frames in 3000 ms, 0 full; 60.0 Hz held still
-      bandwidth_bytes_per_sec=18670
+== the game's limit for a silent client cut from 10 s to 1.5 s, as a slow machine would reach it (expect PASS)
+      180 frames in 3000 ms, 4 full; 60.0 Hz held still
+      bandwidth_bytes_per_sec=17963
+PASS  snapshot_stream_reaches_remote_client
+
+== the same without the scenario's own 60 s limit (expect FAIL: the client is dropped)
+      0 frames in 3000 ms, 0 full; 0.0 Hz held still
+      bandwidth_bytes_per_sec=0
 FAIL  snapshot_stream_reaches_remote_client
-      - 1 times no full snapshot came within 60 frames of the last
+      - the stream ran at 0.0 Hz, expected about 60
+      - the live match streamed at 0.0 Hz, expected at least about 60
+
+== mutation: no periodic full snapshot (expect FAIL)
+      180 frames in 3000 ms, 1 full; 60.0 Hz held still
+      bandwidth_bytes_per_sec=17670
+FAIL  snapshot_stream_reaches_remote_client
+      - 2 times no full snapshot came within 60 frames of the last
 
 == mutation: no periodic full snapshot, in the busy match that would hide it (expect FAIL)
       180 frames in 3000 ms, 10 full; 60.0 Hz held still
-      bandwidth_bytes_per_sec=17897
+      bandwidth_bytes_per_sec=18264
 FAIL  snapshot_stream_reaches_remote_client
       - 1 times no full snapshot came within 60 frames of the last
 
 == mutation: every frame sent as a full one (expect FAIL)
       180 frames in 3000 ms, 180 full; 60.0 Hz held still
-      bandwidth_bytes_per_sec=34837
+      bandwidth_bytes_per_sec=35467
 FAIL  snapshot_stream_reaches_remote_client
       - 180 of 180 frames were full snapshots, expected most to be deltas
       - 90 full snapshots came under 60 frames after the last with the match held still
       - 300 full snapshots came under 60 frames after the last with nothing gained or lost
 
 == mutation: structure_changed always true, so every frame is full (expect FAIL)
-      180 frames in 3000 ms, 180 full; 60.0 Hz held still
-      bandwidth_bytes_per_sec=34559
+      183 frames in 3000 ms, 183 full; 60.0 Hz held still
+      bandwidth_bytes_per_sec=35734
 FAIL  snapshot_stream_reaches_remote_client
-      - 180 of 180 frames were full snapshots, expected most to be deltas
+      - 183 of 183 frames were full snapshots, expected most to be deltas
       - 90 full snapshots came under 60 frames after the last with the match held still
 
 == mutation: pickup ids change every capture, so every frame is full (expect FAIL)
       180 frames in 3000 ms, 180 full; 60.0 Hz held still
-      bandwidth_bytes_per_sec=35448
+      bandwidth_bytes_per_sec=34968
 FAIL  snapshot_stream_reaches_remote_client
       - 180 of 180 frames were full snapshots, expected most to be deltas
       - 90 full snapshots came under 60 frames after the last with the match held still
 
 == mutation: structure_changed compares players by value, so every live frame is full (expect FAIL)
       180 frames in 3000 ms, 180 full; 60.0 Hz held still
-      bandwidth_bytes_per_sec=34797
+      bandwidth_bytes_per_sec=35467
 FAIL  snapshot_stream_reaches_remote_client
       - 180 of 180 frames were full snapshots, expected most to be deltas
 
 == mutation: the banner text flips every second capture, so half the frames are full (expect FAIL)
-      183 frames in 3000 ms, 92 full; 60.0 Hz held still
-      bandwidth_bytes_per_sec=27076
+      180 frames in 3000 ms, 90 full; 60.0 Hz held still
+      bandwidth_bytes_per_sec=26175
 FAIL  snapshot_stream_reaches_remote_client
-      - 92 of 183 frames were full snapshots, expected most to be deltas
       - 45 full snapshots came under 60 frames after the last with the match held still
 
 == mutation: the live match streams every second frame only (expect FAIL)
       90 frames in 3000 ms, 1 full; 60.0 Hz held still
-      bandwidth_bytes_per_sec=9919
+      bandwidth_bytes_per_sec=10020
 FAIL  snapshot_stream_reaches_remote_client
       - the live match streamed at 30.0 Hz, expected at least about 60
 
 == mutation: a full one every 30 frames (expect FAIL)
-      180 frames in 3000 ms, 7 full; 60.0 Hz held still
-      bandwidth_bytes_per_sec=18060
+      180 frames in 3000 ms, 6 full; 60.0 Hz held still
+      bandwidth_bytes_per_sec=18628
 FAIL  snapshot_stream_reaches_remote_client
       - 3 full snapshots came under 60 frames after the last with the match held still
       - 10 full snapshots came under 60 frames after the last with nothing gained or lost
 
 == mutation: a full one every 61 frames (expect FAIL)
-      180 frames in 3000 ms, 3 full; 60.0 Hz held still
-      bandwidth_bytes_per_sec=18771
+      180 frames in 3000 ms, 4 full; 60.0 Hz held still
+      bandwidth_bytes_per_sec=18057
 FAIL  snapshot_stream_reaches_remote_client
       - 5 times no full snapshot came within 60 frames of the last
