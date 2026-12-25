@@ -28869,9 +28869,11 @@ func _scenario_snapshot_stream_reaches_remote_client() -> Array[String]:
 	await _snap_pump_251(rig, remote, frames, WINDOW_MSEC)
 	var in_window: int = frames.size()
 	# Then the match held still (the server streams on), so only the periodic
-	# full snapshots are left and a busy match cannot stand in for them.
+	# full snapshots are left and a busy match cannot stand in for them. The rate
+	# is read here too: each hit-stop in a live match adds frames to its window.
+	const STILL_MSEC: int = 2000
 	built["main"].process_mode = Node.PROCESS_MODE_DISABLED
-	await _snap_pump_251(rig, remote, frames, 2000)
+	await _snap_pump_251(rig, remote, frames, STILL_MSEC)
 	var total: int = 0
 	var fulls: int = 0
 	var late: int = 0
@@ -28894,13 +28896,17 @@ func _scenario_snapshot_stream_reaches_remote_client() -> Array[String]:
 			failures.append("a full snapshot carried %d players, expected %d" % [snapshot["players"].size(), expected])
 		last_full = snapshot
 		since_full = 0
+	# `needless` trusts `structure_changed`, as the server does: if that is what
+	# broke, every frame is full and each one looks needed.
+	if fulls * 2 > in_window:
+		failures.append("%d of %d frames were full snapshots, expected most to be deltas" % [fulls, in_window])
 	if needless > 0:
 		failures.append("%d full snapshots came under %d frames after the last with nothing gained or lost" % [needless, ControllerServerScript.SNAPSHOT_FULL_EVERY])
 	if late > 0:
 		failures.append("%d times no full snapshot came within %d frames of the last" % [late, ControllerServerScript.SNAPSHOT_FULL_EVERY])
-	var hz: float = in_window * 1000.0 / WINDOW_MSEC
+	var hz: float = (frames.size() - in_window) * 1000.0 / STILL_MSEC
 	var bytes_per_sec: int = int(total * 1000.0 / WINDOW_MSEC)
-	print("      %d frames in %d ms (%.1f Hz), %d full" % [in_window, WINDOW_MSEC, hz, fulls])
+	print("      %d frames in %d ms, %d full; %.1f Hz held still" % [in_window, WINDOW_MSEC, fulls, hz])
 	print("      bandwidth_bytes_per_sec=%d" % bytes_per_sec)
 	if absf(hz - ControllerServerScript.SNAPSHOT_HZ) > 5.0: # #1195: follows the shipped rate
 		failures.append("the stream ran at %.1f Hz, expected about %.0f" % [hz, ControllerServerScript.SNAPSHOT_HZ])
