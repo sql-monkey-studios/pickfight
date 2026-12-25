@@ -81,7 +81,7 @@ func _ready() -> void:
 	_chevrons = Node2D.new()
 	_chevrons.name = "Chevrons"
 	add_child(_chevrons)
-	_rebuild_chevrons()
+	_draw_arrows()
 
 	# World layer only: player bodies, not heads.
 	_detector = PartKitScript.add_top_detector(self, size, _DETECTOR_ABOVE, _DETECTOR_BELOW)
@@ -90,29 +90,54 @@ func _ready() -> void:
 func carry_direction() -> Vector2:
 	return global_transform.x.normalized()
 
-func _rebuild_chevrons() -> void:
-	for child: Node in _chevrons.get_children():
-		child.queue_free()
-	for points: PackedVector2Array in chevron_lines(size):
-		var chevron := Line2D.new()
-		chevron.width = CHEVRON_WIDTH
-		chevron.default_color = CHEVRON_COLOR
-		chevron.points = points
-		_chevrons.add_child(chevron)
+## Lays the arrows where `_scroll` has them, a `Line2D` each.
+func _draw_arrows() -> void:
+	var lines: Array[PackedVector2Array] = arrows(size, belt_speed, _scroll)
+	while _chevrons.get_child_count() > lines.size():
+		var extra: Node = _chevrons.get_child(-1)
+		_chevrons.remove_child(extra)
+		extra.free()
+	for i in lines.size():
+		if i == _chevrons.get_child_count():
+			var line := Line2D.new()
+			line.width = CHEVRON_WIDTH
+			line.default_color = CHEVRON_COLOR
+			_chevrons.add_child(line)
+		(_chevrons.get_child(i) as Line2D).points = lines[i]
 
-## The chevrons of a `box` belt running right, about its centre, unscrolled.
-static func chevron_lines(box: Vector2) -> Array[PackedVector2Array]:
+## The arrows of a `box` belt at signed `speed`, `scroll` along, about its
+## centre: one every spacing, pointing the way it runs, clipped to the box so
+## each enters at one end and leaves at the other (#1439). The stage editor
+## draws them with this too (#1405).
+static func arrows(box: Vector2, speed: float, scroll: float) -> Array[PackedVector2Array]:
 	var h: float = box.y * 0.35
+	var lean: float = h if speed >= 0.0 else -h
+	var half: float = box.x / 2.0
 	var out: Array[PackedVector2Array] = []
-	for i in maxi(1, int(box.x / _CHEVRON_SPACING)):
-		var x: float = -box.x / 2.0 + _CHEVRON_SPACING * (float(i) + 0.5)
-		out.append(PackedVector2Array([Vector2(x - h, -h), Vector2(x + h, 0), Vector2(x - h, h)]))
+	# The first centre whose arrow can still show at the left end.
+	var x: float = fposmod(_CHEVRON_SPACING * 0.5 + scroll + h, _CHEVRON_SPACING) - half - h
+	while x - h < half:
+		var tip := Vector2(x + lean, 0.0)
+		var upper: PackedVector2Array = _clipped(Vector2(x - lean, -h), tip, half)
+		var lower: PackedVector2Array = _clipped(tip, Vector2(x - lean, h), half)
+		if absf(tip.x) < half and not upper.is_empty() and not lower.is_empty(): # it keeps its point
+			upper.append(lower[1])
+			out.append(upper)
+		else:
+			for leg: PackedVector2Array in [upper, lower]:
+				if not leg.is_empty():
+					out.append(leg)
+		x += _CHEVRON_SPACING
 	return out
 
-## Where the chevrons of a belt at signed `speed` are, `scroll` along: mirrored
-## when it runs backwards. The stage editor draws them with this too (#1405).
-static func chevron_frame(speed: float, scroll: float) -> Transform2D:
-	return Transform2D(Vector2.RIGHT if speed >= 0.0 else Vector2.LEFT, Vector2.DOWN, Vector2(scroll, 0.0))
+## The stretch of the sloping segment `a`..`b` between x = -half and x = half;
+## empty when none of it is.
+static func _clipped(a: Vector2, b: Vector2, half: float) -> PackedVector2Array:
+	var left: float = (-half - a.x) / (b.x - a.x)
+	var right: float = (half - a.x) / (b.x - a.x)
+	var from: float = maxf(0.0, minf(left, right))
+	var to: float = minf(1.0, maxf(left, right))
+	return PackedVector2Array([a.lerp(b, from), a.lerp(b, to)]) if from < to else PackedVector2Array()
 
 ## The scroll of a belt at `speed`, `delta` seconds after `scroll`.
 static func scrolled(scroll: float, speed: float, delta: float) -> float:
@@ -146,8 +171,7 @@ func _carry(body: RigidBody2D, delta: float) -> void:
 	for part: RigidBody2D in PartKitScript.weapon_bodies_of(get_tree(), body):
 		part.linear_velocity += change
 
-## Scrolls the chevrons along the belt, wrapping each spacing, and mirrors
-## them when the belt runs backwards.
+## Scrolls the chevrons along the belt, the way it runs, wrapping each spacing.
 func _animate(delta: float) -> void:
 	_scroll = scrolled(_scroll, belt_speed, delta)
-	_chevrons.transform = chevron_frame(belt_speed, _scroll)
+	_draw_arrows()

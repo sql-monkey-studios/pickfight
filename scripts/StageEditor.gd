@@ -4833,9 +4833,8 @@ func belt_arrows(i: int) -> Array[PackedVector2Array]:
 		return out
 	var speed: float = float(StageDefScript.setting(part, "speed")) * (-1.0 if StageDefScript.setting(part, "direction") == "left" else 1.0)
 	var geometry: Dictionary = StageDefScript.part_geometry(part)
-	var at: Transform2D = Transform2D(float(geometry["angle"]), geometry["pos"] as Vector2) \
-			* ConveyorScript.chevron_frame(speed, ConveyorScript.scrolled(0.0, speed, _belt_sec))
-	for points: PackedVector2Array in ConveyorScript.chevron_lines(geometry["size"]):
+	var at := Transform2D(float(geometry["angle"]), geometry["pos"] as Vector2)
+	for points: PackedVector2Array in ConveyorScript.arrows(geometry["size"], speed, ConveyorScript.scrolled(0.0, speed, _belt_sec)):
 		out.append(at * points)
 	return out
 
