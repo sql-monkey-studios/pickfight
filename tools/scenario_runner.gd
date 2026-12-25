@@ -28856,25 +28856,47 @@ func _scenario_snapshot_stream_reaches_remote_client() -> Array[String]:
 		await _snap_close_251(rig)
 		return failures
 	await _snap_pump_251(rig, remote, frames, 1000) # drain the backlog the client did not poll
+	# The last full snapshot before the window, and the frames since it.
+	var last_full: Dictionary = {}
+	var since_full: int = 0
+	for f: Dictionary in frames:
+		since_full += 1
+		if f["snapshot"].get("is_full_snapshot", false):
+			last_full = f["snapshot"]
+			since_full = 0
 	frames.clear()
 	const WINDOW_MSEC: int = 3000
 	await _snap_pump_251(rig, remote, frames, WINDOW_MSEC)
 	var total: int = 0
 	var fulls: int = 0
+	var late: int = 0
+	var needless: int = 0
+	# How many full snapshots a match needs is up to its bots (#1442): each body
+	# that comes or goes sends one. So each is judged by when and why it came.
 	for f: Dictionary in frames:
 		total += f["bytes"]
-		if f["snapshot"].get("is_full_snapshot", false):
-			fulls += 1
-			if f["snapshot"]["players"].size() != 8:
-				failures.append("a full snapshot carried %d players, expected 8" % f["snapshot"]["players"].size())
+		since_full += 1
+		var snapshot: Dictionary = f["snapshot"]
+		if not snapshot.get("is_full_snapshot", false):
+			late += int(since_full == ControllerServerScript.SNAPSHOT_FULL_EVERY)
+			continue
+		fulls += 1
+		needless += int(since_full < ControllerServerScript.SNAPSHOT_FULL_EVERY and not SnapshotCaptureScript251.structure_changed(snapshot, last_full))
+		var expected: int = 8 if int(snapshot["round_phase"]) in [1, 2] else 0 # State.ROUND_ACTIVE, State.ROUND_END
+		if snapshot["players"].size() != expected:
+			failures.append("a full snapshot carried %d players, expected %d" % [snapshot["players"].size(), expected])
+		last_full = snapshot
+		since_full = 0
+	if needless > 0:
+		failures.append("%d full snapshots came under %d frames after the last with nothing gained or lost" % [needless, ControllerServerScript.SNAPSHOT_FULL_EVERY])
+	if late > 0:
+		failures.append("%d times no full snapshot came within %d frames of the last" % [late, ControllerServerScript.SNAPSHOT_FULL_EVERY])
 	var hz: float = frames.size() * 1000.0 / WINDOW_MSEC
 	var bytes_per_sec: int = int(total * 1000.0 / WINDOW_MSEC)
 	print("      %d frames in %d ms (%.1f Hz), %d full" % [frames.size(), WINDOW_MSEC, hz, fulls])
 	print("      bandwidth_bytes_per_sec=%d" % bytes_per_sec)
 	if absf(hz - ControllerServerScript.SNAPSHOT_HZ) > 5.0: # #1195: follows the shipped rate
 		failures.append("the stream ran at %.1f Hz, expected about %.0f" % [hz, ControllerServerScript.SNAPSHOT_HZ])
-	if fulls < 2 or fulls > 4:
-		failures.append("%d full snapshots in 3 s, expected about 3" % fulls)
 	if bytes_per_sec > SNAPSHOT_BUDGET_BPS_251:
 		failures.append("%d bytes/s per client exceeds the %d budget" % [bytes_per_sec, SNAPSHOT_BUDGET_BPS_251])
 	await _snap_close_251(rig)
