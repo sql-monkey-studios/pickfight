@@ -1,55 +1,73 @@
 godot --headless --fixed-fps 60 --path . -s tools/scenario_runner.gd -- --scenario=snapshot_stream_reaches_remote_client
-Each block is one run in its own copy. Mutations are of the server's rule in scripts/ControllerServer.gd and are not in the branch.
+Each block is one run in its own copy, cut to the scenario's own lines. Mutations are of the game's scripts and are not in the branch.
 
 == unchanged game, run 1 (expect PASS)
-      180 frames in 3000 ms (60.0 Hz), 4 full
+      180 frames in 3000 ms (60.0 Hz), 3 full
+      bandwidth_bytes_per_sec=18771
 PASS  snapshot_stream_reaches_remote_client
 
 == unchanged game, run 2 (expect PASS)
-      180 frames in 3000 ms (60.0 Hz), 4 full
+      180 frames in 3000 ms (60.0 Hz), 3 full
+      bandwidth_bytes_per_sec=18771
 PASS  snapshot_stream_reaches_remote_client
 
 == unchanged game, run 3 (expect PASS)
-      180 frames in 3000 ms (60.0 Hz), 3 full
+      183 frames in 3000 ms (61.0 Hz), 4 full
+      bandwidth_bytes_per_sec=18811
 PASS  snapshot_stream_reaches_remote_client
 
 == unchanged game, run 4 (expect PASS)
-      180 frames in 3000 ms (60.0 Hz), 3 full
+      180 frames in 3000 ms (60.0 Hz), 4 full
+      bandwidth_bytes_per_sec=17951
 PASS  snapshot_stream_reaches_remote_client
 
 == unchanged game, run 5 (expect PASS)
       180 frames in 3000 ms (60.0 Hz), 3 full
+      bandwidth_bytes_per_sec=18670
 PASS  snapshot_stream_reaches_remote_client
 
 == unchanged game, run 6 (expect PASS)
       180 frames in 3000 ms (60.0 Hz), 3 full
+      bandwidth_bytes_per_sec=18416
 PASS  snapshot_stream_reaches_remote_client
 
-== the kill feed forced to change every 20 frames, a busy match (expect PASS)
-      180 frames in 3000 ms (60.0 Hz), 9 full
+== the match's kill feed forced to change every 20 frames, a busy match (expect PASS)
+      180 frames in 3000 ms (60.0 Hz), 10 full
+      bandwidth_bytes_per_sec=18666
 PASS  snapshot_stream_reaches_remote_client
 
 == the same busy match with the check as it was on main (expect FAIL: the flake)
       180 frames in 3000 ms (60.0 Hz), 9 full
+      bandwidth_bytes_per_sec=19352
 FAIL  snapshot_stream_reaches_remote_client
       - 9 full snapshots in 3 s, expected about 3
 
 == mutation: no periodic full snapshot (expect FAIL)
       180 frames in 3000 ms (60.0 Hz), 0 full
+      bandwidth_bytes_per_sec=18162
+FAIL  snapshot_stream_reaches_remote_client
+      - 1 times no full snapshot came within 60 frames of the last
+
+== mutation: no periodic full snapshot, in the busy match that would hide it (expect FAIL)
+      180 frames in 3000 ms (60.0 Hz), 10 full
+      bandwidth_bytes_per_sec=17915
 FAIL  snapshot_stream_reaches_remote_client
       - 1 times no full snapshot came within 60 frames of the last
 
 == mutation: every frame sent as a full one (expect FAIL)
-      180 frames in 3000 ms (60.0 Hz), 180 full
+      183 frames in 3000 ms (61.0 Hz), 183 full
+      bandwidth_bytes_per_sec=35734
 FAIL  snapshot_stream_reaches_remote_client
-      - 180 full snapshots came under 60 frames after the last with nothing gained or lost
+      - 303 full snapshots came under 60 frames after the last with nothing gained or lost
 
 == mutation: a full one every 30 frames (expect FAIL)
-      180 frames in 3000 ms (60.0 Hz), 6 full
+      180 frames in 3000 ms (60.0 Hz), 7 full
+      bandwidth_bytes_per_sec=18271
 FAIL  snapshot_stream_reaches_remote_client
-      - 6 full snapshots came under 60 frames after the last with nothing gained or lost
+      - 10 full snapshots came under 60 frames after the last with nothing gained or lost
 
 == mutation: a full one every 61 frames (expect FAIL)
-      180 frames in 3000 ms (60.0 Hz), 4 full
+      180 frames in 3000 ms (60.0 Hz), 3 full
+      bandwidth_bytes_per_sec=18288
 FAIL  snapshot_stream_reaches_remote_client
-      - 3 times no full snapshot came within 60 frames of the last
+      - 5 times no full snapshot came within 60 frames of the last
